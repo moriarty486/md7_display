@@ -1,0 +1,9 @@
+eclipse.preferences.version=1
+environment/project/org.eclipse.cdt.core.default.config.lvgl_test/append=true
+environment/project/org.eclipse.cdt.core.default.config.lvgl_test/appendPath=true
+environment/project/org.eclipse.cdt.core.default.config.lvgl_test=1
+indexer/indexAllFiles=true
+indexer/indexOnOpen=true
+indexer/indexPragmaOnce=true
+indexer/skipAllFiles=false
+indexer/skipIncludedHeaders=false

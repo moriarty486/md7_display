@@ -1,0 +1,11 @@
+## IDF Component Manager Manifest File
+dependencies:
+  ## Required IDF version
+  idf:
+    version: '>=5.0.0'
+  ## LVGL graphics library (v9)
+  lvgl/lvgl: "^9.2.0"
+  ## Espressif's official LVGL port for ESP-IDF (handles display/touch driver integration)
+  espressif/esp_lvgl_port: "^2"
+  ## WS2812 LED strip driver (RMT backend)
+  espressif/led_strip: "^2"
