@@ -783,7 +783,7 @@ void app_main(void) {
 		lv_obj_t *status = lv_label_create(scr);
 		lv_obj_set_style_text_color(status, lv_color_hex(0x4CAF50),
 									LV_PART_MAIN);
-		lv_label_set_text(status, "Online");
+		lv_label_set_text(status, "Claude");
 		lv_obj_align(status, LV_ALIGN_LEFT_MID, 22, 38);
 
 		/* ── Vertical separator ── */

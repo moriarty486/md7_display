@@ -17,4 +17,4 @@ set confirm off
 set confirm on
 
 # Load application symbols
-file /Users/steve/eclipse-workspace/lvgl_test/build/bootloader/bootloader.elf
+file /Users/steve/VS_Workspace/lvgl_test/build/bootloader/bootloader.elf

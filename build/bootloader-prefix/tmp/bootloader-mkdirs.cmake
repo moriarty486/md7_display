@@ -10,18 +10,18 @@ if(NOT EXISTS "/Users/steve/.espressif/v5.5.3/esp-idf/components/bootloader/subp
   file(MAKE_DIRECTORY "/Users/steve/.espressif/v5.5.3/esp-idf/components/bootloader/subproject")
 endif()
 file(MAKE_DIRECTORY
-  "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader"
-  "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader-prefix"
-  "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader-prefix/tmp"
-  "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp"
-  "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader-prefix/src"
-  "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp"
+  "/Users/steve/VS_Workspace/lvgl_test/build/bootloader"
+  "/Users/steve/VS_Workspace/lvgl_test/build/bootloader-prefix"
+  "/Users/steve/VS_Workspace/lvgl_test/build/bootloader-prefix/tmp"
+  "/Users/steve/VS_Workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp"
+  "/Users/steve/VS_Workspace/lvgl_test/build/bootloader-prefix/src"
+  "/Users/steve/VS_Workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp"
 )
 
 set(configSubDirs )
 foreach(subDir IN LISTS configSubDirs)
-    file(MAKE_DIRECTORY "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp/${subDir}")
+    file(MAKE_DIRECTORY "/Users/steve/VS_Workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp/${subDir}")
 endforeach()
 if(cfgdir)
-  file(MAKE_DIRECTORY "/Users/steve/eclipse-workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp${cfgdir}") # cfgdir has leading slash
+  file(MAKE_DIRECTORY "/Users/steve/VS_Workspace/lvgl_test/build/bootloader-prefix/src/bootloader-stamp${cfgdir}") # cfgdir has leading slash
 endif()

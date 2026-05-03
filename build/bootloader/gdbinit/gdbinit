@@ -1,2 +1,2 @@
-source /Users/steve/eclipse-workspace/lvgl_test/build/bootloader/gdbinit/symbols
-source /Users/steve/eclipse-workspace/lvgl_test/build/bootloader/gdbinit/connect
+source /Users/steve/VS_Workspace/lvgl_test/build/bootloader/gdbinit/symbols
+source /Users/steve/VS_Workspace/lvgl_test/build/bootloader/gdbinit/connect
