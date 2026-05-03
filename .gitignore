@@ -1,0 +1,56 @@
+# Build directories
+build/
+dist/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# IDE and editor files
+.vscode/
+.settings/
+.project
+.cproject
+.classpath
+*.swp
+*.swo
+*~
+.DS_Store
+.clangd
+.cache/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Dependency directories (optional - uncomment if you want to exclude)
+# managed_components/
+# dependencies/
+
+# ESP-IDF specific
+sdkconfig.old
+sdkconfig.defaults.old
+*.pb-c.*
+
+# Environment files
+.env
+.env.local
+*.swp
+
+# OS specific
+Thumbs.db
+.DS_Store
+*.log
+
+# Test outputs
+coverage/
+.coverage
+
+# Clangd index files
+.clangd/
+compile_commands.json
