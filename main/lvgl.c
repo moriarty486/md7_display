@@ -764,7 +764,7 @@ void app_main(void) {
 		lv_obj_t *title = lv_label_create(scr);
 		lv_obj_set_style_text_color(title, lv_color_hex(0xFFFFFF),
 									LV_PART_MAIN);
-		lv_label_set_text(title, "MD 2026");
+		lv_label_set_text(title, "MD 2026!");
 		lv_obj_align(title, LV_ALIGN_LEFT_MID, 8, 0);
 
 		lv_obj_t *sub = lv_label_create(scr);

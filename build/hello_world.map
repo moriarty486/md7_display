@@ -43068,1143 +43068,1142 @@ LOAD /Users/steve/.espressif/tools/xtensa-esp-elf/esp-14.2.0_20251107/xtensa-esp
                 0x3c060120                        _flash_rodata_start = ABSOLUTE (.)
  *(EXCLUDE_FILE(*libspi_flash.a:spi_flash_wrap.* *libspi_flash.a:spi_flash_os_func_app.* *libspi_flash.a:spi_flash_oct_flash_init.* *libspi_flash.a:spi_flash_hpm_enable.* *libspi_flash.a:spi_flash_chip_winbond.* *libspi_flash.a:spi_flash_chip_th.* *libspi_flash.a:spi_flash_chip_mxic_opi.* *libspi_flash.a:spi_flash_chip_mxic.* *libspi_flash.a:spi_flash_chip_issi.* *libspi_flash.a:spi_flash_chip_generic.* *libspi_flash.a:spi_flash_chip_gd.* *libspi_flash.a:spi_flash_chip_boya.* *libspi_flash.a:memspi_host_driver.* *libspi_flash.a:flash_brownout_hook.* *libsoc.a:lldesc.* *libnewlib.a:stdatomic.* *libnewlib.a:heap.* *libnewlib.a:assert.* *libnewlib.a:abort.* *liblog.a:util.* *liblog.a:log_timestamp_common.* *liblog.a:log_print.* *liblog.a:log_lock.* *liblog.a:log_format_text.* *liblog.a:log.* *libheap.a:tlsf.* *libheap.a:multi_heap.* *libhal.a:systimer_hal.* *libhal.a:spi_slave_hal_iram.* *libhal.a:spi_hal_iram.* *libhal.a:spi_flash_hal_iram.* *libhal.a:spi_flash_hal_gpspi.* *libhal.a:spi_flash_encrypt_hal_iram.* *libhal.a:mmu_hal.* *libhal.a:ledc_hal_iram.* *libhal.a:i2c_hal_iram.* *libhal.a:cache_hal.* *libgcc.a:_divsf3.* *libesp_system.a:ubsan.* *libesp_system.a:reset_reason.* *libesp_system.a:image_process.* *libesp_system.a:esp_err.* *libesp_rom.a:esp_rom_wdt.* *libesp_rom.a:esp_rom_systimer.* *libesp_rom.a:esp_rom_sys.* *libesp_rom.a:esp_rom_spiflash.* *libesp_rom.a:esp_rom_print.* *libesp_rom.a:esp_rom_cache_writeback_esp32s3.* *libesp_rom.a:esp_rom_cache_esp32s2_esp32s3.* *libesp_mm.a:esp_cache_utils.* *libesp_mm.a:esp_cache_msync.* *libesp_hw_support.a:systimer.* *libesp_hw_support.a:rtc_clk.* *libesp_hw_support.a:mspi_timing_tuning.* *libesp_hw_support.a:mspi_timing_config.* *libesp_hw_support.a:mspi_timing_by_mspi_delay.* *libesp_hw_support.a:gdma.* *libesp_hw_support.a:esp_memory_utils.* *libesp_hw_support.a:cpu.* *libesp_hw_support.a:clk_utils.* *libesp_driver_rmt.a:rmt_tx.* *libclang_rt.builtins.a:_divsf3.* *libapp_trace.a:port_uart.* *libapp_trace.a:app_trace_util.* *libapp_trace.a:app_trace.* *libphy.a *libgcov.a) .rodata EXCLUDE_FILE(*libspi_flash.a:spi_flash_wrap.* *libspi_flash.a:spi_flash_os_func_app.* *libspi_flash.a:spi_flash_oct_flash_init.* *libspi_flash.a:spi_flash_hpm_enable.* *libspi_flash.a:spi_flash_chip_winbond.* *libspi_flash.a:spi_flash_chip_th.* *libspi_flash.a:spi_flash_chip_mxic_opi.* *libspi_flash.a:spi_flash_chip_mxic.* *libspi_flash.a:spi_flash_chip_issi.* *libspi_flash.a:spi_flash_chip_generic.* *libspi_flash.a:spi_flash_chip_gd.* *libspi_flash.a:spi_flash_chip_boya.* *libspi_flash.a:memspi_host_driver.* *libspi_flash.a:flash_brownout_hook.* *libsoc.a:lldesc.* *libnewlib.a:stdatomic.* *libnewlib.a:heap.* *libnewlib.a:assert.* *libnewlib.a:abort.* *liblog.a:util.* *liblog.a:log_timestamp_common.* *liblog.a:log_print.* *liblog.a:log_lock.* *liblog.a:log_format_text.* *liblog.a:log.* *libheap.a:tlsf.* *libheap.a:multi_heap.* *libhal.a:systimer_hal.* *libhal.a:spi_slave_hal_iram.* *libhal.a:spi_hal_iram.* *libhal.a:spi_flash_hal_iram.* *libhal.a:spi_flash_hal_gpspi.* *libhal.a:spi_flash_encrypt_hal_iram.* *libhal.a:mmu_hal.* *libhal.a:ledc_hal_iram.* *libhal.a:i2c_hal_iram.* *libhal.a:cache_hal.* *libgcc.a:_divsf3.* *libesp_system.a:ubsan.* *libesp_system.a:reset_reason.* *libesp_system.a:image_process.* *libesp_system.a:esp_err.* *libesp_rom.a:esp_rom_wdt.* *libesp_rom.a:esp_rom_systimer.* *libesp_rom.a:esp_rom_sys.* *libesp_rom.a:esp_rom_spiflash.* *libesp_rom.a:esp_rom_print.* *libesp_rom.a:esp_rom_cache_writeback_esp32s3.* *libesp_rom.a:esp_rom_cache_esp32s2_esp32s3.* *libesp_mm.a:esp_cache_utils.* *libesp_mm.a:esp_cache_msync.* *libesp_hw_support.a:systimer.* *libesp_hw_support.a:rtc_clk.* *libesp_hw_support.a:mspi_timing_tuning.* *libesp_hw_support.a:mspi_timing_config.* *libesp_hw_support.a:mspi_timing_by_mspi_delay.* *libesp_hw_support.a:gdma.* *libesp_hw_support.a:esp_memory_utils.* *libesp_hw_support.a:cpu.* *libesp_hw_support.a:clk_utils.* *libesp_driver_rmt.a:rmt_tx.* *libclang_rt.builtins.a:_divsf3.* *libapp_trace.a:port_uart.* *libapp_trace.a:app_trace_util.* *libapp_trace.a:app_trace.* *libphy.a *libgcov.a) .rodata.* EXCLUDE_FILE(*libspi_flash.a:spi_flash_wrap.* *libspi_flash.a:spi_flash_os_func_app.* *libspi_flash.a:spi_flash_oct_flash_init.* *libspi_flash.a:spi_flash_hpm_enable.* *libspi_flash.a:spi_flash_chip_winbond.* *libspi_flash.a:spi_flash_chip_th.* *libspi_flash.a:spi_flash_chip_mxic_opi.* *libspi_flash.a:spi_flash_chip_mxic.* *libspi_flash.a:spi_flash_chip_issi.* *libspi_flash.a:spi_flash_chip_generic.* *libspi_flash.a:spi_flash_chip_gd.* *libspi_flash.a:spi_flash_chip_boya.* *libspi_flash.a:memspi_host_driver.* *libspi_flash.a:flash_brownout_hook.* *libsoc.a:lldesc.* *libnewlib.a:stdatomic.* *libnewlib.a:heap.* *libnewlib.a:assert.* *libnewlib.a:abort.* *liblog.a:util.* *liblog.a:log_timestamp_common.* *liblog.a:log_print.* *liblog.a:log_lock.* *liblog.a:log_format_text.* *liblog.a:log.* *libheap.a:tlsf.* *libheap.a:multi_heap.* *libhal.a:systimer_hal.* *libhal.a:spi_slave_hal_iram.* *libhal.a:spi_hal_iram.* *libhal.a:spi_flash_hal_iram.* *libhal.a:spi_flash_hal_gpspi.* *libhal.a:spi_flash_encrypt_hal_iram.* *libhal.a:mmu_hal.* *libhal.a:ledc_hal_iram.* *libhal.a:i2c_hal_iram.* *libhal.a:cache_hal.* *libgcc.a:_divsf3.* *libesp_system.a:ubsan.* *libesp_system.a:reset_reason.* *libesp_system.a:image_process.* *libesp_system.a:esp_err.* *libesp_rom.a:esp_rom_wdt.* *libesp_rom.a:esp_rom_systimer.* *libesp_rom.a:esp_rom_sys.* *libesp_rom.a:esp_rom_spiflash.* *libesp_rom.a:esp_rom_print.* *libesp_rom.a:esp_rom_cache_writeback_esp32s3.* *libesp_rom.a:esp_rom_cache_esp32s2_esp32s3.* *libesp_mm.a:esp_cache_utils.* *libesp_mm.a:esp_cache_msync.* *libesp_hw_support.a:systimer.* *libesp_hw_support.a:rtc_clk.* *libesp_hw_support.a:mspi_timing_tuning.* *libesp_hw_support.a:mspi_timing_config.* *libesp_hw_support.a:mspi_timing_by_mspi_delay.* *libesp_hw_support.a:gdma.* *libesp_hw_support.a:esp_memory_utils.* *libesp_hw_support.a:cpu.* *libesp_hw_support.a:clk_utils.* *libesp_driver_rmt.a:rmt_tx.* *libclang_rt.builtins.a:_divsf3.* *libapp_trace.a:port_uart.* *libapp_trace.a:app_trace_util.* *libapp_trace.a:app_trace.* *libphy.a *libgcov.a) .sdata2 EXCLUDE_FILE(*libspi_flash.a:spi_flash_wrap.* *libspi_flash.a:spi_flash_os_func_app.* *libspi_flash.a:spi_flash_oct_flash_init.* *libspi_flash.a:spi_flash_hpm_enable.* *libspi_flash.a:spi_flash_chip_winbond.* *libspi_flash.a:spi_flash_chip_th.* *libspi_flash.a:spi_flash_chip_mxic_opi.* *libspi_flash.a:spi_flash_chip_mxic.* *libspi_flash.a:spi_flash_chip_issi.* *libspi_flash.a:spi_flash_chip_generic.* *libspi_flash.a:spi_flash_chip_gd.* *libspi_flash.a:spi_flash_chip_boya.* *libspi_flash.a:memspi_host_driver.* *libspi_flash.a:flash_brownout_hook.* *libsoc.a:lldesc.* *libnewlib.a:stdatomic.* *libnewlib.a:heap.* *libnewlib.a:assert.* *libnewlib.a:abort.* *liblog.a:util.* *liblog.a:log_timestamp_common.* *liblog.a:log_print.* *liblog.a:log_lock.* *liblog.a:log_format_text.* *liblog.a:log.* *libheap.a:tlsf.* *libheap.a:multi_heap.* *libhal.a:systimer_hal.* *libhal.a:spi_slave_hal_iram.* *libhal.a:spi_hal_iram.* *libhal.a:spi_flash_hal_iram.* *libhal.a:spi_flash_hal_gpspi.* *libhal.a:spi_flash_encrypt_hal_iram.* *libhal.a:mmu_hal.* *libhal.a:ledc_hal_iram.* *libhal.a:i2c_hal_iram.* *libhal.a:cache_hal.* *libgcc.a:_divsf3.* *libesp_system.a:ubsan.* *libesp_system.a:reset_reason.* *libesp_system.a:image_process.* *libesp_system.a:esp_err.* *libesp_rom.a:esp_rom_wdt.* *libesp_rom.a:esp_rom_systimer.* *libesp_rom.a:esp_rom_sys.* *libesp_rom.a:esp_rom_spiflash.* *libesp_rom.a:esp_rom_print.* *libesp_rom.a:esp_rom_cache_writeback_esp32s3.* *libesp_rom.a:esp_rom_cache_esp32s2_esp32s3.* *libesp_mm.a:esp_cache_utils.* *libesp_mm.a:esp_cache_msync.* *libesp_hw_support.a:systimer.* *libesp_hw_support.a:rtc_clk.* *libesp_hw_support.a:mspi_timing_tuning.* *libesp_hw_support.a:mspi_timing_config.* *libesp_hw_support.a:mspi_timing_by_mspi_delay.* *libesp_hw_support.a:gdma.* *libesp_hw_support.a:esp_memory_utils.* *libesp_hw_support.a:cpu.* *libesp_hw_support.a:clk_utils.* *libesp_driver_rmt.a:rmt_tx.* *libclang_rt.builtins.a:_divsf3.* *libapp_trace.a:port_uart.* *libapp_trace.a:app_trace_util.* *libapp_trace.a:app_trace.* *libphy.a *libgcov.a) .sdata2.* EXCLUDE_FILE(*libspi_flash.a:spi_flash_wrap.* *libspi_flash.a:spi_flash_os_func_app.* *libspi_flash.a:spi_flash_oct_flash_init.* *libspi_flash.a:spi_flash_hpm_enable.* *libspi_flash.a:spi_flash_chip_winbond.* *libspi_flash.a:spi_flash_chip_th.* *libspi_flash.a:spi_flash_chip_mxic_opi.* *libspi_flash.a:spi_flash_chip_mxic.* *libspi_flash.a:spi_flash_chip_issi.* *libspi_flash.a:spi_flash_chip_generic.* *libspi_flash.a:spi_flash_chip_gd.* *libspi_flash.a:spi_flash_chip_boya.* *libspi_flash.a:memspi_host_driver.* *libspi_flash.a:flash_brownout_hook.* *libsoc.a:lldesc.* *libnewlib.a:stdatomic.* *libnewlib.a:heap.* *libnewlib.a:assert.* *libnewlib.a:abort.* *liblog.a:util.* *liblog.a:log_timestamp_common.* *liblog.a:log_print.* *liblog.a:log_lock.* *liblog.a:log_format_text.* *liblog.a:log.* *libheap.a:tlsf.* *libheap.a:multi_heap.* *libhal.a:systimer_hal.* *libhal.a:spi_slave_hal_iram.* *libhal.a:spi_hal_iram.* *libhal.a:spi_flash_hal_iram.* *libhal.a:spi_flash_hal_gpspi.* *libhal.a:spi_flash_encrypt_hal_iram.* *libhal.a:mmu_hal.* *libhal.a:ledc_hal_iram.* *libhal.a:i2c_hal_iram.* *libhal.a:cache_hal.* *libgcc.a:_divsf3.* *libesp_system.a:ubsan.* *libesp_system.a:reset_reason.* *libesp_system.a:image_process.* *libesp_system.a:esp_err.* *libesp_rom.a:esp_rom_wdt.* *libesp_rom.a:esp_rom_systimer.* *libesp_rom.a:esp_rom_sys.* *libesp_rom.a:esp_rom_spiflash.* *libesp_rom.a:esp_rom_print.* *libesp_rom.a:esp_rom_cache_writeback_esp32s3.* *libesp_rom.a:esp_rom_cache_esp32s2_esp32s3.* *libesp_mm.a:esp_cache_utils.* *libesp_mm.a:esp_cache_msync.* *libesp_hw_support.a:systimer.* *libesp_hw_support.a:rtc_clk.* *libesp_hw_support.a:mspi_timing_tuning.* *libesp_hw_support.a:mspi_timing_config.* *libesp_hw_support.a:mspi_timing_by_mspi_delay.* *libesp_hw_support.a:gdma.* *libesp_hw_support.a:esp_memory_utils.* *libesp_hw_support.a:cpu.* *libesp_hw_support.a:clk_utils.* *libesp_driver_rmt.a:rmt_tx.* *libclang_rt.builtins.a:_divsf3.* *libapp_trace.a:port_uart.* *libapp_trace.a:app_trace_util.* *libapp_trace.a:app_trace.* *libphy.a *libgcov.a) .srodata EXCLUDE_FILE(*libspi_flash.a:spi_flash_wrap.* *libspi_flash.a:spi_flash_os_func_app.* *libspi_flash.a:spi_flash_oct_flash_init.* *libspi_flash.a:spi_flash_hpm_enable.* *libspi_flash.a:spi_flash_chip_winbond.* *libspi_flash.a:spi_flash_chip_th.* *libspi_flash.a:spi_flash_chip_mxic_opi.* *libspi_flash.a:spi_flash_chip_mxic.* *libspi_flash.a:spi_flash_chip_issi.* *libspi_flash.a:spi_flash_chip_generic.* *libspi_flash.a:spi_flash_chip_gd.* *libspi_flash.a:spi_flash_chip_boya.* *libspi_flash.a:memspi_host_driver.* *libspi_flash.a:flash_brownout_hook.* *libsoc.a:lldesc.* *libnewlib.a:stdatomic.* *libnewlib.a:heap.* *libnewlib.a:assert.* *libnewlib.a:abort.* *liblog.a:util.* *liblog.a:log_timestamp_common.* *liblog.a:log_print.* *liblog.a:log_lock.* *liblog.a:log_format_text.* *liblog.a:log.* *libheap.a:tlsf.* *libheap.a:multi_heap.* *libhal.a:systimer_hal.* *libhal.a:spi_slave_hal_iram.* *libhal.a:spi_hal_iram.* *libhal.a:spi_flash_hal_iram.* *libhal.a:spi_flash_hal_gpspi.* *libhal.a:spi_flash_encrypt_hal_iram.* *libhal.a:mmu_hal.* *libhal.a:ledc_hal_iram.* *libhal.a:i2c_hal_iram.* *libhal.a:cache_hal.* *libgcc.a:_divsf3.* *libesp_system.a:ubsan.* *libesp_system.a:reset_reason.* *libesp_system.a:image_process.* *libesp_system.a:esp_err.* *libesp_rom.a:esp_rom_wdt.* *libesp_rom.a:esp_rom_systimer.* *libesp_rom.a:esp_rom_sys.* *libesp_rom.a:esp_rom_spiflash.* *libesp_rom.a:esp_rom_print.* *libesp_rom.a:esp_rom_cache_writeback_esp32s3.* *libesp_rom.a:esp_rom_cache_esp32s2_esp32s3.* *libesp_mm.a:esp_cache_utils.* *libesp_mm.a:esp_cache_msync.* *libesp_hw_support.a:systimer.* *libesp_hw_support.a:rtc_clk.* *libesp_hw_support.a:mspi_timing_tuning.* *libesp_hw_support.a:mspi_timing_config.* *libesp_hw_support.a:mspi_timing_by_mspi_delay.* *libesp_hw_support.a:gdma.* *libesp_hw_support.a:esp_memory_utils.* *libesp_hw_support.a:cpu.* *libesp_hw_support.a:clk_utils.* *libesp_driver_rmt.a:rmt_tx.* *libclang_rt.builtins.a:_divsf3.* *libapp_trace.a:port_uart.* *libapp_trace.a:app_trace_util.* *libapp_trace.a:app_trace.* *libphy.a *libgcov.a) .srodata.*)
  .rodata.__esp_system_init_fn_init_show_app_info.str1.4
-                0x3c060120     0xa7aa esp-idf/esp_app_format/libesp_app_format.a(esp_app_desc.c.obj)
+                0x3c060120     0xa7ae esp-idf/esp_app_format/libesp_app_format.a(esp_app_desc.c.obj)
                                  0xee (size before relaxing)
  .rodata.__esp_system_init_fn_init_efuse_show_app_info.str1.4
-                0x3c06a8ca       0xa2 esp-idf/efuse/libefuse.a(esp_efuse_startup.c.obj)
+                0x3c06a8ce       0xa2 esp-idf/efuse/libefuse.a(esp_efuse_startup.c.obj)
  .rodata.__esp_system_init_fn_init_efuse.str1.4
-                0x3c06a8ca       0x31 esp-idf/efuse/libefuse.a(esp_efuse_startup.c.obj)
- *fill*         0x3c06a8ca        0x2 
+                0x3c06a8ce       0x31 esp-idf/efuse/libefuse.a(esp_efuse_startup.c.obj)
+ *fill*         0x3c06a8ce        0x2 
  .rodata.__FUNCTION__$0
-                0x3c06a8cc       0x20 esp-idf/efuse/libefuse.a(esp_efuse_startup.c.obj)
+                0x3c06a8d0       0x20 esp-idf/efuse/libefuse.a(esp_efuse_startup.c.obj)
  .rodata.__esp_system_init_fn_init_show_cpu_freq.str1.4
-                0x3c06a8ec       0x51 esp-idf/esp_system/libesp_system.a(startup_funcs.c.obj)
+                0x3c06a8f0       0x51 esp-idf/esp_system/libesp_system.a(startup_funcs.c.obj)
  .rodata.__esp_system_init_fn_init_flash.str1.4
-                0x3c06a8ec       0x40 esp-idf/esp_system/libesp_system.a(startup_funcs.c.obj)
+                0x3c06a8f0       0x40 esp-idf/esp_system/libesp_system.a(startup_funcs.c.obj)
  .rodata.__func__$0
-                0x3c06a8ec       0x20 esp-idf/esp_system/libesp_system.a(startup_funcs.c.obj)
+                0x3c06a8f0       0x20 esp-idf/esp_system/libesp_system.a(startup_funcs.c.obj)
  .rodata.start_other_core.str1.4
-                0x3c06a90c       0xb9 esp-idf/esp_system/libesp_system.a(cpu_start.c.obj)
+                0x3c06a910       0xb9 esp-idf/esp_system/libesp_system.a(cpu_start.c.obj)
  .rodata.system_early_init.str1.4
-                0x3c06a90c      0x12a esp-idf/esp_system/libesp_system.a(cpu_start.c.obj)
- .rodata        0x3c06a90c       0x20 esp-idf/esp_system/libesp_system.a(cpu_start.c.obj)
+                0x3c06a910      0x12a esp-idf/esp_system/libesp_system.a(cpu_start.c.obj)
+ .rodata        0x3c06a910       0x20 esp-idf/esp_system/libesp_system.a(cpu_start.c.obj)
  .rodata.select_rtc_slow_clk.str1.4
-                0x3c06a92c       0x51 esp-idf/esp_system/libesp_system.a(clk.c.obj)
- .rodata        0x3c06a92c        0x4 esp-idf/esp_system/libesp_system.a(clk.c.obj)
+                0x3c06a930       0x51 esp-idf/esp_system/libesp_system.a(clk.c.obj)
+ .rodata        0x3c06a930        0x4 esp-idf/esp_system/libesp_system.a(clk.c.obj)
  .rodata.esp_clk_init.str1.4
-                0x3c06a930       0x68 esp-idf/esp_system/libesp_system.a(clk.c.obj)
+                0x3c06a934       0x68 esp-idf/esp_system/libesp_system.a(clk.c.obj)
  .rodata.__func__$0
-                0x3c06a930        0xd esp-idf/esp_system/libesp_system.a(clk.c.obj)
- *fill*         0x3c06a93d        0x3 
- .rodata        0x3c06a940       0x10 esp-idf/esp_system/libesp_system.a(system_internal.c.obj)
+                0x3c06a934        0xd esp-idf/esp_system/libesp_system.a(clk.c.obj)
+ *fill*         0x3c06a941        0x3 
+ .rodata        0x3c06a944       0x10 esp-idf/esp_system/libesp_system.a(system_internal.c.obj)
  .rodata.str1.4
-                0x3c06a950      0x186 esp-idf/esp_system/libesp_system.a(cache_err_int.c.obj)
+                0x3c06a954      0x186 esp-idf/esp_system/libesp_system.a(cache_err_int.c.obj)
  .rodata.acs_int_st_bits
-                0x3c06a950       0x10 esp-idf/esp_system/libesp_system.a(cache_err_int.c.obj)
-                0x3c06a950                acs_int_st_bits
+                0x3c06a954       0x10 esp-idf/esp_system/libesp_system.a(cache_err_int.c.obj)
+                0x3c06a954                acs_int_st_bits
  .rodata.ilg_int_st_bits
-                0x3c06a960       0x60 esp-idf/esp_system/libesp_system.a(cache_err_int.c.obj)
-                0x3c06a960                ilg_int_st_bits
- .rodata        0x3c06a9c0       0x10 esp-idf/esp_system/libesp_system.a(panic.c.obj)
+                0x3c06a964       0x60 esp-idf/esp_system/libesp_system.a(cache_err_int.c.obj)
+                0x3c06a964                ilg_int_st_bits
+ .rodata        0x3c06a9c4       0x10 esp-idf/esp_system/libesp_system.a(panic.c.obj)
  .rodata.esp_panic_handler_increment_entry_count.str1.4
-                0x3c06a9d0       0x4c esp-idf/esp_system/libesp_system.a(panic.c.obj)
+                0x3c06a9d4       0x4c esp-idf/esp_system/libesp_system.a(panic.c.obj)
  .rodata.esp_panic_handler.str1.4
-                0x3c06a9d0       0x87 esp-idf/esp_system/libesp_system.a(panic.c.obj)
+                0x3c06a9d4       0x87 esp-idf/esp_system/libesp_system.a(panic.c.obj)
  .rodata.do_system_init_fn.str1.4
-                0x3c06a9d0       0x46 esp-idf/esp_system/libesp_system.a(startup.c.obj)
+                0x3c06a9d4       0x46 esp-idf/esp_system/libesp_system.a(startup.c.obj)
  .rodata.g_startup_fn
-                0x3c06a9d0        0x8 esp-idf/esp_system/libesp_system.a(startup.c.obj)
-                0x3c06a9d0                g_startup_fn
+                0x3c06a9d4        0x8 esp-idf/esp_system/libesp_system.a(startup.c.obj)
+                0x3c06a9d4                g_startup_fn
  .rodata.frame_to_panic_info.str1.4
-                0x3c06a9d8        0x8 esp-idf/esp_system/libesp_system.a(panic_handler.c.obj)
+                0x3c06a9dc        0x8 esp-idf/esp_system/libesp_system.a(panic_handler.c.obj)
  .rodata.print_state_for_core.str1.4
-                0x3c06a9d8        0x3 esp-idf/esp_system/libesp_system.a(panic_handler.c.obj)
+                0x3c06a9dc        0x3 esp-idf/esp_system/libesp_system.a(panic_handler.c.obj)
  .rodata.print_debug_exception_details.str1.4
-                0x3c06a9d8       0x93 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06a9dc       0x93 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.print_illegal_instruction_details.str1.4
-                0x3c06a9d8       0x1a esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06a9dc       0x1a esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.print_cache_err_details.str1.4
-                0x3c06a9d8       0x5f esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06a9dc       0x5f esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.panic_print_registers.str1.4
-                0x3c06a9d8      0x1a1 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
- .rodata        0x3c06a9d8       0x60 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06a9dc      0x1a1 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+ .rodata        0x3c06a9dc       0x60 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.panic_arch_fill_info.str1.4
-                0x3c06aa38       0x21 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06aa3c       0x21 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.panic_soc_fill_info.str1.4
-                0x3c06aa38        0xf esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06aa3c        0xf esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.str1.4
-                0x3c06aa38      0x28b esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06aa3c      0x28b esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.pseudo_reason$0
-                0x3c06aa38       0x20 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06aa3c       0x20 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.reason$1
-                0x3c06aa58       0xa0 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
+                0x3c06aa5c       0xa0 esp-idf/esp_system/libesp_system.a(panic_arch.c.obj)
  .rodata.str1.4
-                0x3c06aaf8       0xbd esp-idf/esp_system/libesp_system.a(debug_helpers.c.obj)
+                0x3c06aafc       0xbd esp-idf/esp_system/libesp_system.a(debug_helpers.c.obj)
  .rodata.str1.4
-                0x3c06aaf8       0x42 esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
+                0x3c06aafc       0x42 esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
  .rodata.esp_ipc_init.str1.4
-                0x3c06aaf8       0x15 esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
+                0x3c06aafc       0x15 esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
  .rodata.__func__$0
-                0x3c06aaf8        0x9 esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
- *fill*         0x3c06ab01        0x3 
+                0x3c06aafc        0x9 esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
+ *fill*         0x3c06ab05        0x3 
  .rodata.__func__$1
-                0x3c06ab04        0xd esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
- *fill*         0x3c06ab11        0x3 
+                0x3c06ab08        0xd esp-idf/esp_system/libesp_system.a(esp_ipc.c.obj)
+ *fill*         0x3c06ab15        0x3 
  .rodata.esp_unknown_msg
-                0x3c06ab14        0x6 esp-idf/esp_common/libesp_common.a(esp_err_to_name.c.obj)
+                0x3c06ab18        0x6 esp-idf/esp_common/libesp_common.a(esp_err_to_name.c.obj)
  .rodata.str1.4
-                0x3c06ab1a     0x190a esp-idf/esp_common/libesp_common.a(esp_err_to_name.c.obj)
- *fill*         0x3c06ab1a        0x2 
+                0x3c06ab1e     0x190a esp-idf/esp_common/libesp_common.a(esp_err_to_name.c.obj)
+ *fill*         0x3c06ab1e        0x2 
  .rodata.esp_err_msg_table
-                0x3c06ab1c      0x710 esp-idf/esp_common/libesp_common.a(esp_err_to_name.c.obj)
+                0x3c06ab20      0x710 esp-idf/esp_common/libesp_common.a(esp_err_to_name.c.obj)
  .rodata.esp_log_cache_set_level.str1.4
-                0x3c06b22c       0x95 esp-idf/log/liblog.a(log_binary_heap.c.obj)
+                0x3c06b230       0x95 esp-idf/log/liblog.a(log_binary_heap.c.obj)
  .rodata.__func__$0
-                0x3c06b22c       0x18 esp-idf/log/liblog.a(log_binary_heap.c.obj)
+                0x3c06b230       0x18 esp-idf/log/liblog.a(log_binary_heap.c.obj)
  .rodata.__func__$1
-                0x3c06b244       0x18 esp-idf/heap/libheap.a(heap_caps.c.obj)
+                0x3c06b248       0x18 esp-idf/heap/libheap.a(heap_caps.c.obj)
  .rodata.__func__$6
-                0x3c06b25c       0x11 esp-idf/heap/libheap.a(heap_caps.c.obj)
- *fill*         0x3c06b26d        0x3 
+                0x3c06b260       0x11 esp-idf/heap/libheap.a(heap_caps.c.obj)
+ *fill*         0x3c06b271        0x3 
  .rodata.__func__$7
-                0x3c06b270       0x12 esp-idf/heap/libheap.a(heap_caps.c.obj)
- *fill*         0x3c06b282        0x2 
+                0x3c06b274       0x12 esp-idf/heap/libheap.a(heap_caps.c.obj)
+ *fill*         0x3c06b286        0x2 
  .rodata.__func__$11
-                0x3c06b284       0x1a esp-idf/heap/libheap.a(heap_caps.c.obj)
- *fill*         0x3c06b29e        0x2 
+                0x3c06b288       0x1a esp-idf/heap/libheap.a(heap_caps.c.obj)
+ *fill*         0x3c06b2a2        0x2 
  .rodata.__func__$12
-                0x3c06b2a0       0x19 esp-idf/heap/libheap.a(heap_caps.c.obj)
- *fill*         0x3c06b2b9        0x3 
+                0x3c06b2a4       0x19 esp-idf/heap/libheap.a(heap_caps.c.obj)
+ *fill*         0x3c06b2bd        0x3 
  .rodata.__func__$13
-                0x3c06b2bc       0x11 esp-idf/heap/libheap.a(heap_caps.c.obj)
+                0x3c06b2c0       0x11 esp-idf/heap/libheap.a(heap_caps.c.obj)
  .rodata.register_heap.str1.4
-                0x3c06b2cd       0x43 esp-idf/heap/libheap.a(heap_caps_init.c.obj)
+                0x3c06b2d1       0x43 esp-idf/heap/libheap.a(heap_caps_init.c.obj)
  .rodata.heap_caps_init.str1.4
-                0x3c06b2cd      0x11c esp-idf/heap/libheap.a(heap_caps_init.c.obj)
- *fill*         0x3c06b2cd        0x3 
+                0x3c06b2d1      0x11c esp-idf/heap/libheap.a(heap_caps_init.c.obj)
+ *fill*         0x3c06b2d1        0x3 
  .rodata.__func__$1
-                0x3c06b2d0       0x14 esp-idf/heap/libheap.a(heap_caps_init.c.obj)
+                0x3c06b2d4       0x14 esp-idf/heap/libheap.a(heap_caps_init.c.obj)
  .rodata.__func__$2
-                0x3c06b2e4        0xf esp-idf/heap/libheap.a(heap_caps_init.c.obj)
- *fill*         0x3c06b2f3        0x1 
+                0x3c06b2e8        0xf esp-idf/heap/libheap.a(heap_caps_init.c.obj)
+ *fill*         0x3c06b2f7        0x1 
  .rodata.__func__$3
-                0x3c06b2f4        0xe esp-idf/heap/libheap.a(heap_caps_init.c.obj)
+                0x3c06b2f8        0xe esp-idf/heap/libheap.a(heap_caps_init.c.obj)
  .rodata.s_prepare_reserved_regions.str1.4
-                0x3c06b302       0xfa esp-idf/heap/libheap.a(memory_layout_utils.c.obj)
- *fill*         0x3c06b302        0x2 
+                0x3c06b306       0xfa esp-idf/heap/libheap.a(memory_layout_utils.c.obj)
+ *fill*         0x3c06b306        0x2 
  .rodata.__func__$0
-                0x3c06b304       0x1b esp-idf/heap/libheap.a(memory_layout_utils.c.obj)
- *fill*         0x3c06b31f        0x1 
+                0x3c06b308       0x1b esp-idf/heap/libheap.a(memory_layout_utils.c.obj)
+ *fill*         0x3c06b323        0x1 
  .rodata.soc_memory_region_count
-                0x3c06b320        0x4 esp-idf/heap/libheap.a(memory_layout.c.obj)
-                0x3c06b320                soc_memory_region_count
+                0x3c06b324        0x4 esp-idf/heap/libheap.a(memory_layout.c.obj)
+                0x3c06b324                soc_memory_region_count
  .rodata.soc_memory_regions
-                0x3c06b324       0xc8 esp-idf/heap/libheap.a(memory_layout.c.obj)
-                0x3c06b324                soc_memory_regions
+                0x3c06b328       0xc8 esp-idf/heap/libheap.a(memory_layout.c.obj)
+                0x3c06b328                soc_memory_regions
  .rodata.str1.4
-                0x3c06b3ec       0x23 esp-idf/heap/libheap.a(memory_layout.c.obj)
+                0x3c06b3f0       0x23 esp-idf/heap/libheap.a(memory_layout.c.obj)
  .rodata.soc_memory_types
-                0x3c06b3ec       0x50 esp-idf/heap/libheap.a(memory_layout.c.obj)
-                0x3c06b3ec                soc_memory_types
+                0x3c06b3f0       0x50 esp-idf/heap/libheap.a(memory_layout.c.obj)
+                0x3c06b3f0                soc_memory_types
  .rodata.str1.4
-                0x3c06b43c      0x179 esp-idf/heap/libheap.a(heap_caps_base.c.obj)
+                0x3c06b440      0x179 esp-idf/heap/libheap.a(heap_caps_base.c.obj)
  .rodata.__func__$0
-                0x3c06b43c       0x17 esp-idf/heap/libheap.a(heap_caps_base.c.obj)
- *fill*         0x3c06b453        0x1 
+                0x3c06b440       0x17 esp-idf/heap/libheap.a(heap_caps_base.c.obj)
+ *fill*         0x3c06b457        0x1 
  .rodata.__func__$1
-                0x3c06b454       0x18 esp-idf/heap/libheap.a(heap_caps_base.c.obj)
+                0x3c06b458       0x18 esp-idf/heap/libheap.a(heap_caps_base.c.obj)
  .rodata.__func__$2
-                0x3c06b46c        0xf esp-idf/heap/libheap.a(heap_caps_base.c.obj)
+                0x3c06b470        0xf esp-idf/heap/libheap.a(heap_caps_base.c.obj)
  .rodata.find_desc_for_source.str1.4
-                0x3c06b47b       0x39 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+                0x3c06b47f       0x39 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
  .rodata.is_vect_desc_usable.str1.4
-                0x3c06b47b       0x49 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+                0x3c06b47f       0x49 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
  .rodata.esp_intr_alloc_intrstatus_bind.str1.4
-                0x3c06b47b       0xb2 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+                0x3c06b47f       0xb2 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
  .rodata.intr_free_for_current_cpu.str1.4
-                0x3c06b47b        0x4 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
- *fill*         0x3c06b47b        0x1 
+                0x3c06b47f        0x4 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+ *fill*         0x3c06b47f        0x1 
  .rodata.__func__$0
-                0x3c06b47c       0x11 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
- *fill*         0x3c06b48d        0x3 
+                0x3c06b480       0x11 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+ *fill*         0x3c06b491        0x3 
  .rodata.__func__$1
-                0x3c06b490       0x1a esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
- *fill*         0x3c06b4aa        0x2 
+                0x3c06b494       0x1a esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+ *fill*         0x3c06b4ae        0x2 
  .rodata.__func__$2
-                0x3c06b4ac       0x16 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
- *fill*         0x3c06b4c2        0x2 
+                0x3c06b4b0       0x16 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+ *fill*         0x3c06b4c6        0x2 
  .rodata.__func__$3
-                0x3c06b4c4       0x19 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
- *fill*         0x3c06b4dd        0x3 
+                0x3c06b4c8       0x19 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+ *fill*         0x3c06b4e1        0x3 
  .rodata.__func__$5
-                0x3c06b4e0       0x14 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+                0x3c06b4e4       0x14 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
  .rodata.__func__$6
-                0x3c06b4f4       0x15 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
+                0x3c06b4f8       0x15 esp-idf/esp_hw_support/libesp_hw_support.a(intr_alloc.c.obj)
  .rodata.periph_module_enable.str1.4
-                0x3c06b509       0x4a esp-idf/esp_hw_support/libesp_hw_support.a(periph_ctrl.c.obj)
- *fill*         0x3c06b509        0x3 
+                0x3c06b50d       0x4a esp-idf/esp_hw_support/libesp_hw_support.a(periph_ctrl.c.obj)
+ *fill*         0x3c06b50d        0x3 
  .rodata.__func__$2
-                0x3c06b50c       0x15 esp-idf/esp_hw_support/libesp_hw_support.a(periph_ctrl.c.obj)
+                0x3c06b510       0x15 esp-idf/esp_hw_support/libesp_hw_support.a(periph_ctrl.c.obj)
  .rodata.esp_sleep_config_gpio_isolate.str1.4
-                0x3c06b521       0x4b esp-idf/esp_hw_support/libesp_hw_support.a(sleep_gpio.c.obj)
+                0x3c06b525       0x4b esp-idf/esp_hw_support/libesp_hw_support.a(sleep_gpio.c.obj)
  .rodata.esp_sleep_enable_gpio_switch.str1.4
-                0x3c06b521       0x50 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_gpio.c.obj)
- *fill*         0x3c06b521        0x3 
- .rodata        0x3c06b524        0x5 esp-idf/esp_hw_support/libesp_hw_support.a(brownout.c.obj)
+                0x3c06b525       0x50 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_gpio.c.obj)
+ *fill*         0x3c06b525        0x3 
+ .rodata        0x3c06b528        0x5 esp-idf/esp_hw_support/libesp_hw_support.a(brownout.c.obj)
  .rodata.set_ocode_by_efuse.str1.4
-                0x3c06b529       0x4c esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+                0x3c06b52d       0x4c esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
  .rodata.get_dig1v3_dbias_by_efuse.str1.4
-                0x3c06b529       0x14 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+                0x3c06b52d       0x14 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
  .rodata.calibrate_ocode.str1.4
-                0x3c06b529       0x2e esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
- *fill*         0x3c06b529        0x3 
- .rodata        0x3c06b52c        0xe esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
- *fill*         0x3c06b53a        0x2 
+                0x3c06b52d       0x2e esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+ *fill*         0x3c06b52d        0x3 
+ .rodata        0x3c06b530        0xe esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+ *fill*         0x3c06b53e        0x2 
  .rodata.__func__$0
-                0x3c06b53c       0x17 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
- *fill*         0x3c06b553        0x1 
+                0x3c06b540       0x17 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+ *fill*         0x3c06b557        0x1 
  .rodata.__func__$1
-                0x3c06b554       0x17 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
- *fill*         0x3c06b56b        0x1 
+                0x3c06b558       0x17 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+ *fill*         0x3c06b56f        0x1 
  .rodata.__func__$2
-                0x3c06b56c       0x1a esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
- *fill*         0x3c06b586        0x2 
+                0x3c06b570       0x1a esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+ *fill*         0x3c06b58a        0x2 
  .rodata.__func__$3
-                0x3c06b588       0x13 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
+                0x3c06b58c       0x13 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_init.c.obj)
  .rodata.rtc_clk_cal_ratio.str1.4
-                0x3c06b59b       0x48 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
+                0x3c06b59f       0x48 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
  .rodata.rtc_time_us_to_slowclk.str1.4
-                0x3c06b59b        0x7 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
- *fill*         0x3c06b59b        0x1 
+                0x3c06b59f        0x7 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
+ *fill*         0x3c06b59f        0x1 
  .rodata.__func__$2
-                0x3c06b59c       0x17 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
- *fill*         0x3c06b5b3        0x1 
+                0x3c06b5a0       0x17 esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
+ *fill*         0x3c06b5b7        0x1 
  .rodata.__func__$1
-                0x3c06b5b4        0xc esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
- .rodata        0x3c06b5c0       0x38 esp-idf/esp_hw_support/libesp_hw_support.a(esp_memprot.c.obj)
+                0x3c06b5b8        0xc esp-idf/esp_hw_support/libesp_hw_support.a(rtc_time.c.obj)
+ .rodata        0x3c06b5c4       0x38 esp-idf/esp_hw_support/libesp_hw_support.a(esp_memprot.c.obj)
  .rodata.esp_mprot_set_prot.str1.4
-                0x3c06b5f8      0x7dd esp-idf/esp_hw_support/libesp_hw_support.a(esp_memprot.c.obj)
+                0x3c06b5fc      0x7dd esp-idf/esp_hw_support/libesp_hw_support.a(esp_memprot.c.obj)
  .rodata.esp_cpu_intr_get_desc.str1.4
-                0x3c06b5f8       0x84 esp-idf/esp_hw_support/libesp_hw_support.a(esp_cpu_intr.c.obj)
+                0x3c06b5fc       0x84 esp-idf/esp_hw_support/libesp_hw_support.a(esp_cpu_intr.c.obj)
  .rodata.__func__$0
-                0x3c06b5f8       0x16 esp-idf/esp_hw_support/libesp_hw_support.a(esp_cpu_intr.c.obj)
- *fill*         0x3c06b60e        0x2 
+                0x3c06b5fc       0x16 esp-idf/esp_hw_support/libesp_hw_support.a(esp_cpu_intr.c.obj)
+ *fill*         0x3c06b612        0x2 
  .rodata.intr_desc_table
-                0x3c06b610      0x200 esp-idf/esp_hw_support/libesp_hw_support.a(esp_cpu_intr.c.obj)
+                0x3c06b614      0x200 esp-idf/esp_hw_support/libesp_hw_support.a(esp_cpu_intr.c.obj)
  .rodata.s_sleep_hook_register.str1.4
-                0x3c06b810       0x4b esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
+                0x3c06b814       0x4b esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
  .rodata.str1.4
-                0x3c06b810      0x1ac esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
+                0x3c06b814      0x1ac esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
  .rodata.esp_sleep_sub_mode_config.str1.4
-                0x3c06b810       0x70 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
+                0x3c06b814       0x70 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
  .rodata.esp_sleep_sub_mode_dump_config.str1.4
-                0x3c06b810       0x29 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
+                0x3c06b814       0x29 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
  .rodata.s_submode2str
-                0x3c06b810       0x20 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
+                0x3c06b814       0x20 esp-idf/esp_hw_support/libesp_hw_support.a(sleep_modes.c.obj)
  .rodata.clk_tree_rtc_slow_calibration.str1.4
-                0x3c06b830       0x4f esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
+                0x3c06b834       0x4f esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
  .rodata.esp_clk_tree_lp_fast_get_freq_hz.str1.4
-                0x3c06b830        0x6 esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
+                0x3c06b834        0x6 esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
  .rodata.__func__$0
-                0x3c06b830       0x21 esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
- *fill*         0x3c06b851        0x3 
+                0x3c06b834       0x21 esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
+ *fill*         0x3c06b855        0x3 
  .rodata.__func__$1
-                0x3c06b854       0x1e esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
+                0x3c06b858       0x1e esp-idf/esp_hw_support/libesp_hw_support.a(esp_clk_tree_common.c.obj)
  .rodata.main_task.str1.4
-                0x3c06b872       0xba esp-idf/freertos/libfreertos.a(app_startup.c.obj)
+                0x3c06b876       0xba esp-idf/freertos/libfreertos.a(app_startup.c.obj)
  .rodata.esp_startup_start_app.str1.4
-                0x3c06b872       0x40 esp-idf/freertos/libfreertos.a(app_startup.c.obj)
- *fill*         0x3c06b872        0x2 
+                0x3c06b876       0x40 esp-idf/freertos/libfreertos.a(app_startup.c.obj)
+ *fill*         0x3c06b876        0x2 
  .rodata.__func__$0
-                0x3c06b874        0xa esp-idf/freertos/libfreertos.a(app_startup.c.obj)
- *fill*         0x3c06b87e        0x2 
+                0x3c06b878        0xa esp-idf/freertos/libfreertos.a(app_startup.c.obj)
+ *fill*         0x3c06b882        0x2 
  .rodata.__func__$1
-                0x3c06b880       0x16 esp-idf/freertos/libfreertos.a(app_startup.c.obj)
+                0x3c06b884       0x16 esp-idf/freertos/libfreertos.a(app_startup.c.obj)
  .rodata.prvNotifyQueueSetContainer.str1.4
-                0x3c06b896       0x8f esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a       0x8f esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueGenericReset.str1.4
-                0x3c06b896       0x2c esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a       0x2c esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueGenericCreateStatic.str1.4
-                0x3c06b896       0x37 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a       0x37 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueGenericGetStaticBuffers.str1.4
-                0x3c06b896        0xf esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a        0xf esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueGetMutexHolder.str1.4
-                0x3c06b896        0xb esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a        0xb esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueCreateCountingSemaphoreStatic.str1.4
-                0x3c06b896        0x8 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a        0x8 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueGenericSend.str1.4
-                0x3c06b896       0xfb esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a       0xfb esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.prvInitialiseMutex.str1.4
-                0x3c06b896       0x3b esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a       0x3b esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueGiveMutexRecursive.str1.4
-                0x3c06b896        0x8 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a        0x8 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueGiveFromISR.str1.4
-                0x3c06b896       0x7d esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a       0x7d esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueReceive.str1.4
-                0x3c06b896       0x66 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b89a       0x66 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.xQueueReceiveFromISR.str1.4
-                0x3c06b896       0x52 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b896        0x2 
+                0x3c06b89a       0x52 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b89a        0x2 
  .rodata.__func__$2
-                0x3c06b898        0xd esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b8a5        0x3 
+                0x3c06b89c        0xd esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b8a9        0x3 
  .rodata.__func__$7
-                0x3c06b8a8       0x15 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b8bd        0x3 
+                0x3c06b8ac       0x15 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b8c1        0x3 
  .rodata.__func__$9
-                0x3c06b8c0       0x14 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b8c4       0x14 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.__func__$10
-                0x3c06b8d4        0xe esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b8e2        0x2 
+                0x3c06b8d8        0xe esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b8e6        0x2 
  .rodata.__func__$11
-                0x3c06b8e4       0x12 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b8f6        0x2 
+                0x3c06b8e8       0x12 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b8fa        0x2 
  .rodata.__func__$12
-                0x3c06b8f8       0x19 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b911        0x3 
+                0x3c06b8fc       0x19 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b915        0x3 
  .rodata.__func__$13
-                0x3c06b914       0x1b esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b92f        0x1 
+                0x3c06b918       0x1b esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b933        0x1 
  .rodata.__func__$14
-                0x3c06b930       0x12 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b942        0x2 
+                0x3c06b934       0x12 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b946        0x2 
  .rodata.__func__$16
-                0x3c06b944       0x24 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b948       0x24 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.__func__$17
-                0x3c06b968       0x19 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b981        0x3 
+                0x3c06b96c       0x19 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b985        0x3 
  .rodata.__func__$18
-                0x3c06b984       0x19 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b99d        0x3 
+                0x3c06b988       0x19 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b9a1        0x3 
  .rodata.__func__$20
-                0x3c06b9a0       0x15 esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b9b5        0x3 
+                0x3c06b9a4       0x15 esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b9b9        0x3 
  .rodata.__func__$21
-                0x3c06b9b8       0x14 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06b9bc       0x14 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.__func__$22
-                0x3c06b9cc       0x1e esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06b9ea        0x2 
+                0x3c06b9d0       0x1e esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06b9ee        0x2 
  .rodata.__func__$23
-                0x3c06b9ec       0x1a esp-idf/freertos/libfreertos.a(queue.c.obj)
- *fill*         0x3c06ba06        0x2 
+                0x3c06b9f0       0x1a esp-idf/freertos/libfreertos.a(queue.c.obj)
+ *fill*         0x3c06ba0a        0x2 
  .rodata.__func__$24
-                0x3c06ba08       0x14 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06ba0c       0x14 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.__func__$25
-                0x3c06ba1c       0x13 esp-idf/freertos/libfreertos.a(queue.c.obj)
+                0x3c06ba20       0x13 esp-idf/freertos/libfreertos.a(queue.c.obj)
  .rodata.prvIsYieldRequiredSMP.str1.4
-                0x3c06ba2f       0x4a esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x4a esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.prvSelectHighestPriorityTaskSMP.str1.4
-                0x3c06ba2f       0x27 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x27 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.prvDeleteTCB.str1.4
-                0x3c06ba2f       0x32 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x32 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.prvInitialiseNewTask.str1.4
-                0x3c06ba2f       0x14 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x14 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.eTaskGetState.str1.4
-                0x3c06ba2f        0x6 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33        0x6 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskIncrementTick.str1.4
-                0x3c06ba2f       0x8e esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x8e esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskPlaceOnEventList.str1.4
-                0x3c06ba2f        0xc esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33        0xc esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskRemoveFromEventList.str1.4
-                0x3c06ba2f       0x49 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x49 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskRemoveFromUnorderedEventList.str1.4
-                0x3c06ba2f       0x3f esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x3f esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskSetTimeOutState.str1.4
-                0x3c06ba2f        0xa esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33        0xa esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskCheckForTimeOut.str1.4
-                0x3c06ba2f        0xe esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33        0xe esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskPrioritySet.str1.4
-                0x3c06ba2f       0x17 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x17 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskSuspend.str1.4
-                0x3c06ba2f       0x28 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x28 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskGetStaticBuffers.str1.4
-                0x3c06ba2f       0x3d esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x3d esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskDelete.str1.4
-                0x3c06ba2f       0x7f esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x7f esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskResumeAll.str1.4
-                0x3c06ba2f       0x7f esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x7f esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskPriorityDisinherit.str1.4
-                0x3c06ba2f       0x41 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x41 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskPriorityDisinheritAfterTimeout.str1.4
-                0x3c06ba2f       0x2b esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x2b esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.ulTaskGenericNotifyTake.str1.4
-                0x3c06ba2f       0x12 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x12 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskGenericNotify.str1.4
-                0x3c06ba2f       0x83 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x83 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskIncrementTickOtherCores.str1.4
-                0x3c06ba2f       0x55 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x55 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskCreatePinnedToCore.str1.4
-                0x3c06ba2f       0xbc esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0xbc esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskCreateStaticPinnedToCore.str1.4
-                0x3c06ba2f       0x65 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x65 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.prvCreateIdleTasks.str1.4
-                0x3c06ba2f        0x5 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33        0x5 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.vTaskStartScheduler.str1.4
-                0x3c06ba2f       0x12 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06ba33       0x12 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.xTaskGetIdleTaskHandleForCore.str1.4
-                0x3c06ba2f       0xbe esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06ba2f        0x1 
+                0x3c06ba33       0xbe esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06ba33        0x1 
  .rodata.__func__$2
-                0x3c06ba30       0x21 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06ba51        0x3 
+                0x3c06ba34       0x21 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06ba55        0x3 
  .rodata.__func__$3
-                0x3c06ba54       0x1e esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06ba72        0x2 
+                0x3c06ba58       0x1e esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06ba76        0x2 
  .rodata.__func__$4
-                0x3c06ba74       0x1e esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06ba92        0x2 
+                0x3c06ba78       0x1e esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06ba96        0x2 
  .rodata.__func__$5
-                0x3c06ba94       0x15 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06baa9        0x3 
+                0x3c06ba98       0x15 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06baad        0x3 
  .rodata.__func__$6
-                0x3c06baac       0x18 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bab0       0x18 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.__func__$7
-                0x3c06bac4       0x1d esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bae1        0x3 
+                0x3c06bac8       0x1d esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bae5        0x3 
  .rodata.__func__$9
-                0x3c06bae4       0x1e esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bb02        0x2 
+                0x3c06bae8       0x1e esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bb06        0x2 
  .rodata.__func__$11
-                0x3c06bb04       0x13 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bb17        0x1 
+                0x3c06bb08       0x13 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bb1b        0x1 
  .rodata.__func__$13
-                0x3c06bb18       0x18 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bb1c       0x18 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.__func__$14
-                0x3c06bb30       0x24 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bb34       0x24 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.__func__$15
-                0x3c06bb54       0x18 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bb58       0x18 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.__func__$17
-                0x3c06bb6c       0x15 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bb81        0x3 
+                0x3c06bb70       0x15 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bb85        0x3 
  .rodata.__func__$19
-                0x3c06bb84       0x22 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bba6        0x2 
+                0x3c06bb88       0x22 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bbaa        0x2 
  .rodata.__func__$20
-                0x3c06bba8       0x19 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bbc1        0x3 
+                0x3c06bbac       0x19 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bbc5        0x3 
  .rodata.__func__$21
-                0x3c06bbc4       0x20 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bbc8       0x20 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.__func__$22
-                0x3c06bbe4       0x1f esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bc03        0x1 
+                0x3c06bbe8       0x1f esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bc07        0x1 
  .rodata.__func__$23
-                0x3c06bc04       0x16 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bc1a        0x2 
+                0x3c06bc08       0x16 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bc1e        0x2 
  .rodata.__func__$24
-                0x3c06bc1c       0x20 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bc20       0x20 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.__func__$25
-                0x3c06bc3c       0x13 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bc4f        0x1 
+                0x3c06bc40       0x13 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bc53        0x1 
  .rodata.__func__$28
-                0x3c06bc50       0x16 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bc66        0x2 
+                0x3c06bc54       0x16 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bc6a        0x2 
  .rodata.__func__$30
-                0x3c06bc68        0xe esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bc76        0x2 
+                0x3c06bc6c        0xe esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bc7a        0x2 
  .rodata.__func__$31
-                0x3c06bc78        0xf esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bc87        0x1 
+                0x3c06bc7c        0xf esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bc8b        0x1 
  .rodata.__func__$32
-                0x3c06bc88       0x14 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bc8c       0x14 esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.__func__$36
-                0x3c06bc9c        0xd esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bca9        0x3 
+                0x3c06bca0        0xd esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bcad        0x3 
  .rodata.__func__$37
-                0x3c06bcac       0x16 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bcc2        0x2 
+                0x3c06bcb0       0x16 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bcc6        0x2 
  .rodata.__func__$38
-                0x3c06bcc4       0x11 esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bcd5        0x3 
+                0x3c06bcc8       0x11 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bcd9        0x3 
  .rodata.__func__$39
-                0x3c06bcd8        0xe esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bce6        0x2 
+                0x3c06bcdc        0xe esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bcea        0x2 
  .rodata.__func__$40
-                0x3c06bce8        0xb esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bcf3        0x1 
+                0x3c06bcec        0xb esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bcf7        0x1 
  .rodata.__func__$42
-                0x3c06bcf4        0xd esp-idf/freertos/libfreertos.a(tasks.c.obj)
- *fill*         0x3c06bd01        0x3 
+                0x3c06bcf8        0xd esp-idf/freertos/libfreertos.a(tasks.c.obj)
+ *fill*         0x3c06bd05        0x3 
  .rodata.__func__$43
-                0x3c06bd04        0xc esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bd08        0xc esp-idf/freertos/libfreertos.a(tasks.c.obj)
  .rodata.uxTopUsedPriority
-                0x3c06bd10        0x4 esp-idf/freertos/libfreertos.a(tasks.c.obj)
-                0x3c06bd10                uxTopUsedPriority
+                0x3c06bd14        0x4 esp-idf/freertos/libfreertos.a(tasks.c.obj)
+                0x3c06bd14                uxTopUsedPriority
  .rodata.vPortTaskWrapper.str1.4
-                0x3c06bd14       0x4d esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd18       0x4d esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.vPortTLSPointersDelCb.str1.4
-                0x3c06bd14       0x67 esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd18       0x67 esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.pxPortInitialiseStack.str1.4
-                0x3c06bd14       0x65 esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd18       0x65 esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.vPortAssertIfInISR.str1.4
-                0x3c06bd14       0x19 esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd18       0x19 esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.xPortEnterCriticalTimeout.str1.4
-                0x3c06bd14       0xef esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd18       0xef esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.vPortExitCritical.str1.4
-                0x3c06bd14       0x40 esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd18       0x40 esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.vApplicationStackOverflowHook.str1.4
-                0x3c06bd14       0x3c esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd18       0x3c esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.__func__$0
-                0x3c06bd14       0x11 esp-idf/freertos/libfreertos.a(port.c.obj)
- *fill*         0x3c06bd25        0x3 
+                0x3c06bd18       0x11 esp-idf/freertos/libfreertos.a(port.c.obj)
+ *fill*         0x3c06bd29        0x3 
  .rodata.__func__$1
-                0x3c06bd28       0x12 esp-idf/freertos/libfreertos.a(port.c.obj)
- *fill*         0x3c06bd3a        0x2 
+                0x3c06bd2c       0x12 esp-idf/freertos/libfreertos.a(port.c.obj)
+ *fill*         0x3c06bd3e        0x2 
  .rodata.__func__$2
-                0x3c06bd3c       0x11 esp-idf/freertos/libfreertos.a(port.c.obj)
- *fill*         0x3c06bd4d        0x3 
+                0x3c06bd40       0x11 esp-idf/freertos/libfreertos.a(port.c.obj)
+ *fill*         0x3c06bd51        0x3 
  .rodata.__func__$3
-                0x3c06bd50       0x13 esp-idf/freertos/libfreertos.a(port.c.obj)
- *fill*         0x3c06bd63        0x1 
+                0x3c06bd54       0x13 esp-idf/freertos/libfreertos.a(port.c.obj)
+ *fill*         0x3c06bd67        0x1 
  .rodata.__func__$4
-                0x3c06bd64       0x16 esp-idf/freertos/libfreertos.a(port.c.obj)
+                0x3c06bd68       0x16 esp-idf/freertos/libfreertos.a(port.c.obj)
  .rodata.vApplicationGetIdleTaskMemory.str1.4
-                0x3c06bd7a       0x5a esp-idf/freertos/libfreertos.a(port_common.c.obj)
- *fill*         0x3c06bd7a        0x2 
+                0x3c06bd7e       0x5a esp-idf/freertos/libfreertos.a(port_common.c.obj)
+ *fill*         0x3c06bd7e        0x2 
  .rodata.__func__$0
-                0x3c06bd7c       0x1f esp-idf/freertos/libfreertos.a(port_common.c.obj)
- *fill*         0x3c06bd9b        0x1 
+                0x3c06bd80       0x1f esp-idf/freertos/libfreertos.a(port_common.c.obj)
+ *fill*         0x3c06bd9f        0x1 
  .rodata.__func__$1
-                0x3c06bd9c       0x1e esp-idf/freertos/libfreertos.a(port_common.c.obj)
+                0x3c06bda0       0x1e esp-idf/freertos/libfreertos.a(port_common.c.obj)
  .rodata.vSystimerSetup.str1.4
-                0x3c06bdba       0xa8 esp-idf/freertos/libfreertos.a(port_systick.c.obj)
- *fill*         0x3c06bdba        0x2 
- .rodata        0x3c06bdbc        0x8 esp-idf/freertos/libfreertos.a(port_systick.c.obj)
+                0x3c06bdbe       0xa8 esp-idf/freertos/libfreertos.a(port_systick.c.obj)
+ *fill*         0x3c06bdbe        0x2 
+ .rodata        0x3c06bdc0        0x8 esp-idf/freertos/libfreertos.a(port_systick.c.obj)
  .rodata.__func__$0
-                0x3c06bdc4        0xf esp-idf/freertos/libfreertos.a(port_systick.c.obj)
+                0x3c06bdc8        0xf esp-idf/freertos/libfreertos.a(port_systick.c.obj)
  .rodata.__esp_system_init_fn_init_libc_stdio.str1.4
-                0x3c06bdd3        0xd esp-idf/newlib/libnewlib.a(init.c.obj)
+                0x3c06bdd7        0xd esp-idf/newlib/libnewlib.a(init.c.obj)
  .rodata.str1.4
-                0x3c06bdd3       0x95 esp-idf/newlib/libnewlib.a(locks.c.obj)
+                0x3c06bdd7       0x95 esp-idf/newlib/libnewlib.a(locks.c.obj)
  .rodata.esp_libc_locks_init.str1.4
-                0x3c06bdd3       0x68 esp-idf/newlib/libnewlib.a(locks.c.obj)
- *fill*         0x3c06bdd3        0x1 
+                0x3c06bdd7       0x68 esp-idf/newlib/libnewlib.a(locks.c.obj)
+ *fill*         0x3c06bdd7        0x1 
  .rodata.__func__$4
-                0x3c06bdd4       0x14 esp-idf/newlib/libnewlib.a(locks.c.obj)
+                0x3c06bdd8       0x14 esp-idf/newlib/libnewlib.a(locks.c.obj)
  .rodata.__func__$3
-                0x3c06bde8       0x13 esp-idf/newlib/libnewlib.a(locks.c.obj)
- *fill*         0x3c06bdfb        0x1 
+                0x3c06bdec       0x13 esp-idf/newlib/libnewlib.a(locks.c.obj)
+ *fill*         0x3c06bdff        0x1 
  .rodata.__func__$2
-                0x3c06bdfc       0x15 esp-idf/newlib/libnewlib.a(locks.c.obj)
- *fill*         0x3c06be11        0x3 
+                0x3c06be00       0x15 esp-idf/newlib/libnewlib.a(locks.c.obj)
+ *fill*         0x3c06be15        0x3 
  .rodata.__func__$1
-                0x3c06be14       0x15 esp-idf/newlib/libnewlib.a(locks.c.obj)
- *fill*         0x3c06be29        0x3 
+                0x3c06be18       0x15 esp-idf/newlib/libnewlib.a(locks.c.obj)
+ *fill*         0x3c06be2d        0x3 
  .rodata.__func__$0
-                0x3c06be2c        0xc esp-idf/newlib/libnewlib.a(locks.c.obj)
+                0x3c06be30        0xc esp-idf/newlib/libnewlib.a(locks.c.obj)
  .rodata.esp_libc_init_global_stdio.str1.4
-                0x3c06be38        0x6 esp-idf/newlib/libnewlib.a(newlib_init.c.obj)
+                0x3c06be3c        0x6 esp-idf/newlib/libnewlib.a(newlib_init.c.obj)
  .rodata.esp_timer_impl_init_system_time.str1.4
-                0x3c06be38       0x46 esp-idf/esp_timer/libesp_timer.a(system_time.c.obj)
+                0x3c06be3c       0x46 esp-idf/esp_timer/libesp_timer.a(system_time.c.obj)
  .rodata.str1.4
-                0x3c06be38       0x75 esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
- .rodata        0x3c06be38        0x8 esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
+                0x3c06be3c       0x75 esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
+ .rodata        0x3c06be3c        0x8 esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
  .rodata.esp_timer_impl_init.str1.4
-                0x3c06be40       0x98 esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
+                0x3c06be44       0x98 esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
  .rodata.__func__$0
-                0x3c06be40       0x1c esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
+                0x3c06be44       0x1c esp-idf/esp_timer/libesp_timer.a(esp_timer_impl_systimer.c.obj)
  .rodata.uart_access.str1.4
-                0x3c06be5c        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06be60        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.uart_fcntl.str1.4
-                0x3c06be5c       0x44 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06be60       0x44 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.uart_return_char.str1.4
-                0x3c06be5c       0x1d esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06be60       0x1d esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.uart_read.str1.4
-                0x3c06be5c        0xa esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06be60        0xa esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.uart_vfs_dev_register.str1.4
-                0x3c06be5c       0x87 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06be60       0x87 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.__func__$7
-                0x3c06be5c       0x16 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06be72        0x2 
+                0x3c06be60       0x16 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06be76        0x2 
  .rodata.__func__$6
-                0x3c06be74        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06be7f        0x1 
+                0x3c06be78        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06be83        0x1 
  .rodata.__func__$5
-                0x3c06be80       0x11 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06be91        0x3 
+                0x3c06be84       0x11 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06be95        0x3 
  .rodata.__func__$4
-                0x3c06be94        0xa esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06be9e        0x2 
+                0x3c06be98        0xa esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06bea2        0x2 
  .rodata.__func__$3
-                0x3c06bea0        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06beab        0x1 
+                0x3c06bea4        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06beaf        0x1 
  .rodata.__func__$2
-                0x3c06beac        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06beb7        0x1 
+                0x3c06beb0        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06bebb        0x1 
  .rodata.__func__$1
-                0x3c06beb8        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06bec3        0x1 
+                0x3c06bebc        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06bec7        0x1 
  .rodata.__func__$0
-                0x3c06bec4        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- *fill*         0x3c06becf        0x1 
+                0x3c06bec8        0xb esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ *fill*         0x3c06bed3        0x1 
  .rodata.s_vfs_uart
-                0x3c06bed0       0x38 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06bed4       0x38 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.s_vfs_uart_termios
-                0x3c06bf08       0x1c esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06bf0c       0x1c esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.s_vfs_uart_select
-                0x3c06bf24       0x18 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06bf28       0x18 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.s_vfs_uart_dir
-                0x3c06bf3c       0x40 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06bf40       0x40 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.s_uart_mount_points
-                0x3c06bf7c        0xc esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
- .rodata.s_ctx  0x3c06bf88        0xc esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+                0x3c06bf80        0xc esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
+ .rodata.s_ctx  0x3c06bf8c        0xc esp-idf/esp_driver_uart/libesp_driver_uart.a(uart_vfs.c.obj)
  .rodata.uart_reenable_intr_mask.str1.4
-                0x3c06bf94       0x2c esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x2c esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.uart_set_word_length.str1.4
-                0x3c06bf94       0x24 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x24 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.uart_set_stop_bits.str1.4
-                0x3c06bf94       0x24 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x24 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.uart_set_baudrate.str1.4
-                0x3c06bf94       0x54 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x54 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.uart_get_baudrate.str1.4
-                0x3c06bf94       0x25 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x25 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.uart_pattern_pop_pos.str1.4
-                0x3c06bf94       0x27 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x27 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.uart_wait_tx_done.str1.4
-                0x3c06bf94       0x98 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x98 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.uart_flush_input.str1.4
-                0x3c06bf94       0x23 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bf98       0x23 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.__FUNCTION__$36
-                0x3c06bf94       0x11 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06bfa5        0x3 
+                0x3c06bf98       0x11 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06bfa9        0x3 
  .rodata.__FUNCTION__$34
-                0x3c06bfa8       0x1b esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06bfc3        0x1 
+                0x3c06bfac       0x1b esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06bfc7        0x1 
  .rodata.__FUNCTION__$33
-                0x3c06bfc4       0x18 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06bfc8       0x18 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.__func__$28
-                0x3c06bfdc       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06bfee        0x2 
+                0x3c06bfe0       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06bff2        0x2 
  .rodata.__FUNCTION__$27
-                0x3c06bff0       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06c002        0x2 
+                0x3c06bff4       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06c006        0x2 
  .rodata.__FUNCTION__$7
-                0x3c06c004       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06c016        0x2 
+                0x3c06c008       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06c01a        0x2 
  .rodata.__FUNCTION__$6
-                0x3c06c018       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06c02a        0x2 
+                0x3c06c01c       0x12 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06c02e        0x2 
  .rodata.__FUNCTION__$5
-                0x3c06c02c       0x10 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06c030       0x10 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.__FUNCTION__$4
-                0x3c06c03c       0x10 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06c040       0x10 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.__FUNCTION__$3
-                0x3c06c04c       0x13 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06c05f        0x1 
+                0x3c06c050       0x13 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06c063        0x1 
  .rodata.__FUNCTION__$2
-                0x3c06c060       0x13 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06c073        0x1 
+                0x3c06c064       0x13 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06c077        0x1 
  .rodata.__FUNCTION__$1
-                0x3c06c074       0x15 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
- *fill*         0x3c06c089        0x3 
+                0x3c06c078       0x15 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+ *fill*         0x3c06c08d        0x3 
  .rodata.__FUNCTION__$0
-                0x3c06c08c       0x15 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
+                0x3c06c090       0x15 esp-idf/esp_driver_uart/libesp_driver_uart.a(uart.c.obj)
  .rodata.usb_serial_jtag_return_char.str1.4
-                0x3c06c0a1       0x5e esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+                0x3c06c0a5       0x5e esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
  .rodata.usb_serial_jtag_read.str1.4
-                0x3c06c0a1       0x1e esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+                0x3c06c0a5       0x1e esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
  .rodata.__esp_system_init_fn_init_vfs_usj_sec.str1.4
-                0x3c06c0a1        0xf esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
- *fill*         0x3c06c0a1        0x3 
+                0x3c06c0a5        0xf esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+ *fill*         0x3c06c0a5        0x3 
  .rodata.__func__$1
-                0x3c06c0a4       0x1c esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+                0x3c06c0a8       0x1c esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
  .rodata.__func__$0
-                0x3c06c0c0       0x15 esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
- *fill*         0x3c06c0d5        0x3 
+                0x3c06c0c4       0x15 esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+ *fill*         0x3c06c0d9        0x3 
  .rodata.s_vfs_jtag
-                0x3c06c0d8       0x38 esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+                0x3c06c0dc       0x38 esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
  .rodata.s_vfs_jtag_termios
-                0x3c06c110       0x1c esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+                0x3c06c114       0x1c esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
  .rodata.s_vfs_jtag_select
-                0x3c06c12c       0x18 esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
+                0x3c06c130       0x18 esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a(usb_serial_jtag_vfs.c.obj)
  .rodata.console_open.str1.4
-                0x3c06c144       0x1b esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
+                0x3c06c148       0x1b esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
  .rodata.esp_vfs_dev_console_register.str1.4
-                0x3c06c144        0xd esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
+                0x3c06c148        0xd esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
  .rodata.s_vfs_console
-                0x3c06c144       0x38 esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
+                0x3c06c148       0x38 esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
  .rodata.s_vfs_console_termios
-                0x3c06c17c       0x1c esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
+                0x3c06c180       0x1c esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
  .rodata.s_vfs_console_select
-                0x3c06c198       0x18 esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
+                0x3c06c19c       0x18 esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
  .rodata.s_vfs_console_dir
-                0x3c06c1b0       0x40 esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
+                0x3c06c1b4       0x40 esp-idf/esp_vfs_console/libesp_vfs_console.a(vfs_console.c.obj)
  .rodata.esp_vfs_register_fs_common.str1.4
-                0x3c06c1f0        0x1 esp-idf/vfs/libvfs.a(vfs.c.obj)
+                0x3c06c1f4        0x1 esp-idf/vfs/libvfs.a(vfs.c.obj)
  .rodata.esp_minify_vfs.str1.4
-                0x3c06c1f0       0x27 esp-idf/vfs/libvfs.a(vfs.c.obj)
+                0x3c06c1f4       0x27 esp-idf/vfs/libvfs.a(vfs.c.obj)
  .rodata.translate_path.str1.4
-                0x3c06c1f0       0x43 esp-idf/vfs/libvfs.a(vfs.c.obj)
+                0x3c06c1f4       0x43 esp-idf/vfs/libvfs.a(vfs.c.obj)
  .rodata.__func__$1
-                0x3c06c1f0        0xf esp-idf/vfs/libvfs.a(vfs.c.obj)
+                0x3c06c1f4        0xf esp-idf/vfs/libvfs.a(vfs.c.obj)
  .rodata.vfs_null_open.str1.4
-                0x3c06c1ff        0x2 esp-idf/vfs/libvfs.a(nullfs.c.obj)
+                0x3c06c203        0x2 esp-idf/vfs/libvfs.a(nullfs.c.obj)
  .rodata.esp_vfs_null_register.str1.4
-                0x3c06c1ff        0xa esp-idf/vfs/libvfs.a(nullfs.c.obj)
- *fill*         0x3c06c1ff        0x1 
+                0x3c06c203        0xa esp-idf/vfs/libvfs.a(nullfs.c.obj)
+ *fill*         0x3c06c203        0x1 
  .rodata.s_vfs_null
-                0x3c06c200       0x38 esp-idf/vfs/libvfs.a(nullfs.c.obj)
+                0x3c06c204       0x38 esp-idf/vfs/libvfs.a(nullfs.c.obj)
  .rodata.s_vfs_null_dir
-                0x3c06c238       0x40 esp-idf/vfs/libvfs.a(nullfs.c.obj)
+                0x3c06c23c       0x40 esp-idf/vfs/libvfs.a(nullfs.c.obj)
  .rodata.nv3007_send_cmd.str1.4
-                0x3c06c278       0x1f esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c27c       0x1f esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.button_init.str1.4
-                0x3c06c278       0x53 esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c27c       0x53 esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.pwr_supply_init.str1.4
-                0x3c06c278       0x49 esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c27c       0x49 esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.lcd_raw_init.str1.4
-                0x3c06c278       0x23 esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c27c       0x23 esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.spi_init.str1.4
-                0x3c06c278       0x79 esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c27c       0x79 esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.led_strip_init_white.str1.4
-                0x3c06c278       0x86 esp-idf/main/libmain.a(lvgl.c.obj)
- .rodata        0x3c06c278       0x2c esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c27c       0x86 esp-idf/main/libmain.a(lvgl.c.obj)
+ .rodata        0x3c06c27c       0x2c esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.button_monitor_task.str1.4
-                0x3c06c2a4       0xae esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c2a8       0xae esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.app_main.str1.4
-                0x3c06c2a4      0x1ed esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c2a8      0x1f1 esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.__func__$0
-                0x3c06c2a4       0x15 esp-idf/main/libmain.a(lvgl.c.obj)
- *fill*         0x3c06c2b9        0x3 
+                0x3c06c2a8       0x15 esp-idf/main/libmain.a(lvgl.c.obj)
+ *fill*         0x3c06c2bd        0x3 
  .rodata.__func__$1
-                0x3c06c2bc        0x9 esp-idf/main/libmain.a(lvgl.c.obj)
- *fill*         0x3c06c2c5        0x3 
+                0x3c06c2c0        0x9 esp-idf/main/libmain.a(lvgl.c.obj)
+ *fill*         0x3c06c2c9        0x3 
  .rodata.__func__$2
-                0x3c06c2c8       0x12 esp-idf/main/libmain.a(lvgl.c.obj)
- *fill*         0x3c06c2da        0x2 
+                0x3c06c2cc       0x12 esp-idf/main/libmain.a(lvgl.c.obj)
+ *fill*         0x3c06c2de        0x2 
  .rodata.__func__$3
-                0x3c06c2dc       0x10 esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c2e0       0x10 esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.__func__$4
-                0x3c06c2ec        0x9 esp-idf/main/libmain.a(lvgl.c.obj)
- *fill*         0x3c06c2f5        0x3 
+                0x3c06c2f0        0x9 esp-idf/main/libmain.a(lvgl.c.obj)
+ *fill*         0x3c06c2f9        0x3 
  .rodata.button_pins
-                0x3c06c2f8       0x30 esp-idf/main/libmain.a(lvgl.c.obj)
+                0x3c06c2fc       0x30 esp-idf/main/libmain.a(lvgl.c.obj)
  .rodata.led_strip_set_pixel.str1.4
-                0x3c06c328       0x32 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_api.c.obj)
+                0x3c06c32c       0x32 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_api.c.obj)
  .rodata.__FUNCTION__$2
-                0x3c06c328       0x12 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_api.c.obj)
- *fill*         0x3c06c33a        0x2 
+                0x3c06c32c       0x12 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_api.c.obj)
+ *fill*         0x3c06c33e        0x2 
  .rodata.__FUNCTION__$5
-                0x3c06c33c       0x14 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_api.c.obj)
+                0x3c06c340       0x14 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_api.c.obj)
  .rodata.led_strip_rmt_set_pixel_rgbw.str1.4
-                0x3c06c350       0x94 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+                0x3c06c354       0x94 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
  .rodata.led_strip_rmt_del.str1.4
-                0x3c06c350       0x61 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+                0x3c06c354       0x61 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
  .rodata.led_strip_rmt_refresh.str1.4
-                0x3c06c350       0xc4 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+                0x3c06c354       0xc4 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
  .rodata.led_strip_new_rmt_device.str1.4
-                0x3c06c350      0x139 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+                0x3c06c354      0x139 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
  .rodata.__FUNCTION__$0
-                0x3c06c350       0x18 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+                0x3c06c354       0x18 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
  .rodata.__FUNCTION__$1
-                0x3c06c368       0x1d esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
- *fill*         0x3c06c385        0x3 
+                0x3c06c36c       0x1d esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+ *fill*         0x3c06c389        0x3 
  .rodata.__FUNCTION__$2
-                0x3c06c388       0x16 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
- *fill*         0x3c06c39e        0x2 
+                0x3c06c38c       0x16 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+ *fill*         0x3c06c3a2        0x2 
  .rodata.__FUNCTION__$3
-                0x3c06c3a0       0x12 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
- *fill*         0x3c06c3b2        0x2 
+                0x3c06c3a4       0x12 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+ *fill*         0x3c06c3b6        0x2 
  .rodata.__func__$4
-                0x3c06c3b4       0x19 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
- *fill*         0x3c06c3cd        0x3 
+                0x3c06c3b8       0x19 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+ *fill*         0x3c06c3d1        0x3 
  .rodata.__FUNCTION__$5
-                0x3c06c3d0       0x19 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
+                0x3c06c3d4       0x19 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_dev.c.obj)
  .rodata.rmt_new_led_strip_encoder.str1.4
-                0x3c06c3e9      0x148 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_encoder.c.obj)
- *fill*         0x3c06c3e9        0x3 
+                0x3c06c3ed      0x148 esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_encoder.c.obj)
+ *fill*         0x3c06c3ed        0x3 
  .rodata.__func__$0
-                0x3c06c3ec       0x1a esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_encoder.c.obj)
- *fill*         0x3c06c406        0x2 
+                0x3c06c3f0       0x1a esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_encoder.c.obj)
+ *fill*         0x3c06c40a        0x2 
  .rodata.__FUNCTION__$1
-                0x3c06c408       0x1a esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_encoder.c.obj)
+                0x3c06c40c       0x1a esp-idf/espressif__led_strip/libespressif__led_strip.a(led_strip_rmt_encoder.c.obj)
  .rodata.lvgl_port_tick_init.str1.4
-                0x3c06c422       0x44 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+                0x3c06c426       0x44 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
  .rodata.indev_matches_event.str1.4
-                0x3c06c422       0x59 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+                0x3c06c426       0x59 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
  .rodata.lvgl_port_init.str1.4
-                0x3c06c422      0x140 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+                0x3c06c426      0x140 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
  .rodata.lvgl_port_lock.str1.4
-                0x3c06c422       0x40 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+                0x3c06c426       0x40 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
  .rodata.lvgl_port_task.str1.4
-                0x3c06c422       0x3f esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
- *fill*         0x3c06c422        0x2 
+                0x3c06c426       0x3f esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+ *fill*         0x3c06c426        0x2 
  .rodata.__func__$0
-                0x3c06c424       0x11 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
- *fill*         0x3c06c435        0x3 
+                0x3c06c428       0x11 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+ *fill*         0x3c06c439        0x3 
  .rodata.__func__$1
-                0x3c06c438        0xf esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
- *fill*         0x3c06c447        0x1 
+                0x3c06c43c        0xf esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+ *fill*         0x3c06c44b        0x1 
  .rodata.__func__$2
-                0x3c06c448       0x14 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+                0x3c06c44c       0x14 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
  .rodata.__FUNCTION__$3
-                0x3c06c45c       0x14 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+                0x3c06c460       0x14 esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
  .rodata.__FUNCTION__$4
-                0x3c06c470        0xf esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
+                0x3c06c474        0xf esp-idf/espressif__esp_lvgl_port/liblvgl_port_lib.a(esp_lvgl_port.c.obj)
  .rodata.str1.4
-                0x3c06c47f        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_obj.c.obj)
- *fill*         0x3c06c47f        0x1 
+                0x3c06c483        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_obj.c.obj)
+ *fill*         0x3c06c483        0x1 
  .rodata.lv_obj_class
-                0x3c06c480       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_obj.c.obj)
-                0x3c06c480                lv_obj_class
- .rodata        0x3c06c4a4       0x10 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_draw_image.c.obj)
+                0x3c06c484       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_obj.c.obj)
+                0x3c06c484                lv_obj_class
+ .rodata        0x3c06c4a8       0x10 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_draw_image.c.obj)
  .rodata.lv_font_montserrat_14
-                0x3c06c4b4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
-                0x3c06c4b4                lv_font_montserrat_14
+                0x3c06c4b8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+                0x3c06c4b8                lv_font_montserrat_14
  .rodata.font_dsc
-                0x3c06c4d8       0x18 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+                0x3c06c4dc       0x18 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
  .rodata.kern_classes
-                0x3c06c4f0       0x10 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+                0x3c06c4f4       0x10 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
  .rodata.kern_class_values
-                0x3c06c500      0xbad esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
- *fill*         0x3c06d0ad        0x3 
+                0x3c06c504      0xbad esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+ *fill*         0x3c06d0b1        0x3 
  .rodata.kern_right_class_mapping
-                0x3c06d0b0       0x9e esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
- *fill*         0x3c06d14e        0x2 
+                0x3c06d0b4       0x9e esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+ *fill*         0x3c06d152        0x2 
  .rodata.kern_left_class_mapping
-                0x3c06d150       0x9e esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
- *fill*         0x3c06d1ee        0x2 
- .rodata.cmaps  0x3c06d1f0       0x30 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+                0x3c06d154       0x9e esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+ *fill*         0x3c06d1f2        0x2 
+ .rodata.cmaps  0x3c06d1f4       0x30 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
  .rodata.unicode_list_1
-                0x3c06d220       0x7c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+                0x3c06d224       0x7c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
  .rodata.glyph_dsc
-                0x3c06d29c      0x4f0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+                0x3c06d2a0      0x4f0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
  .rodata.glyph_bitmap
-                0x3c06d78c     0x2280 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
+                0x3c06d790     0x2280 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_montserrat_14.c.obj)
  .rodata.lv_image_cache_init.str1.4
-                0x3c06fa0c        0x6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_cache.c.obj)
- .rodata        0x3c06fa0c        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_cache.c.obj)
+                0x3c06fa10        0x6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_cache.c.obj)
+ .rodata        0x3c06fa10        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_cache.c.obj)
  .rodata.lv_image_header_cache_init.str1.4
-                0x3c06fa18        0xd esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_header_cache.c.obj)
- .rodata        0x3c06fa18        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_header_cache.c.obj)
+                0x3c06fa1c        0xd esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_header_cache.c.obj)
+ .rodata        0x3c06fa1c        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image_header_cache.c.obj)
  .rodata.lv_fs_get_ext.str1.4
-                0x3c06fa24        0x1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_fs.c.obj)
+                0x3c06fa28        0x1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_fs.c.obj)
  .rodata.sqq_table$0
-                0x3c06fa24      0x100 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_math.c.obj)
+                0x3c06fa28      0x100 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_math.c.obj)
  .rodata.sin0_90_table
-                0x3c06fb24       0xb6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_math.c.obj)
- *fill*         0x3c06fbda        0x2 
+                0x3c06fb28       0xb6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_math.c.obj)
+ *fill*         0x3c06fbde        0x2 
  .rodata.colors$0
-                0x3c06fbdc       0xe4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_palette.c.obj)
+                0x3c06fbe0       0xe4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_palette.c.obj)
  .rodata.colors$1
-                0x3c06fcc0      0x11d esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_palette.c.obj)
- *fill*         0x3c06fddd        0x3 
+                0x3c06fcc4      0x11d esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_palette.c.obj)
+ *fill*         0x3c06fde1        0x3 
  .rodata.colors$2
-                0x3c06fde0       0x39 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_palette.c.obj)
- *fill*         0x3c06fe19        0x3 
+                0x3c06fde4       0x39 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_palette.c.obj)
+ *fill*         0x3c06fe1d        0x3 
  .rodata.white$0
-                0x3c06fe1c        0x3 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_style.c.obj)
- *fill*         0x3c06fe1f        0x1 
+                0x3c06fe20        0x3 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_style.c.obj)
+ *fill*         0x3c06fe23        0x1 
  .rodata.lv_style_builtin_prop_flag_lookup_table
-                0x3c06fe20       0xb1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_style.c.obj)
-                0x3c06fe20                lv_style_builtin_prop_flag_lookup_table
+                0x3c06fe24       0xb1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_style.c.obj)
+                0x3c06fe24                lv_style_builtin_prop_flag_lookup_table
  .rodata.lv_text_get_next_word.str1.4
-                0x3c06fed1        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
- *fill*         0x3c06fed1        0x3 
+                0x3c06fed5        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
+ *fill*         0x3c06fed5        0x3 
  .rodata.lv_text_get_encoded_length
-                0x3c06fed4        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
-                0x3c06fed4                lv_text_get_encoded_length
- .rodata.lv_text_encoded_get_char_id
                 0x3c06fed8        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
-                0x3c06fed8                lv_text_encoded_get_char_id
- .rodata.lv_text_encoded_get_byte_id
+                0x3c06fed8                lv_text_get_encoded_length
+ .rodata.lv_text_encoded_get_char_id
                 0x3c06fedc        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
-                0x3c06fedc                lv_text_encoded_get_byte_id
- .rodata.lv_text_encoded_prev
+                0x3c06fedc                lv_text_encoded_get_char_id
+ .rodata.lv_text_encoded_get_byte_id
                 0x3c06fee0        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
-                0x3c06fee0                lv_text_encoded_prev
- .rodata.lv_text_encoded_next
+                0x3c06fee0                lv_text_encoded_get_byte_id
+ .rodata.lv_text_encoded_prev
                 0x3c06fee4        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
-                0x3c06fee4                lv_text_encoded_next
- .rodata.lv_text_unicode_to_encoded
+                0x3c06fee4                lv_text_encoded_prev
+ .rodata.lv_text_encoded_next
                 0x3c06fee8        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
-                0x3c06fee8                lv_text_unicode_to_encoded
- .rodata.lv_text_encoded_size
+                0x3c06fee8                lv_text_encoded_next
+ .rodata.lv_text_unicode_to_encoded
                 0x3c06feec        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
-                0x3c06feec                lv_text_encoded_size
+                0x3c06feec                lv_text_unicode_to_encoded
+ .rodata.lv_text_encoded_size
+                0x3c06fef0        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_text.c.obj)
+                0x3c06fef0                lv_text_encoded_size
  .rodata.style_init.str1.4
-                0x3c06fef0        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_theme_default.c.obj)
+                0x3c06fef4        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_theme_default.c.obj)
  .rodata.trans_props$0
-                0x3c06fef0        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_theme_default.c.obj)
+                0x3c06fef4        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_theme_default.c.obj)
  .rodata.str1.4
-                0x3c06fefc        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_arc.c.obj)
+                0x3c06ff00        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_arc.c.obj)
  .rodata.lv_arc_class
-                0x3c06fefc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_arc.c.obj)
-                0x3c06fefc                lv_arc_class
+                0x3c06ff00       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_arc.c.obj)
+                0x3c06ff00                lv_arc_class
  .rodata.str1.4
-                0x3c06ff20        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bar.c.obj)
+                0x3c06ff24        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bar.c.obj)
  .rodata.lv_bar_class
-                0x3c06ff20       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bar.c.obj)
-                0x3c06ff20                lv_bar_class
+                0x3c06ff24       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bar.c.obj)
+                0x3c06ff24                lv_bar_class
  .rodata.str1.4
-                0x3c06ff44        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_button.c.obj)
+                0x3c06ff48        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_button.c.obj)
  .rodata.lv_button_class
-                0x3c06ff44       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_button.c.obj)
-                0x3c06ff44                lv_button_class
+                0x3c06ff48       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_button.c.obj)
+                0x3c06ff48                lv_button_class
  .rodata.has_popovers_in_top_row.str1.4
-                0x3c06ff68        0x2 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
+                0x3c06ff6c        0x2 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
  .rodata.str1.4
-                0x3c06ff68       0x39 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
+                0x3c06ff6c       0x39 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
  .rodata.lv_buttonmatrix_class
-                0x3c06ff68       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
-                0x3c06ff68                lv_buttonmatrix_class
+                0x3c06ff6c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
+                0x3c06ff6c                lv_buttonmatrix_class
  .rodata.lv_buttonmatrix_def_map
-                0x3c06ff8c       0x1c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
+                0x3c06ff90       0x1c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_buttonmatrix.c.obj)
  .rodata.lv_calendar_set_month_shown.str1.4
-                0x3c06ffa8        0x3 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
+                0x3c06ffac        0x3 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
  .rodata.lv_calendar_constructor.str1.4
-                0x3c06ffa8        0x5 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
+                0x3c06ffac        0x5 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
  .rodata.str1.4
-                0x3c06ffa8       0x28 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
+                0x3c06ffac       0x28 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
  .rodata.day_names_def
-                0x3c06ffa8       0x1c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
+                0x3c06ffac       0x1c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
  .rodata.lv_calendar_class
-                0x3c06ffc4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
-                0x3c06ffc4                lv_calendar_class
+                0x3c06ffc8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar.c.obj)
+                0x3c06ffc8                lv_calendar_class
  .rodata.my_constructor.str1.4
-                0x3c06ffe8        0x8 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
+                0x3c06ffec        0x8 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
  .rodata.value_changed_event_cb.str1.4
-                0x3c06ffe8        0x6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
+                0x3c06ffec        0x6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
  .rodata.str1.4
-                0x3c06ffe8       0x85 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
+                0x3c06ffec       0x85 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
  .rodata.month_names_def
-                0x3c06ffe8       0x30 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
+                0x3c06ffec       0x30 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
  .rodata.lv_calendar_header_arrow_class
-                0x3c070018       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
-                0x3c070018                lv_calendar_header_arrow_class
+                0x3c07001c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_arrow.c.obj)
+                0x3c07001c                lv_calendar_header_arrow_class
  .rodata.my_constructor.str1.4
-                0x3c07003c      0x29c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_dropdown.c.obj)
+                0x3c070040      0x29c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_dropdown.c.obj)
  .rodata.str1.4
-                0x3c07003c       0x1c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_dropdown.c.obj)
+                0x3c070040       0x1c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_dropdown.c.obj)
  .rodata.lv_calendar_header_dropdown_class
-                0x3c07003c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_dropdown.c.obj)
-                0x3c07003c                lv_calendar_header_dropdown_class
+                0x3c070040       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_calendar_header_dropdown.c.obj)
+                0x3c070040                lv_calendar_header_dropdown_class
  .rodata.str1.4
-                0x3c070060        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_chart.c.obj)
+                0x3c070064        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_chart.c.obj)
  .rodata.lv_chart_class
-                0x3c070060       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_chart.c.obj)
-                0x3c070060                lv_chart_class
+                0x3c070064       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_chart.c.obj)
+                0x3c070064                lv_chart_class
  .rodata.lv_checkbox_constructor.str1.4
-                0x3c070084        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_checkbox.c.obj)
+                0x3c070088        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_checkbox.c.obj)
  .rodata.str1.4
-                0x3c070084        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_checkbox.c.obj)
+                0x3c070088        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_checkbox.c.obj)
  .rodata.lv_checkbox_class
-                0x3c070084       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_checkbox.c.obj)
-                0x3c070084                lv_checkbox_class
+                0x3c070088       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_checkbox.c.obj)
+                0x3c070088                lv_checkbox_class
  .rodata.lv_dropdown_constructor.str1.4
-                0x3c0700a8       0x1f esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
+                0x3c0700ac       0x1f esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
  .rodata.lv_dropdown_get_options.str1.4
-                0x3c0700a8        0x1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
+                0x3c0700ac        0x1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
  .rodata.str1.4
-                0x3c0700a8       0x20 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
+                0x3c0700ac       0x20 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
  .rodata.lv_dropdownlist_class
-                0x3c0700a8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
-                0x3c0700a8                lv_dropdownlist_class
+                0x3c0700ac       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
+                0x3c0700ac                lv_dropdownlist_class
  .rodata.lv_dropdown_class
-                0x3c0700cc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
-                0x3c0700cc                lv_dropdown_class
+                0x3c0700d0       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_dropdown.c.obj)
+                0x3c0700d0                lv_dropdown_class
  .rodata.lv_keyboard_def_event_cb.str1.4
-                0x3c0700f0       0x34 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c0700f4       0x34 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_ctrl_num_map
-                0x3c0700f0       0x44 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c0700f4       0x44 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.str1.4
-                0x3c070134      0x180 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c070138      0x180 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_map_num
-                0x3c070134       0x54 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c070138       0x54 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_ctrl_spec_map
-                0x3c070188       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c07018c       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_map_spec
-                0x3c070228       0xb0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c07022c       0xb0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_ctrl_uc_map
-                0x3c0702d8       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c0702dc       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_map_uc
-                0x3c070378       0xb0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c07037c       0xb0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_ctrl_lc_map
-                0x3c070428       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c07042c       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.default_kb_map_lc
-                0x3c0704c8       0xb0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c0704cc       0xb0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
  .rodata.lv_keyboard_class
-                0x3c070578       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
-                0x3c070578                lv_keyboard_class
+                0x3c07057c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_keyboard.c.obj)
+                0x3c07057c                lv_keyboard_class
  .rodata.lv_label_constructor.str1.4
-                0x3c07059c        0x5 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_label.c.obj)
+                0x3c0705a0        0x5 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_label.c.obj)
  .rodata.str1.4
-                0x3c07059c        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_label.c.obj)
+                0x3c0705a0        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_label.c.obj)
  .rodata.lv_label_class
-                0x3c07059c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_label.c.obj)
-                0x3c07059c                lv_label_class
+                0x3c0705a0       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_label.c.obj)
+                0x3c0705a0                lv_label_class
  .rodata.str1.4
-                0x3c0705c0        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_led.c.obj)
+                0x3c0705c4        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_led.c.obj)
  .rodata.lv_led_class
-                0x3c0705c0       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_led.c.obj)
-                0x3c0705c0                lv_led_class
+                0x3c0705c4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_led.c.obj)
+                0x3c0705c4                lv_led_class
  .rodata.str1.4
-                0x3c0705e4        0x8 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_line.c.obj)
+                0x3c0705e8        0x8 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_line.c.obj)
  .rodata.lv_line_class
-                0x3c0705e4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_line.c.obj)
-                0x3c0705e4                lv_line_class
+                0x3c0705e8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_line.c.obj)
+                0x3c0705e8                lv_line_class
  .rodata.str1.4
-                0x3c070608       0x28 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
+                0x3c07060c       0x28 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
  .rodata.lv_list_text_class
-                0x3c070608       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
-                0x3c070608                lv_list_text_class
+                0x3c07060c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
+                0x3c07060c                lv_list_text_class
  .rodata.lv_list_button_class
-                0x3c07062c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
-                0x3c07062c                lv_list_button_class
+                0x3c070630       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
+                0x3c070630                lv_list_button_class
  .rodata.lv_list_class
-                0x3c070650       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
-                0x3c070650                lv_list_class
+                0x3c070654       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_list.c.obj)
+                0x3c070654                lv_list_class
  .rodata.lv_menu_constructor.str1.4
-                0x3c070674        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c070678        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
  .rodata.str1.4
-                0x3c070674       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c070678       0xa0 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
  .rodata.lv_menu_sidebar_header_cont_class
-                0x3c070674       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c070674                lv_menu_sidebar_header_cont_class
+                0x3c070678       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c070678                lv_menu_sidebar_header_cont_class
  .rodata.lv_menu_main_header_cont_class
-                0x3c070698       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c070698                lv_menu_main_header_cont_class
+                0x3c07069c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c07069c                lv_menu_main_header_cont_class
  .rodata.lv_menu_main_cont_class
-                0x3c0706bc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c0706bc                lv_menu_main_cont_class
+                0x3c0706c0       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c0706c0                lv_menu_main_cont_class
  .rodata.lv_menu_sidebar_cont_class
-                0x3c0706e0       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c0706e0                lv_menu_sidebar_cont_class
+                0x3c0706e4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c0706e4                lv_menu_sidebar_cont_class
  .rodata.lv_menu_separator_class
-                0x3c070704       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c070704                lv_menu_separator_class
+                0x3c070708       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c070708                lv_menu_separator_class
  .rodata.lv_menu_section_class
-                0x3c070728       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c070728                lv_menu_section_class
+                0x3c07072c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c07072c                lv_menu_section_class
  .rodata.lv_menu_cont_class
-                0x3c07074c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c07074c                lv_menu_cont_class
+                0x3c070750       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c070750                lv_menu_cont_class
  .rodata.lv_menu_page_class
-                0x3c070770       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c070770                lv_menu_page_class
+                0x3c070774       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c070774                lv_menu_page_class
  .rodata.lv_menu_class
-                0x3c070794       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
-                0x3c070794                lv_menu_class
+                0x3c070798       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_menu.c.obj)
+                0x3c070798                lv_menu_class
  .rodata.str1.4
-                0x3c0707b8       0x8a esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c0707bc       0x8a esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
  .rodata.lv_msgbox_backdrop_class
-                0x3c0707b8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
-                0x3c0707b8                lv_msgbox_backdrop_class
+                0x3c0707bc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c0707bc                lv_msgbox_backdrop_class
  .rodata.lv_msgbox_header_button_class
-                0x3c0707dc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
-                0x3c0707dc                lv_msgbox_header_button_class
+                0x3c0707e0       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c0707e0                lv_msgbox_header_button_class
  .rodata.lv_msgbox_footer_button_class
-                0x3c070800       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
-                0x3c070800                lv_msgbox_footer_button_class
+                0x3c070804       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c070804                lv_msgbox_footer_button_class
  .rodata.lv_msgbox_footer_class
-                0x3c070824       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
-                0x3c070824                lv_msgbox_footer_class
+                0x3c070828       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c070828                lv_msgbox_footer_class
  .rodata.lv_msgbox_content_class
-                0x3c070848       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
-                0x3c070848                lv_msgbox_content_class
+                0x3c07084c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c07084c                lv_msgbox_content_class
  .rodata.lv_msgbox_header_class
-                0x3c07086c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
-                0x3c07086c                lv_msgbox_header_class
+                0x3c070870       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c070870                lv_msgbox_header_class
  .rodata.lv_msgbox_class
-                0x3c070890       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
-                0x3c070890                lv_msgbox_class
+                0x3c070894       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_msgbox.c.obj)
+                0x3c070894                lv_msgbox_class
  .rodata.lv_roller_constructor.str1.4
-                0x3c0708b4       0x2d esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
+                0x3c0708b8       0x2d esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
  .rodata.str1.4
-                0x3c0708b4       0x1a esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
+                0x3c0708b8       0x1a esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
  .rodata.lv_roller_label_class
-                0x3c0708b4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
-                0x3c0708b4                lv_roller_label_class
+                0x3c0708b8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
+                0x3c0708b8                lv_roller_label_class
  .rodata.lv_roller_class
-                0x3c0708d8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
-                0x3c0708d8                lv_roller_class
+                0x3c0708dc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_roller.c.obj)
+                0x3c0708dc                lv_roller_class
  .rodata.scale_draw_label.str1.4
-                0x3c0708fc        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_scale.c.obj)
+                0x3c070900        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_scale.c.obj)
  .rodata.str1.4
-                0x3c0708fc        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_scale.c.obj)
+                0x3c070900        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_scale.c.obj)
  .rodata.lv_scale_class
-                0x3c0708fc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_scale.c.obj)
-                0x3c0708fc                lv_scale_class
+                0x3c070900       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_scale.c.obj)
+                0x3c070900                lv_scale_class
  .rodata.str1.4
-                0x3c070920        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_slider.c.obj)
+                0x3c070924        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_slider.c.obj)
  .rodata.lv_slider_class
-                0x3c070920       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_slider.c.obj)
-                0x3c070920                lv_slider_class
+                0x3c070924       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_slider.c.obj)
+                0x3c070924                lv_slider_class
  .rodata.lv_spinbox_updatevalue.str1.4
-                0x3c070944        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinbox.c.obj)
+                0x3c070948        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinbox.c.obj)
  .rodata.str1.4
-                0x3c070944        0xb esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinbox.c.obj)
+                0x3c070948        0xb esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinbox.c.obj)
  .rodata.lv_spinbox_class
-                0x3c070944       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinbox.c.obj)
-                0x3c070944                lv_spinbox_class
+                0x3c070948       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinbox.c.obj)
+                0x3c070948                lv_spinbox_class
  .rodata.str1.4
-                0x3c070968        0xb esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinner.c.obj)
+                0x3c07096c        0xb esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinner.c.obj)
  .rodata.lv_spinner_class
-                0x3c070968       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinner.c.obj)
-                0x3c070968                lv_spinner_class
+                0x3c07096c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_spinner.c.obj)
+                0x3c07096c                lv_spinner_class
  .rodata.str1.4
-                0x3c07098c        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_switch.c.obj)
+                0x3c070990        0xa esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_switch.c.obj)
  .rodata.lv_switch_class
-                0x3c07098c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_switch.c.obj)
-                0x3c07098c                lv_switch_class
+                0x3c070990       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_switch.c.obj)
+                0x3c070990                lv_switch_class
  .rodata.str1.4
-                0x3c0709b0        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_table.c.obj)
+                0x3c0709b4        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_table.c.obj)
  .rodata.lv_table_class
-                0x3c0709b0       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_table.c.obj)
-                0x3c0709b0                lv_table_class
+                0x3c0709b4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_table.c.obj)
+                0x3c0709b4                lv_table_class
  .rodata.str1.4
-                0x3c0709d4        0xb esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tabview.c.obj)
+                0x3c0709d8        0xb esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tabview.c.obj)
  .rodata.lv_tabview_class
-                0x3c0709d4       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tabview.c.obj)
-                0x3c0709d4                lv_tabview_class
+                0x3c0709d8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tabview.c.obj)
+                0x3c0709d8                lv_tabview_class
  .rodata.lv_textarea_get_placeholder_text.str1.4
-                0x3c0709f8        0x1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
+                0x3c0709fc        0x1 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
  .rodata.lv_textarea_get_password_bullet.str1.4
-                0x3c0709f8        0x6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
+                0x3c0709fc        0x6 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
  .rodata.str1.4
-                0x3c0709f8        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
+                0x3c0709fc        0xc esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
  .rodata.lv_textarea_class
-                0x3c0709f8       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
-                0x3c0709f8                lv_textarea_class
+                0x3c0709fc       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_textarea.c.obj)
+                0x3c0709fc                lv_textarea_class
  .rodata.str1.4
-                0x3c070a1c       0x14 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tileview.c.obj)
+                0x3c070a20       0x14 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tileview.c.obj)
  .rodata.lv_tileview_tile_class
-                0x3c070a1c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tileview.c.obj)
-                0x3c070a1c                lv_tileview_tile_class
+                0x3c070a20       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tileview.c.obj)
+                0x3c070a20                lv_tileview_tile_class
  .rodata.lv_tileview_class
-                0x3c070a40       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tileview.c.obj)
-                0x3c070a40                lv_tileview_class
+                0x3c070a44       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_tileview.c.obj)
+                0x3c070a44                lv_tileview_class
  .rodata.str1.4
-                0x3c070a64        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_win.c.obj)
+                0x3c070a68        0x7 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_win.c.obj)
  .rodata.lv_win_class
-                0x3c070a64       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_win.c.obj)
-                0x3c070a64                lv_win_class
+                0x3c070a68       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_win.c.obj)
+                0x3c070a68                lv_win_class
  .rodata.lv_draw_sw_init.str1.4
-                0x3c070a88        0x3 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_draw_sw.c.obj)
+                0x3c070a8c        0x3 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_draw_sw.c.obj)
  .rodata.wcorr$0
-                0x3c070a88       0x21 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_draw_sw_line.c.obj)
- *fill*         0x3c070aa9        0x3 
+                0x3c070a8c       0x21 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_draw_sw_line.c.obj)
+ *fill*         0x3c070aad        0x3 
  .rodata.opa2_table
-                0x3c070aac        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_fmt_txt.c.obj)
+                0x3c070ab0        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_fmt_txt.c.obj)
  .rodata.opa4_table
-                0x3c070ab0       0x10 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_fmt_txt.c.obj)
+                0x3c070ab4       0x10 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_font_fmt_txt.c.obj)
  .rodata.lv_bin_decoder_info.str1.4
-                0x3c070ac0        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bin_decoder.c.obj)
+                0x3c070ac4        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bin_decoder.c.obj)
  .rodata.lv_bin_decoder_init.str1.4
-                0x3c070ac0        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bin_decoder.c.obj)
+                0x3c070ac4        0x4 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_bin_decoder.c.obj)
  .rodata.lv_cache_class_lru_rb_size
-                0x3c070ac0       0x2c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_cache_lru_rb.c.obj)
-                0x3c070ac0                lv_cache_class_lru_rb_size
+                0x3c070ac4       0x2c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_cache_lru_rb.c.obj)
+                0x3c070ac4                lv_cache_class_lru_rb_size
  .rodata.lv_cache_class_lru_rb_count
-                0x3c070aec       0x2c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_cache_lru_rb.c.obj)
-                0x3c070aec                lv_cache_class_lru_rb_count
+                0x3c070af0       0x2c esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_cache_lru_rb.c.obj)
+                0x3c070af0                lv_cache_class_lru_rb_count
  .rodata.str1.4
-                0x3c070b18        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image.c.obj)
+                0x3c070b1c        0x9 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image.c.obj)
  .rodata.lv_image_class
-                0x3c070b18       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image.c.obj)
-                0x3c070b18                lv_image_class
+                0x3c070b1c       0x24 esp-idf/lvgl__lvgl/liblvgl__lvgl.a(lv_image.c.obj)
+                0x3c070b1c                lv_image_class
  .rodata.str1.4
-                0x3c070b3c       0x23 esp-idf/xtensa/libxtensa.a(xtensa_intr.c.obj)
- *fill*         0x3c070b3c        0x4 
+                0x3c070b40       0x23 esp-idf/xtensa/libxtensa.a(xtensa_intr.c.obj)
  .rodata        0x3c070b40       0x30 esp-idf/xtensa/libxtensa.a(xtensa_vectors.S.obj)
                 0x3c070b40                _xt_coproc_sa_offset
  .rodata.gpio_input_disable.str1.4
