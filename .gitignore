@@ -54,3 +54,4 @@ coverage/
 # Clangd index files
 .clangd/
 compile_commands.json
+/build
