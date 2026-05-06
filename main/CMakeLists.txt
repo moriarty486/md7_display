@@ -1,3 +1,15 @@
-idf_component_register(SRCS "lvgl.c"
-                       PRIV_REQUIRES driver led_strip
-                       INCLUDE_DIRS "")
+idf_component_register(SRCS "synth_state.c"
+                             "note_mapper.c"
+                             "sound_comm.c"
+                             "motor_comm.c"
+                             "ui_motor_assign_page.c"
+                             "ui_effects_page.c"
+                             "ui_main_screen.c"
+                             "ui_components.c"
+                             "ui_styles.c"
+                             "synthesizer_app.c"
+                             "battery_monitor.c"
+                             "piano_keyboard.c"
+                             "i2c_master.c"
+                       INCLUDE_DIRS "."
+                        PRIV_REQUIRES driver led_strip esp_timer esp_adc)

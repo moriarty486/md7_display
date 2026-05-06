@@ -1,0 +1,64 @@
+/*
+ * synth_state.h — Global Synthesis State Manager
+ *
+ * Owns the note_mapper, effects, and preset state.
+ * Connects keyboard → mapper → motor_comm / sound_comm.
+ */
+#pragma once
+#include "note_mapper.h"
+#include "motor_comm.h"
+#include "sound_comm.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Effect parameter set (stored per preset). */
+typedef struct {
+    uint8_t reverb;      /* 0–127 */
+    uint8_t chorus;      /* 0–127 */
+    uint8_t delay;       /* 0–127 */
+    uint8_t filter_cutoff;   /* 0–127 */
+    uint8_t filter_resonance;/* 0–127 */
+} effects_params_t;
+
+/** Preset definition. */
+typedef struct {
+    char             name[32];
+    effects_params_t effects;
+} synth_preset_t;
+
+/** Top-level synthesis state. */
+typedef struct {
+    note_mapper_t    mapper;
+    effects_params_t effects;
+    synth_preset_t   presets[8];  /* 8 presets, stored in NVS later */
+    uint8_t          current_preset;
+    bool             muted;
+    bool             motor_estop;
+    uint8_t          master_volume; /* 0–127 */
+} synth_state_t;
+
+/* ── Lifecycle ─────────────────────────────────── */
+void synth_state_init(synth_state_t *st);
+void synth_state_load_presets(synth_state_t *st);
+void synth_state_save_presets(const synth_state_t *st);
+
+/* ── Keyboard input ────────────────────────────── */
+void synth_state_note_on(synth_state_t *st, uint8_t note, uint8_t velocity);
+void synth_state_note_off(synth_state_t *st, uint8_t note);
+
+/* ── Effects control ───────────────────────────── */
+void synth_state_set_effects(synth_state_t *st, const effects_params_t *fx);
+void synth_state_recall_preset(synth_state_t *st, uint8_t preset_idx);
+
+/* ── Global control ────────────────────────────── */
+void synth_state_set_master_volume(synth_state_t *st, uint8_t vol);
+void synth_state_set_mute(synth_state_t *st, bool mute);
+void synth_state_emergency_stop(synth_state_t *st);
+
+#ifdef __cplusplus
+}
+#endif

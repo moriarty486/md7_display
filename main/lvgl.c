@@ -25,6 +25,7 @@
 #include "freertos/task.h"
 
 /* LVGL */
+/*  */
 #include "lvgl.h"
 #include "src/drivers/display/lcd/lv_lcd_generic_mipi.h"
 
