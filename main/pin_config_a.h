@@ -63,9 +63,9 @@
 
 /* ── BATTERY MONITOR (per MD §2.1) ───────────── */
 #define PIN_BAT_ADC     GPIO_NUM_1   /* VOLTAGE_DET — B+ via 3.3k/1k divider */
-#define ADC_BAT_CHANNEL ADC_CHANNEL_1
+#define ADC_BAT_CHANNEL ADC_CHANNEL_0
 #define BAT_ADC_UNIT    ADC_UNIT_1
 #define BAT_ADC_ATTEN   ADC_ATTEN_DB_12
 #define BAT_FULL_MV     4200
 #define BAT_EMPTY_MV    3000
-#define BAT_UPDATE_MS   5000
+#define BAT_UPDATE_MS   20

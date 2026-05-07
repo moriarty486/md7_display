@@ -25,6 +25,12 @@ typedef void (*piano_key_callback_t)(uint8_t note, uint8_t velocity, bool on,
 esp_err_t piano_keyboard_init(piano_key_callback_t callback, void *user_data);
 esp_err_t piano_keyboard_deinit(void);
 
+/** Return true if key index [0..NUM_PIANO_KEYS-1] is currently pressed. */
+bool piano_keyboard_is_pressed(int index);
+
+/** Return the MIDI note number for key index [0..NUM_PIANO_KEYS-1]. */
+uint8_t piano_keyboard_note_for_index(int index);
+
 #ifdef __cplusplus
 }
 #endif

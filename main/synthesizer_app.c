@@ -17,6 +17,8 @@
 #include "i2c_master.h"
 #include "piano_keyboard.h"
 #include "battery_monitor.h"
+#include "ui_components.h"
+#include "ui_main_screen.h"
 
 /* ESP-IDF */
 #include "driver/gpio.h"
@@ -52,6 +54,10 @@ static spi_device_handle_t spi_dev;
 
 /* ── LED strip handle ──────────────────────────── */
 static led_strip_handle_t s_led_strip = NULL;
+
+/* ── UI objects for cross-task updates ─────────── */
+static lv_obj_t *s_status_bar = NULL;
+static lv_obj_t *s_battery_label = NULL;
 
 /* ── Forward declarations ────────────────────────── */
 static void lcd_hw_reset(void);
@@ -579,16 +585,31 @@ static void lcd_raw_init(void) {
 }
 
 /* ================================================================ */
-/*  Simple UI (placeholder)                                         */
+/*  UI creation                                                     */
 /* ================================================================ */
 static void create_ui(lv_display_t *disp) {
     lv_obj_t *scr = lv_display_get_screen_active(disp);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x000000), LV_PART_MAIN);
 
-    lv_obj_t *label = lv_label_create(scr);
-    lv_label_set_text(label, "Multi-ESP32 Synth v0.1");
-    lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
-    lv_obj_center(label);
+    /* Build the full main screen (gauges, presets, key indicators, nav) */
+    ui_main_screen_create(scr);
+
+    /* Cache the battery label from the status bar for cross-task updates.
+       The status bar is the first child of the main page's flex layout. */
+    lv_obj_t *main_page = lv_obj_get_child(scr, 0);
+    s_status_bar = lv_obj_get_child(main_page, 0);
+    if (s_status_bar != NULL) {
+        uint32_t child_cnt = lv_obj_get_child_count(s_status_bar);
+        for (uint32_t i = 0; i < child_cnt; i++) {
+            lv_obj_t *child = lv_obj_get_child(s_status_bar, i);
+            if (lv_obj_check_type(child, &lv_label_class)) {
+                const char *txt = lv_label_get_text(child);
+                if (txt && txt[0] == 'B' && txt[1] == 'A' && txt[2] == 'T') {
+                    s_battery_label = child;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /* ================================================================ */
@@ -604,17 +625,38 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 }
 
 /* ================================================================ */
-/*  Battery callback                                                */
+/*  Battery callback  (runs in battery monitor task)                */
 /* ================================================================ */
 static void bat_level_handler(int mv, int percent, void *user_data) {
-    /* TODO: update UI battery icon */
-    (void)mv;
-    (void)percent;
+    (void)user_data;
+    /* Directly update the cached battery label — bypass the text search.
+     * lvgl_port_lock(0) blocks until the LVGL mutex is available, ensuring
+     * the update is never dropped (even during long SPI flush operations). */
+    if (s_battery_label != NULL && lvgl_port_lock(0)) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "BAT: %.2fV %d%%",
+                 mv / 1000.0f, percent);
+        lv_label_set_text(s_battery_label, buf);
+        lv_obj_invalidate(s_battery_label);
+        lvgl_port_unlock();
+        ESP_LOGI(TAG, "Battery UI updated: %dmV (%d%%)", mv, percent);
+    }
 }
 
 /* ================================================================ */
 /*  Public API                                                      */
 /* ================================================================ */
+void synthesizer_app_show_page(synthesizer_page_t page) {
+    ESP_LOGI(TAG, "show_page: %d", (int)page);
+    /* TODO: implement page switching */
+    (void)page;
+}
+
+void synthesizer_app_run(void) {
+    /* LVGL runs in its own task spawned by lvgl_port_init() */
+    ESP_LOGI(TAG, "synthesizer_app_run (no-op, LVGL task handles UI)");
+}
+
 esp_err_t synthesizer_app_init(void) {
     esp_err_t ret;
 

@@ -16,7 +16,7 @@ lv_obj_t *ui_nav_bar_create(lv_obj_t *parent, const char *title,
 /** Create a status bar showing I²C link status + battery percentage.
  *  Returns the status bar object. Call ui_status_bar_update() to refresh. */
 lv_obj_t *ui_status_bar_create(lv_obj_t *parent);
-void ui_status_bar_update(lv_obj_t *bar);
+void ui_status_bar_update(lv_obj_t *bar, int battery_mv, int battery_pct);
 
 /** Create a labelled dropdown. Returns the dropdown object. */
 lv_obj_t *ui_labelled_dropdown_create(lv_obj_t *parent, const char *label,
