@@ -6,6 +6,7 @@
  *   - LVGL v9 display with custom flush callback
  *   - WS2812 LED strip
  *   - I²C master bus (to motor/audio boards)
+ *   - I²C connection monitor (Board B & C status)
  *   - Piano keyboard scanner
  *   - Battery monitor
  *
@@ -15,6 +16,7 @@
 #include "pin_config_a.h"
 #include "i2c_protocol.h"
 #include "i2c_master.h"
+#include "i2c_connection_monitor.h"
 #include "piano_keyboard.h"
 #include "battery_monitor.h"
 #include "ui_components.h"
@@ -80,6 +82,7 @@ static void led_strip_init_white(void);
 static void create_ui(lv_display_t *disp);
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data);
 static void bat_level_handler(int mv, int percent, void *user_data);
+static void i2c_status_update_task(void *pvParameters);
 
 /* ================================================================ */
 /*  Power supply pin initialization  (from lvgl.c)                  */
@@ -644,6 +647,29 @@ static void bat_level_handler(int mv, int percent, void *user_data) {
 }
 
 /* ================================================================ */
+/*  I²C connection status UI update task                            */
+/* ================================================================ */
+static void i2c_status_update_task(void *pvParameters) {
+    (void)pvParameters;
+    ESP_LOGI(TAG, "I2C status UI update task started");
+
+    for (;;) {
+        i2c_connection_status_t status;
+        i2c_connection_monitor_get_status(&status);
+
+        bool motor_ok = (status.motor_board == BOARD_STATUS_CONNECTED);
+        bool audio_ok = (status.audio_board == BOARD_STATUS_CONNECTED);
+
+        if (s_status_bar != NULL && lvgl_port_lock(0)) {
+            ui_status_bar_update_i2c(s_status_bar, motor_ok, audio_ok);
+            lvgl_port_unlock();
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+/* ================================================================ */
 /*  Public API                                                      */
 /* ================================================================ */
 void synthesizer_app_show_page(synthesizer_page_t page) {
@@ -685,7 +711,7 @@ esp_err_t synthesizer_app_init(void) {
         lcd_raw_init();
 
         /* MADCTL 0xA0 (MV+MY) for landscape rotated 180° from 0x60.
-         * 0x60 = MV+MX (original), 0xA0 = MV+MY (flipped both axes). */
+         * 0x60 = MV+MX (original), 0xA0 = V+MY (flipped both axes). */
         lcd_cmd(0x36);
         lcd_data(0xA0);
 
@@ -735,6 +761,15 @@ esp_err_t synthesizer_app_init(void) {
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "battery monitor init failed: %s", esp_err_to_name(ret));
     }
+
+    /* 9. I²C connection monitor */
+    ret = i2c_connection_monitor_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "I2C connection monitor init failed: %s", esp_err_to_name(ret));
+    }
+
+    /* 10. Start I²C status UI update task */
+    xTaskCreate(i2c_status_update_task, "i2c_status_ui", 4096, NULL, 3, NULL);
 
     ESP_LOGI(TAG, "========================================");
     ESP_LOGI(TAG, "  Synthesizer app initialised OK");

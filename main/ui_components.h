@@ -17,6 +17,7 @@ lv_obj_t *ui_nav_bar_create(lv_obj_t *parent, const char *title,
  *  Returns the status bar object. Call ui_status_bar_update() to refresh. */
 lv_obj_t *ui_status_bar_create(lv_obj_t *parent);
 void ui_status_bar_update(lv_obj_t *bar, int battery_mv, int battery_pct);
+void ui_status_bar_update_i2c(lv_obj_t *bar, bool motor_ok, bool audio_ok);
 
 /** Create a labelled dropdown. Returns the dropdown object. */
 lv_obj_t *ui_labelled_dropdown_create(lv_obj_t *parent, const char *label,

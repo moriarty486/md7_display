@@ -29,7 +29,7 @@
 #define PIN_I2C_MASTER_SDA  42
 #define PIN_I2C_MASTER_SCL  41
 #define I2C_MASTER_PORT     I2C_NUM_1
-#define I2C_MASTER_FREQ_HZ  400000   /* 400 kHz (Fast Mode) per MD §3.3 */
+#define I2C_MASTER_FREQ_HZ  100000   /* 100 kHz (Standard Mode) — matches SW slave timing */
 
 /* ── WS2812 LED STRIP (per MD §2.1) ──────────── */
 #define PIN_LED_STRIP   8    /* Data line for 14-LED strip */

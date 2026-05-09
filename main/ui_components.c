@@ -34,6 +34,10 @@ lv_obj_t *ui_nav_bar_create(lv_obj_t *parent, const char *title,
 }
 
 /* ── Status Bar ────────────────────────────────── */
+static lv_obj_t *s_motor_dot = NULL;
+static lv_obj_t *s_audio_dot = NULL;
+static lv_obj_t *s_i2c_label = NULL;
+
 lv_obj_t *ui_status_bar_create(lv_obj_t *parent) {
     lv_obj_t *bar = lv_obj_create(parent);
     lv_obj_set_size(bar, LV_PCT(100), LV_SIZE_CONTENT);
@@ -42,14 +46,30 @@ lv_obj_t *ui_status_bar_create(lv_obj_t *parent) {
     lv_obj_add_style(bar, &style_bg, 0);
     lv_obj_set_style_pad_all(bar, PAD_SM, 0);
 
-    /* I²C link indicator */
-    lv_obj_t *link_dot = lv_obj_create(bar);
-    lv_obj_set_size(link_dot, 12, 12);
-    lv_obj_add_style(link_dot, &style_status_bad, 0);
-    lv_obj_set_user_data(bar, link_dot);  /* store for update */
+    /* I²C connection status container */
+    lv_obj_t *i2c_cont = lv_obj_create(bar);
+    lv_obj_set_size(i2c_cont, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(i2c_cont, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(i2c_cont, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_style(i2c_cont, &style_bg, 0);
+    lv_obj_set_style_pad_all(i2c_cont, 2, 0);
+    lv_obj_set_style_border_width(i2c_cont, 0, 0);
 
-    lv_obj_t *link_label = lv_label_create(bar);
-    lv_label_set_text(link_label, "I2C: --");
+    /* Motor board indicator (Board B) */
+    s_motor_dot = lv_obj_create(i2c_cont);
+    lv_obj_set_size(s_motor_dot, 8, 8);
+    lv_obj_add_style(s_motor_dot, &style_status_bad, 0);
+    lv_obj_set_style_radius(s_motor_dot, LV_RADIUS_CIRCLE, 0);
+
+    /* Audio board indicator (Board C) */
+    s_audio_dot = lv_obj_create(i2c_cont);
+    lv_obj_set_size(s_audio_dot, 8, 8);
+    lv_obj_add_style(s_audio_dot, &style_status_bad, 0);
+    lv_obj_set_style_radius(s_audio_dot, LV_RADIUS_CIRCLE, 0);
+
+    s_i2c_label = lv_label_create(i2c_cont);
+    lv_label_set_text(s_i2c_label, "M:- A:-");
+    lv_obj_set_style_text_font(s_i2c_label, &lv_font_montserrat_14, 0);
 
     /* Battery label — store pointer via user_data for update */
     lv_obj_t *batt_label = lv_label_create(bar);
@@ -78,6 +98,25 @@ void ui_status_bar_update(lv_obj_t *bar, int battery_mv, int battery_pct) {
         snprintf(buf, sizeof(buf), "BAT: %.2fV %d%%",
                  battery_mv / 1000.0f, battery_pct);
         lv_label_set_text(batt_label, buf);
+    }
+}
+
+void ui_status_bar_update_i2c(lv_obj_t *bar, bool motor_ok, bool audio_ok) {
+    (void)bar;
+    if (s_motor_dot) {
+        lv_obj_set_style_bg_color(s_motor_dot,
+            motor_ok ? lv_color_hex(0x00FF00) : lv_color_hex(0xFF0000), 0);
+    }
+    if (s_audio_dot) {
+        lv_obj_set_style_bg_color(s_audio_dot,
+            audio_ok ? lv_color_hex(0x00FF00) : lv_color_hex(0xFF0000), 0);
+    }
+    if (s_i2c_label) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "M:%s A:%s",
+                 motor_ok ? "OK" : "X",
+                 audio_ok ? "OK" : "X");
+        lv_label_set_text(s_i2c_label, buf);
     }
 }
 

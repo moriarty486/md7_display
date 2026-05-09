@@ -18,9 +18,10 @@ static const char *TAG = "I2C_MASTER";
 
 static i2c_master_bus_handle_t s_bus_handle = NULL;
 static SemaphoreHandle_t s_i2c_mutex = NULL;
+static uint32_t s_i2c_freq_hz = 100000;
 
 /* ── cached device handles (created on first use) ── */
-#define MAX_DEVICES 8
+#define MAX_DEVICES 128
 static i2c_master_dev_handle_t s_dev_handles[MAX_DEVICES];
 static bool s_dev_valid[MAX_DEVICES];
 
@@ -37,7 +38,7 @@ static esp_err_t i2c_master_get_device(uint8_t addr,
     i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = addr,
-        .scl_speed_hz = 100000,
+        .scl_speed_hz = s_i2c_freq_hz,
     };
     esp_err_t ret = i2c_master_bus_add_device(s_bus_handle, &dev_cfg,
                                               &s_dev_handles[addr]);
@@ -70,6 +71,7 @@ esp_err_t i2c_master_init(i2c_port_t port, int sda_pin, int scl_pin,
         .flags = {.enable_internal_pullup = true},
     };
 
+    s_i2c_freq_hz = freq_hz;
     esp_err_t ret = i2c_new_master_bus(&bus_cfg, &s_bus_handle);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "i2c_new_master_bus failed: %s", esp_err_to_name(ret));
