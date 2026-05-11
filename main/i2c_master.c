@@ -106,7 +106,7 @@ esp_err_t i2c_master_send(uint8_t addr, const uint8_t *data, size_t len) {
         return ESP_ERR_TIMEOUT;
     }
 
-    ret = i2c_master_transmit(dev, data, len, 100);
+    ret = i2c_master_transmit(dev, data, len, 300);
     xSemaphoreGive(s_i2c_mutex);
     return ret;
 }
@@ -129,7 +129,7 @@ esp_err_t i2c_master_send_receive(uint8_t addr, const uint8_t *tx_data,
     }
 
     ret = i2c_master_transmit_receive(dev, tx_data, tx_len,
-                                      rx_data, rx_len, 100);
+                                      rx_data, rx_len, 300);
     xSemaphoreGive(s_i2c_mutex);
     return ret;
 }
@@ -159,7 +159,7 @@ esp_err_t i2c_master_read_bytes(uint8_t addr, uint8_t reg, uint8_t *rx,
 
     /* Send register address, then read */
     ret = i2c_master_transmit_receive(dev, &reg, 1, rx,
-                                      rx_len, 100);
+                                      rx_len, 300);
     xSemaphoreGive(s_i2c_mutex);
     return ret;
 }

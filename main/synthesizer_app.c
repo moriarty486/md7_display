@@ -17,6 +17,7 @@
 #include "i2c_protocol.h"
 #include "i2c_master.h"
 #include "i2c_connection_monitor.h"
+#include "motor_comm.h"
 #include "piano_keyboard.h"
 #include "battery_monitor.h"
 #include "ui_components.h"
@@ -126,7 +127,7 @@ static void led_strip_init_white(void) {
 
     /* Set all 14 LEDs to white (R=255, G=255, B=255) */
     for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
-        led_strip_set_pixel(s_led_strip, i, 255, 255, 255);
+        led_strip_set_pixel(s_led_strip, i, 50, 50, 50);
     }
     led_strip_refresh(s_led_strip);
 
@@ -642,7 +643,6 @@ static void bat_level_handler(int mv, int percent, void *user_data) {
         lv_label_set_text(s_battery_label, buf);
         lv_obj_invalidate(s_battery_label);
         lvgl_port_unlock();
-        ESP_LOGI(TAG, "Battery UI updated: %dmV (%d%%)", mv, percent);
     }
 }
 
@@ -762,13 +762,19 @@ esp_err_t synthesizer_app_init(void) {
         ESP_LOGE(TAG, "battery monitor init failed: %s", esp_err_to_name(ret));
     }
 
-    /* 9. I²C connection monitor */
+    /* 9. Motor comm (UART to Board B) */
+    ret = motor_comm_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Motor comm init failed: %s", esp_err_to_name(ret));
+    }
+
+    /* 10. Connection monitor (UART→B, I²C→C) */
     ret = i2c_connection_monitor_init();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "I2C connection monitor init failed: %s", esp_err_to_name(ret));
     }
 
-    /* 10. Start I²C status UI update task */
+    /* 11. Start connection status UI update task */
     xTaskCreate(i2c_status_update_task, "i2c_status_ui", 4096, NULL, 3, NULL);
 
     ESP_LOGI(TAG, "========================================");
