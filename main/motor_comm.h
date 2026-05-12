@@ -14,6 +14,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -80,6 +81,13 @@ esp_err_t motor_comm_estop(void);
  * Returns ESP_OK if UART link is up (stub — just checks driver state).
  */
 esp_err_t motor_comm_ping(void);
+
+/**
+ * Check if Board B is alive (PONG received within last 2 seconds).
+ *
+ * @return true if a CMD_PONG response was received recently
+ */
+bool motor_comm_is_alive(void);
 
 #ifdef __cplusplus
 }

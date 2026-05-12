@@ -17,6 +17,7 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
@@ -30,6 +31,8 @@ static const char *TAG = "MOTOR_COMM";
 
 /* ── Track driver state ──────────────────────────── */
 static bool s_initialised = false;
+static int64_t s_last_pong_us = 0;
+#define PONG_TIMEOUT_US (2 * 1000 * 1000)  /* 2 seconds */
 
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
@@ -148,6 +151,7 @@ static void motor_comm_rx_task(void *pvParameters)
             if (b == calc) {
                 cmd = buf[0];
                 if (cmd == CMD_PONG) {
+                    s_last_pong_us = esp_timer_get_time();
                     ESP_LOGI(TAG, "<<< PONG received from Board B >>>");
                 }
             }
@@ -272,4 +276,13 @@ esp_err_t motor_comm_ping(void)
 {
     /* PING is command byte 0xFF with no payload */
     return motor_comm_send_frame(CMD_PING, NULL, 0);
+}
+
+bool motor_comm_is_alive(void)
+{
+    if (!s_initialised || s_last_pong_us == 0) {
+        return false;
+    }
+    int64_t now_us = esp_timer_get_time();
+    return (now_us - s_last_pong_us) < PONG_TIMEOUT_US;
 }

@@ -31,11 +31,12 @@ static i2c_connection_status_t s_status = {
 
 static TaskHandle_t s_monitor_task_handle = NULL;
 
-/* ── Board B ping — UART framed CMD_PING ─────────── */
+/* ── Board B ping — checks for recent PONG response ─ */
 static bool motor_board_ping(void)
 {
-    esp_err_t ret = motor_comm_ping();
-    return (ret == ESP_OK);
+    /* Send PING first, then check if Board B is alive (PONG received) */
+    motor_comm_ping();
+    return motor_comm_is_alive();
 }
 
 /* ── Board C ping — I²C probe (unchanged) ────────── */
