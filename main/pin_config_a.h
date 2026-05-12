@@ -31,12 +31,12 @@
 #define I2C_MASTER_PORT     I2C_NUM_1
 #define I2C_MASTER_FREQ_HZ  100000   /* 100 kHz (Standard Mode) — matches SW slave timing */
 
-/* ── UART Inter-Board to Board B (UART0) ──────────── */
-/* TXD0=IO44 → Board B IO16(RX), RXD0=IO43 ← Board B IO17(TX) */
-/* Console uses USB CDC, so UART0 is free for inter-board comms */
-#define PIN_UART_B_TX        44
-#define PIN_UART_B_RX        43
-#define UART_B_PORT          UART_NUM_0
+/* ── UART Inter-Board to Board B (UART1) ──────────── */
+/* TX=IO44 → Board B IO16(RX), RX=IO43 ← Board B IO17(TX) */
+/* UART1 is free; console uses USB CDC via UART0 */
+#define PIN_UART_B_TX        3
+#define PIN_UART_B_RX        46
+#define UART_B_PORT          UART_NUM_1
 #define UART_B_BAUD_DEFAULT  115200
 
 /* ── WS2812 LED STRIP (per MD §2.1) ──────────── */

@@ -23,7 +23,8 @@
 #define CMD_SET_MOTOR_TORQUE   0x13  /* + motor(1) + torque(1) */
 #define CMD_SET_MOTOR_DETENTS  0x14  /* + motor(1) + detents(1) */
 #define CMD_READ_BOTH_ANGLES   0x15  /* → m0_hi + m0_lo + m1_hi + m1_lo */
-#define CMD_PING               0xFF  /* heartbeat / connection check (no payload) */
+#define CMD_PING               0xFF  /* heartbeat ping → Board B replies with CMD_PONG */
+#define CMD_PONG               0xFE  /* heartbeat pong → Board B → Board A reply */
 
 /* ── Board A → Board C Commands ────────────────── */
 #define CMD_NOTE_ON            0x30  /* + note(1) + velocity(1) */

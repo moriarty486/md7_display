@@ -1,22 +1,24 @@
 /*
  * motor_comm.c — Board A → Board B Motor Command Interface (UART)
  *
- * Replaces the I²C master stub with real UART0 framing.
+ * Replaces the I²C master stub with real UART1 framing.
  *
  * Frame format (identical to Board B's parser):
  *   SYNC (0xAA) | LENGTH (1B) | CMD (1B) | DATA… | CHECKSUM (1B)
  *   LENGTH  = 1 + len(DATA)      (CMD byte counted)
  *   CHECKSUM = XOR of LENGTH, CMD, and all DATA bytes
  *
- * Uses UART0 (shared with serial console — UART_NUM_0 is referenced here,
- * but Board A may use USB-CDC for console; verify sdkconfig).
+ * Uses UART1 (console is on USB-CDC / UART0, so UART1 is free).
  */
 
 #include "motor_comm.h"
 #include "i2c_protocol.h"
 #include "pin_config_a.h"
 #include "driver/uart.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <string.h>
 
 static const char *TAG = "MOTOR_COMM";
@@ -70,6 +72,15 @@ static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
     }
     frame[pos++] = checksum;
 
+    /* Debug: log frame bytes being sent */
+    char hex_buf[3 * FRAME_MAX_TOTAL + 1];
+    size_t off = 0;
+    for (size_t i = 0; i < pos && off < sizeof(hex_buf) - 4; i++) {
+        off += snprintf(&hex_buf[off], sizeof(hex_buf) - off,
+                        "%02X ", frame[i]);
+    }
+    ESP_LOGI(TAG, "UART TX [%u bytes]: %s", (unsigned)pos, hex_buf);
+
     /* Flush RX buffer to discard any stale bytes before sending */
     uart_flush_input(UART_B_PORT);
 
@@ -87,6 +98,64 @@ static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
     }
 
     return ESP_OK;
+}
+
+/* ── RX task: listen for Board B responses ────────── */
+
+static void motor_comm_rx_task(void *pvParameters)
+{
+    (void)pvParameters;
+    ESP_LOGI(TAG, "RX task started — listening for Board B responses");
+
+    typedef enum { RXS_SYNC, RXS_LEN, RXS_DATA, RXS_CS } rx_state_t;
+    static rx_state_t state = RXS_SYNC;
+    static uint8_t buf[FRAME_MAX_TOTAL];
+    static uint8_t data_idx = 0;
+    static uint8_t exp_len = 0;
+    static uint8_t cmd = 0;
+
+    /* Reset state machine on task start */
+    state = RXS_SYNC;
+    data_idx = 0;
+    exp_len = 0;
+    cmd = 0;
+
+    for (;;) {
+        uint8_t b;
+        int n = uart_read_bytes(UART_B_PORT, &b, 1, pdMS_TO_TICKS(100));
+        if (n != 1) continue;
+
+        switch (state) {
+        case RXS_SYNC:
+            if (b == FRAME_SYNC) state = RXS_LEN;
+            break;
+        case RXS_LEN:
+            if (b >= 1 && b <= (FRAME_MAX_DATA + 1)) {
+                exp_len = b;
+                data_idx = 0;
+                state = RXS_DATA;
+            } else {
+                state = RXS_SYNC;
+            }
+            break;
+        case RXS_DATA:
+            buf[data_idx++] = b;
+            if (data_idx >= exp_len) state = RXS_CS;
+            break;
+        case RXS_CS: {
+            uint8_t calc = exp_len;
+            for (uint8_t i = 0; i < data_idx; i++) calc ^= buf[i];
+            if (b == calc) {
+                cmd = buf[0];
+                if (cmd == CMD_PONG) {
+                    ESP_LOGI(TAG, "<<< PONG received from Board B >>>");
+                }
+            }
+            state = RXS_SYNC;
+            break;
+        }
+        }
+    }
 }
 
 /* ── Public API ──────────────────────────────────── */
@@ -126,6 +195,17 @@ esp_err_t motor_comm_init(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "uart_driver_install: %s", esp_err_to_name(err));
         return err;
+    }
+
+    /* TX floating (driven by UART), RX pulled UP to hold idle HIGH */
+    gpio_set_pull_mode(PIN_UART_B_TX, GPIO_FLOATING);
+    gpio_set_pull_mode(PIN_UART_B_RX, GPIO_PULLUP_ONLY);
+
+    /* Launch UART receive task to listen for PONG responses */
+    BaseType_t ret = xTaskCreate(motor_comm_rx_task, "motor_rx",
+                                  4096, NULL, 2, NULL);
+    if (ret != pdPASS) {
+        ESP_LOGW(TAG, "RX task not created (non-fatal)");
     }
 
     s_initialised = true;
