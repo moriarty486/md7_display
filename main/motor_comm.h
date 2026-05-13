@@ -1,9 +1,9 @@
 /*
  * motor_comm.h — Board A → Board B Motor Command Interface (UART)
  *
- * Replaces I²C master communication with UART0 framing:
- *   TXD0=IO44 → Board B IO16 (RX)
- *   RXD0=IO43 ← Board B IO17 (TX)
+ * Replaces I²C master communication with UART1 framing:
+ *   TX=GPIO3 → Board B GPIO16 (RX)
+ *   RX=GPIO46 ← Board B GPIO4 (TX)
  *
  * Frame format:
  *   SYNC (0xAA) | LENGTH (1B) | CMD (1B) | DATA… | CHECKSUM (1B)

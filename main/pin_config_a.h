@@ -32,7 +32,7 @@
 #define I2C_MASTER_FREQ_HZ  100000   /* 100 kHz (Standard Mode) — matches SW slave timing */
 
 /* ── UART Inter-Board to Board B (UART1) ──────────── */
-/* TX=IO44 → Board B IO16(RX), RX=IO43 ← Board B IO17(TX) */
+/* TX=GPIO3 → Board B GPIO16(RX), RX=GPIO46 ← Board B GPIO4(TX) */
 /* UART1 is free; console uses USB CDC via UART0 */
 #define PIN_UART_B_TX        3
 #define PIN_UART_B_RX        46
