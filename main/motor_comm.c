@@ -75,15 +75,6 @@ static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
     }
     frame[pos++] = checksum;
 
-    /* Debug: log frame bytes being sent */
-    char hex_buf[3 * FRAME_MAX_TOTAL + 1];
-    size_t off = 0;
-    for (size_t i = 0; i < pos && off < sizeof(hex_buf) - 4; i++) {
-        off += snprintf(&hex_buf[off], sizeof(hex_buf) - off,
-                        "%02X ", frame[i]);
-    }
-    ESP_LOGI(TAG, "UART TX [%u bytes]: %s", (unsigned)pos, hex_buf);
-
     /* Flush RX buffer to discard any stale bytes before sending */
     uart_flush_input(UART_B_PORT);
 
@@ -152,7 +143,6 @@ static void motor_comm_rx_task(void *pvParameters)
                 cmd = buf[0];
                 if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
-                    ESP_LOGI(TAG, "<<< PONG received from Board B >>>");
                 }
             }
             state = RXS_SYNC;

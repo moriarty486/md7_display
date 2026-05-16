@@ -18,6 +18,7 @@
 #include "i2c_master.h"
 #include "i2c_connection_monitor.h"
 #include "motor_comm.h"
+#include "sound_comm.h"
 #include "piano_keyboard.h"
 #include "battery_monitor.h"
 #include "ui_components.h"
@@ -622,9 +623,10 @@ static void create_ui(lv_display_t *disp) {
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data) {
     if (on) {
         ESP_LOGI(TAG, "Note ON:  %d  vel %d", note, velocity);
-        /* TODO: send over I²C to Board B/C */
+        sound_comm_note_on(note, velocity);
     } else {
         ESP_LOGI(TAG, "Note OFF: %d", note);
+        sound_comm_note_off(note, velocity);
     }
 }
 
@@ -747,10 +749,16 @@ esp_err_t synthesizer_app_init(void) {
         return ret;
     }
 
-    /* 6. LED strip */
+    /* 6. Sound engine comm (I²C → Board C) */
+    ret = sound_comm_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Sound comm init failed: %s", esp_err_to_name(ret));
+    }
+
+    /* 7. LED strip */
     led_strip_init_white();
 
-    /* 7. Piano keyboard */
+    /* 8. Piano keyboard */
     ret = piano_keyboard_init(kb_note_handler, NULL);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "keyboard init failed: %s", esp_err_to_name(ret));

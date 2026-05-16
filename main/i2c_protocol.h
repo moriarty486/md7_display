@@ -28,7 +28,7 @@
 
 /* ── Board A → Board C Commands ────────────────── */
 #define CMD_NOTE_ON            0x30  /* + note(1) + velocity(1) */
-#define CMD_NOTE_OFF           0x31  /* + note(1) */
+#define CMD_NOTE_OFF           0x31  /* + note(1) + velocity(1) */
 #define CMD_SELECT_PRESET      0x32  /* + preset(1) */
 #define CMD_SET_PARAM          0x33  /* + param_id(1) + value(1) */
 #define CMD_SET_BPM            0x34  /* + bpm_hi(1) + bpm_lo(1) */

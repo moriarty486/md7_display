@@ -39,6 +39,14 @@
 #define UART_B_PORT          UART_NUM_1
 #define UART_B_BAUD_DEFAULT  115200
 
+/* ── UART Inter-Board to Board C (UART2) ──────────── */
+/* Reuses former I²C pins: same GPIOs, now UART framing */
+/* TX=GPIO42 → Board C GPIO39(RX), RX=GPIO41 ← Board C GPIO38(TX) */
+#define PIN_UART_C_TX        42
+#define PIN_UART_C_RX        41
+#define UART_C_PORT          UART_NUM_2
+#define UART_C_BAUD_DEFAULT  115200
+
 /* ── WS2812 LED STRIP (per MD §2.1) ──────────── */
 #define PIN_LED_STRIP   8    /* Data line for 14-LED strip */
 

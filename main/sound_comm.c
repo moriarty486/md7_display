@@ -1,47 +1,314 @@
 /*
- * sound_comm.c — I²C Master Communication to Sound Engine (Stub)
+ * sound_comm.c — Board A → Board C Sound Command Interface (UART)
  *
- * Phase 2 skeleton. Real I²C register writes to Board C in Phase 3.
+ * Replaces the I²C master stub with real UART2 framing.
+ *
+ * Frame format (identical to motor_comm.c / Board B's parser):
+ *   SYNC (0xAA) | LENGTH (1B) | CMD (1B) | DATA… | CHECKSUM (1B)
+ *   LENGTH  = 1 + len(DATA)      (CMD byte counted)
+ *   CHECKSUM = XOR of LENGTH, CMD, and all DATA bytes
+ *
+ * Uses UART2 (UART0=console, UART1=Board B, so UART2 is for Board C).
+ * TX=GPIO42, RX=GPIO41 — same GPIOs as former I²C bus.
  */
+
 #include "sound_comm.h"
-#include "i2c_master.h"
 #include "i2c_protocol.h"
+#include "pin_config_a.h"
+#include "driver/uart.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <string.h>
 
 static const char *TAG = "SOUND_COMM";
 
-esp_err_t sound_comm_init(void) {
-    ESP_LOGI(TAG, "Sound-engine comm initialised (stub)");
+/* ── Frame constants ─────────────────────────────── */
+#define FRAME_SYNC      0xAA
+#define FRAME_MAX_DATA  128
+#define FRAME_MAX_TOTAL (3 + 1 + FRAME_MAX_DATA)  /* SYNC + LEN + CMD + DATA + CS */
+
+/* ── Track driver state ──────────────────────────── */
+static bool s_initialised = false;
+static int64_t s_last_pong_us = 0;
+#define PONG_TIMEOUT_US (2 * 1000 * 1000)  /* 2 seconds */
+
+/* Board C status — updated on every PONG response */
+static uint8_t s_board_c_cpu_load  = 0;
+static uint8_t s_board_c_underrun  = 0;
+
+/* ── Internal: assemble and send a frame ─────────── */
+static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
+                                       size_t data_len)
+{
+    if (!s_initialised) {
+        ESP_LOGE(TAG, "Not initialised — call sound_comm_init() first");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (data_len > FRAME_MAX_DATA) {
+        ESP_LOGE(TAG, "Data too long: %u > %u", (unsigned)data_len,
+                 FRAME_MAX_DATA);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t frame[FRAME_MAX_TOTAL];
+    size_t  pos = 0;
+
+    /* SYNC */
+    frame[pos++] = FRAME_SYNC;
+
+    /* LENGTH = 1 (CMD) + data_len */
+    uint8_t pkt_len = (uint8_t)(1 + data_len);
+    frame[pos++] = pkt_len;
+
+    /* CMD */
+    frame[pos++] = cmd;
+
+    /* DATA */
+    if (data_len > 0 && data != NULL) {
+        memcpy(&frame[pos], data, data_len);
+        pos += data_len;
+    }
+
+    /* CHECKSUM = XOR of LENGTH, CMD, DATA */
+    uint8_t checksum = pkt_len ^ cmd;
+    for (size_t i = 0; i < data_len; i++) {
+        checksum ^= data[i];
+    }
+    frame[pos++] = checksum;
+
+    /* ── Debug: print the raw bytes being sent ────────── */
+    /* Build hex string of entire frame */
+    char hex_buf[256];
+    size_t hex_off = 0;
+    for (size_t i = 0; i < pos && hex_off < sizeof(hex_buf) - 4; i++) {
+        hex_off += snprintf(hex_buf + hex_off, sizeof(hex_buf) - hex_off,
+                            "%02X ", frame[i]);
+    }
+    if (cmd != CMD_PING) {
+        ESP_LOGI(TAG, "SEND cmd=0x%02X frame[%d]: %s", cmd, (int)pos, hex_buf);
+    }
+
+    /* Flush RX buffer to discard any stale bytes before sending */
+    uart_flush_input(UART_C_PORT);
+
+    /* Transmit */
+    int sent = uart_write_bytes(UART_C_PORT, (const char *)frame, pos);
+    if (sent != (int)pos) {
+        ESP_LOGE(TAG, "uart_write_bytes short: %d/%u", sent, (unsigned)pos);
+        return ESP_FAIL;
+    }
+
+    /* Wait for TX to complete */
+    esp_err_t err = uart_wait_tx_done(UART_C_PORT, pdMS_TO_TICKS(10));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "uart_wait_tx_done timeout");
+    }
+
     return ESP_OK;
 }
 
-esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity) {
-    /* TODO Phase 3: i2c_master_register_write_cb(I2C_ADDR_SOUND_ENGINE, ...) */
-    (void)note;
-    (void)velocity;
+/* ── RX task: listen for Board C responses ────────── */
+
+static void sound_comm_rx_task(void *pvParameters)
+{
+    (void)pvParameters;
+    ESP_LOGI(TAG, "RX task started — listening for Board C responses");
+
+    typedef enum { RXS_SYNC, RXS_LEN, RXS_DATA, RXS_CS } rx_state_t;
+    static rx_state_t state = RXS_SYNC;
+    static uint8_t buf[FRAME_MAX_TOTAL];
+    static uint8_t data_idx = 0;
+    static uint8_t exp_len = 0;
+    static uint8_t cmd = 0;
+
+    /* Reset state machine on task start */
+    state = RXS_SYNC;
+    data_idx = 0;
+    exp_len = 0;
+    cmd = 0;
+
+    for (;;) {
+        uint8_t b;
+        int n = uart_read_bytes(UART_C_PORT, &b, 1, pdMS_TO_TICKS(100));
+        if (n != 1) continue;
+
+        switch (state) {
+        case RXS_SYNC:
+            if (b == FRAME_SYNC) state = RXS_LEN;
+            break;
+        case RXS_LEN:
+            if (b >= 1 && b <= (FRAME_MAX_DATA + 1)) {
+                exp_len = b;
+                data_idx = 0;
+                state = RXS_DATA;
+            } else {
+                state = RXS_SYNC;
+            }
+            break;
+        case RXS_DATA:
+            buf[data_idx++] = b;
+            if (data_idx >= exp_len) state = RXS_CS;
+            break;
+        case RXS_CS: {
+            uint8_t calc = exp_len;
+            for (uint8_t i = 0; i < data_idx; i++) calc ^= buf[i];
+            if (b == calc) {
+                cmd = buf[0];
+
+                /* Print received frame */
+                char hex_buf[256];
+                size_t hex_off = 0;
+                for (uint8_t i = 0; i < data_idx && hex_off < sizeof(hex_buf) - 4; i++) {
+                    hex_off += snprintf(hex_buf + hex_off, sizeof(hex_buf) - hex_off,
+                                        "%02X ", buf[i]);
+                }
+                if (cmd != CMD_PONG) {
+                    ESP_LOGI(TAG, "RX cmd=0x%02X  data[%d]: %s", cmd, data_idx, hex_buf);
+                }
+
+                if (cmd == CMD_PONG) {
+                    s_last_pong_us = esp_timer_get_time();
+                    /* PONG frame: [CMD_PONG, cpu_load, underrun] */
+                    if (data_idx >= 3) {
+                        s_board_c_cpu_load = buf[1];
+                        s_board_c_underrun = buf[2];
+                    }
+                } else if (cmd == CMD_REQ_STATUS && data_idx >= 3) {
+                    /* Explicit status response: [CMD_REQ_STATUS, cpu_load, underrun] */
+                    s_board_c_cpu_load = buf[1];
+                    s_board_c_underrun = buf[2];
+                }
+            } else {
+                ESP_LOGW(TAG, "RX checksum mismatch: calc=0x%02X got=0x%02X", calc, b);
+            }
+            state = RXS_SYNC;
+            break;
+        }
+        }
+    }
+}
+
+/* ── Public API ──────────────────────────────────── */
+
+esp_err_t sound_comm_init(void)
+{
+    if (s_initialised) {
+        ESP_LOGW(TAG, "Already initialised");
+        return ESP_OK;
+    }
+
+    uart_config_t uart_config = {
+        .baud_rate           = UART_C_BAUD_DEFAULT,
+        .data_bits           = UART_DATA_8_BITS,
+        .parity              = UART_PARITY_DISABLE,
+        .stop_bits           = UART_STOP_BITS_1,
+        .flow_ctrl           = UART_HW_FLOWCTRL_DISABLE,
+        .rx_flow_ctrl_thresh = 0,
+        .source_clk          = UART_SCLK_DEFAULT,
+    };
+
+    esp_err_t err = uart_param_config(UART_C_PORT, &uart_config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "uart_param_config: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = uart_set_pin(UART_C_PORT, PIN_UART_C_TX, PIN_UART_C_RX,
+                       UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "uart_set_pin: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = uart_driver_install(UART_C_PORT, 512, 512,
+                               0, NULL, 0);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "uart_driver_install: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    /* TX floating (driven by UART), RX pulled UP to hold idle HIGH */
+    gpio_set_pull_mode(PIN_UART_C_TX, GPIO_FLOATING);
+    gpio_set_pull_mode(PIN_UART_C_RX, GPIO_PULLUP_ONLY);
+
+    /* Launch UART receive task to listen for PONG responses */
+    BaseType_t ret = xTaskCreate(sound_comm_rx_task, "sound_rx",
+                                   4096, NULL, 2, NULL);
+    if (ret != pdPASS) {
+        ESP_LOGW(TAG, "RX task not created (non-fatal)");
+    }
+
+    s_initialised = true;
+    ESP_LOGI(TAG, "Sound comm UART ready: TX=IO%d RX=IO%d baud=%d",
+             PIN_UART_C_TX, PIN_UART_C_RX, UART_C_BAUD_DEFAULT);
     return ESP_OK;
 }
 
-esp_err_t sound_comm_note_off(uint8_t note, uint8_t velocity) {
-    (void)note;
-    (void)velocity;
+esp_err_t sound_comm_send(uint8_t cmd, const uint8_t *data, size_t len)
+{
+    return sound_comm_send_frame(cmd, data, len);
+}
+
+/* ── High‑level command wrappers ─────────────────── */
+
+esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity)
+{
+    uint8_t data[2] = { note, velocity };
+    ESP_LOGI(TAG, "NOTE_ON  note=%d  velocity=%d", note, velocity);
+    return sound_comm_send_frame(CMD_NOTE_ON, data, sizeof(data));
+}
+
+esp_err_t sound_comm_note_off(uint8_t note, uint8_t velocity)
+{
+    uint8_t data[2] = { note, velocity };
+    ESP_LOGI(TAG, "NOTE_OFF  note=%d  velocity=%d", note, velocity);
+    return sound_comm_send_frame(CMD_NOTE_OFF, data, sizeof(data));
+}
+
+esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value)
+{
+    uint8_t data[2] = { param_id, value };
+    return sound_comm_send_frame(CMD_SET_PARAM, data, sizeof(data));
+}
+
+esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun)
+{
+    /* Return latest values from periodic PONG responses.
+     * Also send an explicit REQ_STATUS to force a refresh. */
+    esp_err_t err = sound_comm_send_frame(CMD_REQ_STATUS, NULL, 0);
+    if (cpu_load_pct) *cpu_load_pct = s_board_c_cpu_load;
+    if (underrun) *underrun = s_board_c_underrun;
+    return err;
+}
+
+esp_err_t sound_comm_set_mute(bool mute)
+{
+    (void)mute;
+    /* Stub — mute control via ES8388 codec not yet implemented */
     return ESP_OK;
 }
 
-esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value) {
-    (void)param_id;
-    (void)value;
-    return ESP_OK;
+esp_err_t sound_comm_ping(void)
+{
+    /* PING is CMD_PING (0xFF) with no payload */
+    return sound_comm_send_frame(CMD_PING, NULL, 0);
 }
 
-esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun) {
-    if (cpu_load_pct) *cpu_load_pct = 0;
-    if (underrun)     *underrun = 0;
-    return ESP_OK;
+bool sound_comm_is_alive(void)
+{
+    if (!s_initialised || s_last_pong_us == 0) {
+        return false;
+    }
+    int64_t now_us = esp_timer_get_time();
+    return (now_us - s_last_pong_us) < PONG_TIMEOUT_US;
 }
 
-esp_err_t sound_comm_set_mute(bool mute) {
-    ESP_LOGI(TAG, "Mute: %s", mute ? "ON" : "OFF");
-    return ESP_OK;
+void sound_comm_get_cached_status(uint8_t *cpu_load_pct, uint8_t *underrun)
+{
+    if (cpu_load_pct) *cpu_load_pct = s_board_c_cpu_load;
+    if (underrun) *underrun = s_board_c_underrun;
 }

@@ -10,6 +10,7 @@
 #include "i2c_master.h"
 #include "i2c_protocol.h"
 #include "motor_comm.h"
+#include "sound_comm.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -39,12 +40,12 @@ static bool motor_board_ping(void)
     return motor_comm_is_alive();
 }
 
-/* ── Board C ping — I²C probe (unchanged) ────────── */
+/* ── Board C ping — UART framed ─────────────────── */
 static bool audio_board_ping(void)
 {
-    uint8_t ping_cmd = 0xFF;
-    esp_err_t ret = i2c_master_send(I2C_ADDR_AUDIO, &ping_cmd, 1);
-    return (ret == ESP_OK);
+    /* Send PING first, then check if Board C is alive (PONG received) */
+    sound_comm_ping();
+    return sound_comm_is_alive();
 }
 
 /* ── Public API: generic ping (kept for Board C) ── */
@@ -109,16 +110,6 @@ static void monitor_task(void *pvParameters)
         bool audio_ok = audio_board_ping();
         update_board_status(I2C_ADDR_AUDIO, audio_ok);
 
-        static uint32_t last_log_ms = 0;
-        now_ms = esp_timer_get_time() / 1000;
-        if ((now_ms - last_log_ms) > 700) {
-            ESP_LOGI(TAG, "Status: Motor=%s Audio=%s",
-                     s_status.motor_board == BOARD_STATUS_CONNECTED ? "OK" :
-                     s_status.motor_board == BOARD_STATUS_TIMEOUT ? "TIMEOUT" : "DISC",
-                     s_status.audio_board == BOARD_STATUS_CONNECTED ? "OK" :
-                     s_status.audio_board == BOARD_STATUS_TIMEOUT ? "TIMEOUT" : "DISC");
-            last_log_ms = now_ms;
-        }
 
         vTaskDelay(pdMS_TO_TICKS(PING_INTERVAL_MS - 10));
     }
