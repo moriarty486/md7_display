@@ -39,6 +39,12 @@ static int64_t s_last_pong_us = 0;
 static uint8_t s_board_c_cpu_load  = 0;
 static uint8_t s_board_c_underrun  = 0;
 
+/* ── Keypress ACK tracking (for note-on/off retransmit) ──── */
+static volatile bool    s_ack_received = false;
+static volatile uint8_t s_ack_note     = 0;
+#define KEYPRESS_ACK_TIMEOUT_MS  50
+#define KEYPRESS_MAX_RETRIES      1
+
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
                                        size_t data_len)
@@ -170,7 +176,14 @@ static void sound_comm_rx_task(void *pvParameters)
                     ESP_LOGI(TAG, "RX cmd=0x%02X  data[%d]: %s", cmd, data_idx, hex_buf);
                 }
 
-                if (cmd == CMD_PONG) {
+                if (cmd == CMD_ACK_KEYPRESS) {
+                    /* Board C confirmed keypress — signal retransmit logic */
+                    if (data_idx >= 2) {
+                        s_ack_received = true;
+                        s_ack_note     = buf[1];
+                        ESP_LOGI(TAG, "ACK keypress note=%d", buf[1]);
+                    }
+                } else if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
                     /* PONG frame: [CMD_PONG, cpu_load, underrun] */
                     if (data_idx >= 3) {
@@ -255,18 +268,62 @@ esp_err_t sound_comm_send(uint8_t cmd, const uint8_t *data, size_t len)
 
 /* ── High‑level command wrappers ─────────────────── */
 
-esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity)
+/* ── Send a note event with ACK‑timeout retransmit ──────── */
+static esp_err_t sound_comm_send_note_with_retry(uint8_t cmd,
+                                                  uint8_t note,
+                                                  uint8_t velocity)
 {
     uint8_t data[2] = { note, velocity };
-    ESP_LOGI(TAG, "NOTE_ON  note=%d  velocity=%d", note, velocity);
-    return sound_comm_send_frame(CMD_NOTE_ON, data, sizeof(data));
+    esp_err_t last_err = ESP_FAIL;
+
+    for (int attempt = 0; attempt < KEYPRESS_MAX_RETRIES; attempt++) {
+        /* Clear the ACK flag before sending */
+        s_ack_received = false;
+        s_ack_note     = 0xFF;
+
+        if (attempt > 0) {
+            ESP_LOGW(TAG, "Retransmit attempt %d/%d for cmd=0x%02X note=%d",
+                     attempt + 1, KEYPRESS_MAX_RETRIES, cmd, note);
+        } else {
+            ESP_LOGI(TAG, "NOTE_%s  note=%d  velocity=%d",
+                     (cmd == CMD_NOTE_ON) ? "ON" : "OFF", note, velocity);
+        }
+
+        last_err = sound_comm_send_frame(cmd, data, sizeof(data));
+        if (last_err != ESP_OK) {
+            ESP_LOGE(TAG, "Frame send failed on attempt %d", attempt + 1);
+            continue;
+        }
+
+        /* Poll for ACK with timeout */
+        int64_t start_us = esp_timer_get_time();
+        int64_t deadline_us = start_us + (KEYPRESS_ACK_TIMEOUT_MS * 1000);
+
+        while (esp_timer_get_time() < deadline_us) {
+            if (s_ack_received && s_ack_note == note) {
+                return ESP_OK;  /* ACK matched — success */
+            }
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+
+        ESP_LOGW(TAG, "No ACK for note=%d within %d ms (attempt %d)",
+                 note, KEYPRESS_ACK_TIMEOUT_MS, attempt + 1);
+    }
+
+    ESP_LOGE(TAG, "NOTE_%s note=%d FAILED after %d retries",
+             (cmd == CMD_NOTE_ON) ? "ON" : "OFF", note,
+             KEYPRESS_MAX_RETRIES);
+    return ESP_ERR_TIMEOUT;
+}
+
+esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity)
+{
+    return sound_comm_send_note_with_retry(CMD_NOTE_ON, note, velocity);
 }
 
 esp_err_t sound_comm_note_off(uint8_t note, uint8_t velocity)
 {
-    uint8_t data[2] = { note, velocity };
-    ESP_LOGI(TAG, "NOTE_OFF  note=%d  velocity=%d", note, velocity);
-    return sound_comm_send_frame(CMD_NOTE_OFF, data, sizeof(data));
+    return sound_comm_send_note_with_retry(CMD_NOTE_OFF, note, velocity);
 }
 
 esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value)

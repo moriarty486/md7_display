@@ -18,7 +18,7 @@
 
 static const char *TAG = "MONITOR";
 
-#define PING_INTERVAL_MS        250
+#define PING_INTERVAL_MS        1000
 #define TIMEOUT_THRESHOLD_MS    2000
 
 static i2c_connection_status_t s_status = {

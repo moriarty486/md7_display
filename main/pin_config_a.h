@@ -45,7 +45,7 @@
 #define PIN_UART_C_TX        42
 #define PIN_UART_C_RX        41
 #define UART_C_PORT          UART_NUM_2
-#define UART_C_BAUD_DEFAULT  115200
+#define UART_C_BAUD_DEFAULT  460800
 
 /* ── WS2812 LED STRIP (per MD §2.1) ──────────── */
 #define PIN_LED_STRIP   8    /* Data line for 14-LED strip */

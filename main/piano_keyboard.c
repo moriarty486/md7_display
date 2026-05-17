@@ -30,52 +30,26 @@ static const int s_key_pins[NUM_PIANO_KEYS] = {
 static TaskHandle_t s_scan_task = NULL;
 static piano_key_callback_t s_callback = NULL;
 static void *s_cb_user_data = NULL;
-static uint32_t s_last_debounce_time[NUM_PIANO_KEYS];
 static int s_previous_state[NUM_PIANO_KEYS];
-static bool s_debouncing[NUM_PIANO_KEYS];      /* prevent timer reset */
 
-#define DEBOUNCE_MS 20
 #define SCAN_PERIOD_MS 10
 
 static void scan_task(void *arg) {
     int current_state[NUM_PIANO_KEYS];
-    uint32_t now;
 
     for (;;) {
-        now = xTaskGetTickCount() * portTICK_PERIOD_MS;
-
         for (int i = 0; i < NUM_PIANO_KEYS; i++) {
             current_state[i] = gpio_get_level(s_key_pins[i]);
         }
 
         for (int i = 0; i < NUM_PIANO_KEYS; i++) {
             if (current_state[i] != s_previous_state[i]) {
-                if (!s_debouncing[i]) {
-                    /* First detection — start debounce timer */
-                    s_last_debounce_time[i] = now;
-                    s_debouncing[i] = true;
-                }
-            } else {
-                /* Pin returned to settled state — cancel pending debounce */
-                s_debouncing[i] = false;
-            }
+                s_previous_state[i] = current_state[i];
 
-            if (s_debouncing[i] &&
-                ((now - s_last_debounce_time[i]) >= DEBOUNCE_MS)) {
-                /* Debounce settled — re‑read to confirm stability */
-                int stable = gpio_get_level(s_key_pins[i]);
-                if (stable == current_state[i]) {
-                    s_previous_state[i] = stable;
-                    s_debouncing[i] = false;
-
-                    if (s_callback != NULL) {
-                        bool on = (stable == 0); /* active low */
-                        s_callback(s_note_map[i], on ? 100 : 0, on,
-                                   s_cb_user_data);
-                    }
-                } else {
-                    /* State changed during debounce window — restart */
-                    s_last_debounce_time[i] = now;
+                if (s_callback != NULL) {
+                    bool on = (current_state[i] == 0); /* active low */
+                    s_callback(s_note_map[i], on ? 100 : 0, on,
+                               s_cb_user_data);
                 }
             }
         }
@@ -107,11 +81,9 @@ esp_err_t piano_keyboard_init(piano_key_callback_t callback,
     s_callback = callback;
     s_cb_user_data = user_data;
 
-    /* Initialise debounce state */
-    uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    /* Initialise previous state */
     for (int i = 0; i < NUM_PIANO_KEYS; i++) {
         s_previous_state[i] = gpio_get_level(s_key_pins[i]);
-        s_last_debounce_time[i] = now;
     }
 
     BaseType_t task_ret = xTaskCreate(scan_task, "kb_scan", 4096, NULL, 3,
