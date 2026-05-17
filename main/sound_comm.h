@@ -32,6 +32,19 @@ esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity);
 /** Send a MIDI Note-Off to the sound engine. */
 esp_err_t sound_comm_note_off(uint8_t note, uint8_t velocity);
 
+/**
+ * Batch-send the complete set of currently held notes to Board C.
+ * Board C diffs this against its own state and fires notes on/off to match.
+ *
+ * @param notes      Array of note numbers (0–127)
+ * @param velocities Array of velocities (0–127), one per note
+ * @param count      Number of notes currently held (0 = all-notes-off)
+ * @return ESP_OK on successful transmission
+ */
+esp_err_t sound_comm_send_notes_state(const uint8_t *notes,
+                                      const uint8_t *velocities,
+                                      uint8_t count);
+
 /** Set a synthesis parameter (register-based). */
 esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value);
 

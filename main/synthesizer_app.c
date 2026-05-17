@@ -618,16 +618,62 @@ static void create_ui(lv_display_t *disp) {
 }
 
 /* ================================================================ */
+/*  Held-notes snapshot for batch sends (replaces per-note fire)    */
+/* ================================================================ */
+#define MAX_SIMULTANEOUS_NOTES 16
+static uint8_t s_held_notes[MAX_SIMULTANEOUS_NOTES];
+static uint8_t s_held_velocities[MAX_SIMULTANEOUS_NOTES];
+static uint8_t s_held_count = 0;
+
+static void send_notes_snapshot(void)
+{
+    sound_comm_send_notes_state(s_held_notes, s_held_velocities, s_held_count);
+}
+
+/* ================================================================ */
 /*  Keyboard callback                                               */
 /* ================================================================ */
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data) {
     if (on) {
         ESP_LOGI(TAG, "Note ON:  %d  vel %d", note, velocity);
-        sound_comm_note_on(note, velocity);
+
+        /* Add to snapshot (update velocity if note already held) */
+        for (uint8_t i = 0; i < s_held_count; i++) {
+            if (s_held_notes[i] == note) {
+                s_held_velocities[i] = velocity;
+                send_notes_snapshot();
+                return;
+            }
+        }
+        if (s_held_count < MAX_SIMULTANEOUS_NOTES) {
+            s_held_notes[s_held_count] = note;
+            s_held_velocities[s_held_count] = velocity;
+            s_held_count++;
+        } else {
+            ESP_LOGW(TAG, "Too many simultaneous notes held — ignoring note %d", note);
+            return;
+        }
     } else {
         ESP_LOGI(TAG, "Note OFF: %d", note);
-        sound_comm_note_off(note, velocity);
+
+        /* Remove from snapshot */
+        for (uint8_t i = 0; i < s_held_count; i++) {
+            if (s_held_notes[i] == note) {
+                /* Shift remaining entries down */
+                for (uint8_t j = i; j < s_held_count - 1; j++) {
+                    s_held_notes[j] = s_held_notes[j + 1];
+                    s_held_velocities[j] = s_held_velocities[j + 1];
+                }
+                s_held_count--;
+                break;
+            }
+        }
     }
+
+    /* Always send the full state batch after any change.
+     * Board C diffs this against its own active-notes set and fires
+     * note_on for additions and note_off for removals simultaneously. */
+    send_notes_snapshot();
 }
 
 /* ================================================================ */

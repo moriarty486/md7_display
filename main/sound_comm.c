@@ -183,6 +183,12 @@ static void sound_comm_rx_task(void *pvParameters)
                         s_ack_note     = buf[1];
                         ESP_LOGI(TAG, "ACK keypress note=%d", buf[1]);
                     }
+                } else if (cmd == CMD_ACK_NOTES_STATE) {
+                    /* Board C acknowledged a CMD_NOTES_STATE chunk */
+                    if (data_idx >= 2) {
+                        ESP_LOGI(TAG, "ACK NOTES_STATE: chunk_count=%d received OK",
+                                 buf[1]);
+                    }
                 } else if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
                     /* PONG frame: [CMD_PONG, cpu_load, underrun] */
@@ -324,6 +330,66 @@ esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity)
 esp_err_t sound_comm_note_off(uint8_t note, uint8_t velocity)
 {
     return sound_comm_send_note_with_retry(CMD_NOTE_OFF, note, velocity);
+}
+
+/* ── Batch notes-state send (replaces individual note on/off) ─── */
+esp_err_t sound_comm_send_notes_state(const uint8_t *notes,
+                                      const uint8_t *velocities,
+                                      uint8_t count)
+{
+    if (!s_initialised) {
+        ESP_LOGE(TAG, "Not initialised");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* Encode: CMD_NOTES_STATE | count | [note+vel]*count
+     * Max payload: 1 (count) + 128*2 = 257 bytes → too big for single frame
+     * Cap at (FRAME_MAX_DATA - 1) / 2 = 63 notes per frame */
+    #define NOTES_PER_FRAME ((FRAME_MAX_DATA - 1) / 2)
+
+    esp_err_t last_err = ESP_OK;
+
+    /* Always send at least one frame, even with count=0,
+     * so Board C can diff against an empty set and turn off all notes. */
+    uint8_t remaining = count;
+    uint8_t offset = 0;
+
+    do {
+        uint8_t chunk = (remaining > NOTES_PER_FRAME) ? NOTES_PER_FRAME : remaining;
+        uint8_t payload[FRAME_MAX_DATA];
+        uint8_t payload_len = 0;
+
+        payload[payload_len++] = chunk;  /* count for this chunk */
+
+        for (uint8_t i = 0; i < chunk; i++) {
+            payload[payload_len++] = notes[offset + i];
+            payload[payload_len++] = velocities[offset + i];
+        }
+
+        ESP_LOGI(TAG, "NOTES_STATE batch: count=%d (chunk %d/%d)",
+                 count, chunk, (count + NOTES_PER_FRAME - 1) / NOTES_PER_FRAME);
+
+        /* Send with retry (simpler than per-note ACK — just ensure frame TX) */
+        esp_err_t err = ESP_FAIL;
+        for (int attempt = 0; attempt < KEYPRESS_MAX_RETRIES; attempt++) {
+            if (attempt > 0) {
+                ESP_LOGW(TAG, "Retransmit notes_state chunk, attempt %d", attempt + 1);
+            }
+            err = sound_comm_send_frame(CMD_NOTES_STATE, payload, payload_len);
+            if (err == ESP_OK) break;
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "NOTES_STATE chunk send FAILED");
+            last_err = err;
+        }
+
+        offset += chunk;
+        remaining -= chunk;
+    } while (remaining > 0);
+
+    return last_err;
 }
 
 esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value)
