@@ -31,7 +31,11 @@ static TaskHandle_t s_scan_task = NULL;
 static piano_key_callback_t s_callback = NULL;
 static void *s_cb_user_data = NULL;
 static int s_previous_state[NUM_PIANO_KEYS];
+static piano_bitmask_sender_t s_bitmask_sender = NULL;
 
+/* 1 FreeRTOS tick at 100 Hz = 10 ms.
+ * Sub‑tick delays (e.g. 5 ms) produce vTaskDelay(0) and never yield —
+ * starving the IDLE task and triggering the task watchdog. */
 #define SCAN_PERIOD_MS 10
 
 static void scan_task(void *arg) {
@@ -40,6 +44,21 @@ static void scan_task(void *arg) {
     for (;;) {
         for (int i = 0; i < NUM_PIANO_KEYS; i++) {
             current_state[i] = gpio_get_level(s_key_pins[i]);
+        }
+
+        /* Build bitmask of currently pressed keys (active low: 0 = pressed) */
+        uint16_t mask = 0;
+        for (int i = 0; i < NUM_PIANO_KEYS; i++) {
+            if (current_state[i] == 0) {
+                mask |= (1U << i);
+            }
+        }
+
+        /* Fire‑and‑forget bitmask sender every scan cycle.
+         * Board C diffs locally — sending unconditionally ensures
+         * no rapid press/release edges are ever missed. */
+        if (s_bitmask_sender != NULL) {
+            s_bitmask_sender(mask);
         }
 
         for (int i = 0; i < NUM_PIANO_KEYS; i++) {
@@ -105,6 +124,11 @@ bool piano_keyboard_is_pressed(int index) {
 uint8_t piano_keyboard_note_for_index(int index) {
     if (index < 0 || index >= NUM_PIANO_KEYS) return 0;
     return s_note_map[index];
+}
+
+void piano_keyboard_set_bitmask_sender(piano_bitmask_sender_t sender)
+{
+    s_bitmask_sender = sender;
 }
 
 esp_err_t piano_keyboard_deinit(void) {

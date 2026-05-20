@@ -22,7 +22,22 @@ extern "C" {
 typedef void (*piano_key_callback_t)(uint8_t note, uint8_t velocity, bool on,
                                      void *user_data);
 
+/**
+ * Bitmask sender callback — fires every scan cycle when the set of pressed
+ * keys changes.  Bit 0 = key index 0 (C4), bit 11 = key index 11 (B4).
+ * 1 = pressed, 0 = released.  Called from the keyboard scan task.
+ * Return value ignored by caller; matches sound_comm_send_keypress_bits().
+ */
+typedef esp_err_t (*piano_bitmask_sender_t)(uint16_t mask);
+
 esp_err_t piano_keyboard_init(piano_key_callback_t callback, void *user_data);
+
+/**
+ * Register a fire-and-forget bitmask sender called at scan rate (10 ms).
+ * Board A typically wires this to sound_comm_send_keypress_bits().
+ * Set to NULL to disable.
+ */
+void piano_keyboard_set_bitmask_sender(piano_bitmask_sender_t sender);
 esp_err_t piano_keyboard_deinit(void);
 
 /** Return true if key index [0..NUM_PIANO_KEYS-1] is currently pressed. */

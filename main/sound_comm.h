@@ -33,20 +33,20 @@ esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity);
 esp_err_t sound_comm_note_off(uint8_t note, uint8_t velocity);
 
 /**
- * Batch-send the complete set of currently held notes to Board C.
- * Board C diffs this against its own state and fires notes on/off to match.
+ * Fire‑and‑forget 12-key bitmask to Board C (maximises response time).
+ * Bit 0 = key 1 (C4), bit 11 = key 12 (B4).  1 = pressed, 0 = released.
+ * Board C XORs with previous mask and fires note on/off for each changed bit.
  *
- * @param notes      Array of note numbers (0–127)
- * @param velocities Array of velocities (0–127), one per note
- * @param count      Number of notes currently held (0 = all-notes-off)
+ * @param mask  16-bit bitmask of currently pressed piano keys
  * @return ESP_OK on successful transmission
  */
-esp_err_t sound_comm_send_notes_state(const uint8_t *notes,
-                                      const uint8_t *velocities,
-                                      uint8_t count);
+esp_err_t sound_comm_send_keypress_bits(uint16_t mask);
 
 /** Set a synthesis parameter (register-based). */
 esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value);
+
+/** Select a sound effect preset on Board C (see sound_fx_t enum). */
+esp_err_t sound_comm_set_sound_fx(uint8_t fx_id);
 
 /** Request the current CPU load / underrun flag from Board C. */
 esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun);

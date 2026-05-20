@@ -618,62 +618,18 @@ static void create_ui(lv_display_t *disp) {
 }
 
 /* ================================================================ */
-/*  Held-notes snapshot for batch sends (replaces per-note fire)    */
-/* ================================================================ */
-#define MAX_SIMULTANEOUS_NOTES 16
-static uint8_t s_held_notes[MAX_SIMULTANEOUS_NOTES];
-static uint8_t s_held_velocities[MAX_SIMULTANEOUS_NOTES];
-static uint8_t s_held_count = 0;
-
-static void send_notes_snapshot(void)
-{
-    sound_comm_send_notes_state(s_held_notes, s_held_velocities, s_held_count);
-}
-
-/* ================================================================ */
 /*  Keyboard callback                                               */
+/*  Keypresses are transmitted to Board C via CMD_KEYPRESS_BITS     */
+/*  bitmask at scan rate (10 ms) — see piano_keyboard_set_bitmask_  */
+/*  sender() in synthesizer_app_init().                             */
+/*  This callback is used for local UI / logging only.              */
 /* ================================================================ */
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data) {
     if (on) {
         ESP_LOGI(TAG, "Note ON:  %d  vel %d", note, velocity);
-
-        /* Add to snapshot (update velocity if note already held) */
-        for (uint8_t i = 0; i < s_held_count; i++) {
-            if (s_held_notes[i] == note) {
-                s_held_velocities[i] = velocity;
-                send_notes_snapshot();
-                return;
-            }
-        }
-        if (s_held_count < MAX_SIMULTANEOUS_NOTES) {
-            s_held_notes[s_held_count] = note;
-            s_held_velocities[s_held_count] = velocity;
-            s_held_count++;
-        } else {
-            ESP_LOGW(TAG, "Too many simultaneous notes held — ignoring note %d", note);
-            return;
-        }
     } else {
         ESP_LOGI(TAG, "Note OFF: %d", note);
-
-        /* Remove from snapshot */
-        for (uint8_t i = 0; i < s_held_count; i++) {
-            if (s_held_notes[i] == note) {
-                /* Shift remaining entries down */
-                for (uint8_t j = i; j < s_held_count - 1; j++) {
-                    s_held_notes[j] = s_held_notes[j + 1];
-                    s_held_velocities[j] = s_held_velocities[j + 1];
-                }
-                s_held_count--;
-                break;
-            }
-        }
     }
-
-    /* Always send the full state batch after any change.
-     * Board C diffs this against its own active-notes set and fires
-     * note_on for additions and note_off for removals simultaneously. */
-    send_notes_snapshot();
 }
 
 /* ================================================================ */
@@ -809,6 +765,10 @@ esp_err_t synthesizer_app_init(void) {
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "keyboard init failed: %s", esp_err_to_name(ret));
     }
+
+    /* Register fire-and-forget bitmask sender for responsive keypress */
+    piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+    ESP_LOGI(TAG, "Keypress bitmask sender registered");
 
     /* 8. Battery monitor */
     ret = battery_monitor_init(bat_level_handler, NULL);
