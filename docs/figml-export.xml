@@ -1,0 +1,1086 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?figml version="1.0"?>
+<page id="0:1" name="Page_1" type="PAGE">
+  <children>
+    <Frame id="1:2" name="LVGL_Test" expanded="true" maskType="ALPHA" x="424" y="169" width="428" height="142" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" type="FRAME">
+      <children>
+        <Frame id="1:3" name="Body" maskType="ALPHA" x="0" y="0" width="428" height="142" layoutAlign="STRETCH" layoutSizingHorizontal="FILL" layoutMode="HORIZONTAL" paddingLeft="746" paddingRight="746" horizontalPadding="746" primaryAxisSizingMode="FIXED" primaryAxisAlignItems="CENTER" counterAxisAlignItems="CENTER" type="FRAME">
+          <children>
+            <Frame id="1:4" name="Container" cornerRadius="8" maskType="ALPHA" x="0" y="0" width="428" height="142" layoutMode="VERTICAL" paddingBottom="-3.25" primaryAxisSizingMode="FIXED" clipsContent="true" type="FRAME">
+              <children>
+                <Frame id="1:5" name="Container" strokeWeight="" maskType="ALPHA" x="1" y="1" width="426" height="13" strokeTopWeight="0" strokeLeftWeight="0" strokeRightWeight="0" layoutMode="HORIZONTAL" paddingLeft="10" paddingRight="10" horizontalPadding="10" primaryAxisSizingMode="FIXED" primaryAxisAlignItems="SPACE_BETWEEN" counterAxisAlignItems="CENTER" itemSpacing="229.9375" type="FRAME">
+                  <children>
+                    <Frame id="1:6" name="Container" maskType="ALPHA" x="10" y="0" width="103.484375" height="12" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" counterAxisAlignItems="CENTER" itemSpacing="6" type="FRAME">
+                      <children>
+                        <Frame id="1:7" name="Container" cornerRadius="2.5" maskType="ALPHA" x="0" y="3.5" width="5" height="5" type="FRAME">
+                          <fills>
+                            <fill blendMode="NORMAL" color="#1a1a22" />
+                          </fills>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:8" name="Text" maskType="ALPHA" x="11" y="0" width="38.7421875" height="12" type="FRAME">
+                          <children>
+                            <Text id="1:9" name="POLY-1" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="38" height="12" fontSize="8" fontWeight="700" hyperlink="" characters="POLY-1" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                              <fills>
+                                <fill blendMode="NORMAL" color="#00e5a0" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                              <fontName family="Orbitron" style="Bold" />
+                              <letterSpacing value="1.2000000476837158" unit="PIXELS" />
+                              <lineHeight value="12" unit="PIXELS" />
+                            </Text>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:10" name="Text" maskType="ALPHA" x="55.7421875" y="0.75" width="47.7421875" height="10.5" layoutGrow="1" layoutSizingHorizontal="FILL" type="FRAME">
+                          <children>
+                            <Text id="1:11" name="SYNTHESIZER" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="-0.5" width="48" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="SYNTHESIZER" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                              <fills>
+                                <fill blendMode="NORMAL" color="#404058" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                              <fontName family="Share Tech Mono" style="Regular" />
+                              <letterSpacing value="0.5600000023841858" unit="PIXELS" />
+                              <lineHeight value="10.5" unit="PIXELS" />
+                            </Text>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                      </children>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                    <Frame id="1:12" name="Container" maskType="ALPHA" x="343.421875" y="0" width="72.578125" height="12" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" counterAxisAlignItems="CENTER" itemSpacing="8" type="FRAME">
+                      <children>
+                        <Frame id="1:13" name="Container" cornerRadius="2.5" maskType="ALPHA" x="0" y="3.5" width="5" height="5" type="FRAME">
+                          <fills>
+                            <fill blendMode="NORMAL" color="#ff6b35" />
+                          </fills>
+                          <effects>
+                            <effect type="DROP_SHADOW" radius="6" spread="1" blendMode="NORMAL" showShadowBehindNode="false" color="#ff6b35">
+                              <offset x="0" y="0" />
+                            </effect>
+                          </effects>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:14" name="Container" cornerRadius="2.5" maskType="ALPHA" x="13" y="3.5" width="5" height="5" type="FRAME">
+                          <fills>
+                            <fill blendMode="NORMAL" color="#7b61ff" />
+                          </fills>
+                          <effects>
+                            <effect type="DROP_SHADOW" radius="6" spread="1" blendMode="NORMAL" showShadowBehindNode="false" color="#7b61ff">
+                              <offset x="0" y="0" />
+                            </effect>
+                          </effects>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:15" name="Container" cornerRadius="2.5" maskType="ALPHA" x="26" y="3.5" width="5" height="5" type="FRAME">
+                          <fills>
+                            <fill blendMode="NORMAL" color="#1a1a22" />
+                          </fills>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:16" name="Button" cornerRadius="2" maskType="ALPHA" x="39" y="0" width="33.578125" height="12" layoutGrow="1" layoutSizingHorizontal="FILL" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                          <children>
+                            <Text id="1:17" name="__RUN" maskType="ALPHA" strokeAlign="OUTSIDE" x="6" y="1.5" width="22" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="▶ RUN" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                              <fills>
+                                <fill blendMode="NORMAL" color="#505068" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                              <fontName family="Share Tech Mono" style="Regular" />
+                              <letterSpacing value="0.6000000238418579" unit="PIXELS" />
+                              <lineHeight value="9" unit="PIXELS" />
+                            </Text>
+                          </children>
+                          <strokes>
+                            <stroke blendMode="NORMAL" color="#303048" />
+                          </strokes>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                      </children>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                  </children>
+                  <strokes>
+                    <stroke opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                  </strokes>
+                  <fills>
+                    <fill type="GRADIENT_LINEAR" blendMode="NORMAL">
+                      <gradientTransform matrix="1,0,0,0,0.5,0.25" />
+                      <gradientStops>
+                        <gradientStop position="0" color="#0a0a10" />
+                        <gradientStop position="0.5" color="#111118" />
+                        <gradientStop position="1" color="#0a0a10" />
+                      </gradientStops>
+                    </fill>
+                  </fills>
+                  <constraints horizontal="MIN" vertical="MIN" />
+                </Frame>
+                <Frame id="1:18" name="Container" maskType="ALPHA" x="1" y="14" width="426" height="130.25" layoutGrow="130.25" layoutSizingVertical="FILL" layoutMode="HORIZONTAL" paddingLeft="8" paddingRight="8" paddingTop="6" paddingBottom="6" horizontalPadding="8" verticalPadding="6" primaryAxisSizingMode="FIXED" itemSpacing="8" type="FRAME">
+                  <children>
+                    <Frame id="1:19" name="Container" maskType="ALPHA" x="8" y="6" width="102" height="118.25" type="FRAME">
+                      <children>
+                        <Frame id="1:20" name="Text" maskType="ALPHA" x="0" y="0" width="102" height="9.75" type="FRAME">
+                          <children>
+                            <Text id="1:21" name="OSCILLATOR" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="43" height="10" fontSize="6.5" fontWeight="400" hyperlink="" characters="OSCILLATOR" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                              <fills>
+                                <fill blendMode="NORMAL" color="#404058" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                              <fontName family="Share Tech Mono" style="Regular" />
+                              <letterSpacing value="0.7799999713897705" unit="PIXELS" />
+                              <lineHeight value="9.75" unit="PIXELS" />
+                            </Text>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:22" name="Container" cornerRadius="3" maskType="ALPHA" x="0" y="13.75" width="72" height="40" layoutMode="VERTICAL" paddingLeft="1" paddingRight="-1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" primaryAxisSizingMode="FIXED" clipsContent="true" type="FRAME">
+                          <children>
+                            <Frame id="1:23" name="Icon" maskType="ALPHA" x="1" y="1" width="72" height="40" layoutAlign="STRETCH" layoutSizingHorizontal="FILL" clipsContent="true" type="FRAME">
+                              <children>
+                                <Vector id="1:24" name="Vector" maskType="ALPHA" strokeAlign="CENTER" x="36" y="0" width="0" height="40" type="VECTOR">
+                                  <strokes>
+                                    <stroke opacity="0.03999999910593033" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#000000" />
+                                  </fills>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                                <Vector id="1:25" name="Vector" maskType="ALPHA" strokeAlign="CENTER" x="0" y="20" width="72" height="0" type="VECTOR">
+                                  <strokes>
+                                    <stroke opacity="0.03999999910593033" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#000000" />
+                                  </fills>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                                <Vector id="1:26" name="Vector" maskType="ALPHA" strokeWeight="1.2000000476837158" strokeAlign="CENTER" x="0" y="4.800000190734863" width="72" height="29.900001525878906" type="VECTOR">
+                                  <strokes>
+                                    <stroke blendMode="NORMAL" color="#00e5a0" />
+                                  </strokes>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <strokes>
+                            <stroke opacity="0.07000000029802322" blendMode="NORMAL" color="#ffffff" />
+                          </strokes>
+                          <fills>
+                            <fill blendMode="NORMAL" color="#080810" />
+                          </fills>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:27" name="Container" maskType="ALPHA" x="0" y="57.75" width="102" height="18" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" itemSpacing="2" type="FRAME">
+                          <children>
+                            <Frame id="1:28" name="Button" cornerRadius="2" maskType="ALPHA" x="0" y="0" width="24" height="18" layoutGrow="24" layoutSizingHorizontal="FILL" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" primaryAxisAlignItems="CENTER" counterAxisAlignItems="CENTER" type="FRAME">
+                              <children>
+                                <Frame id="1:29" name="Icon" maskType="ALPHA" x="1" y="3" width="22" height="12" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:30" name="Vector" maskType="ALPHA" strokeWeight="1.5" strokeJoin="ROUND" strokeAlign="CENTER" strokeCap="ROUND" x="1" y="4.556624412536621" width="20" height="2.886751413345337" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#404058" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <strokes>
+                                <stroke opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                              </strokes>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:31" name="Button" cornerRadius="2" maskType="ALPHA" x="26" y="0" width="24" height="18" layoutGrow="24" layoutSizingHorizontal="FILL" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" primaryAxisAlignItems="CENTER" counterAxisAlignItems="CENTER" type="FRAME">
+                              <children>
+                                <Frame id="1:32" name="Icon" maskType="ALPHA" x="1" y="3" width="22" height="12" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:33" name="Vector" maskType="ALPHA" strokeWeight="1.5" strokeJoin="ROUND" strokeAlign="CENTER" strokeCap="ROUND" x="1" y="1" width="20" height="10" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#00e5a0" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <strokes>
+                                <stroke opacity="0.25" blendMode="NORMAL" color="#00e5a0" />
+                              </strokes>
+                              <fills>
+                                <fill opacity="0.10000000149011612" blendMode="NORMAL" color="#00e5a0" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:34" name="Button" cornerRadius="2" maskType="ALPHA" x="52" y="0" width="24" height="18" layoutGrow="24" layoutSizingHorizontal="FILL" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" primaryAxisAlignItems="CENTER" counterAxisAlignItems="CENTER" type="FRAME">
+                              <children>
+                                <Frame id="1:35" name="Icon" maskType="ALPHA" x="1" y="3" width="22" height="12" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:36" name="Vector" maskType="ALPHA" strokeWeight="1.5" strokeJoin="ROUND" strokeAlign="CENTER" strokeCap="ROUND" x="1" y="3" width="20" height="6" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#404058" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <strokes>
+                                <stroke opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                              </strokes>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:37" name="Button" cornerRadius="2" maskType="ALPHA" x="78" y="0" width="24" height="18" layoutGrow="24" layoutSizingHorizontal="FILL" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" primaryAxisAlignItems="CENTER" counterAxisAlignItems="CENTER" type="FRAME">
+                              <children>
+                                <Frame id="1:38" name="Icon" maskType="ALPHA" x="1" y="3" width="22" height="12" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:39" name="Vector" maskType="ALPHA" strokeWeight="1.5" strokeJoin="ROUND" strokeAlign="CENTER" strokeCap="ROUND" x="1" y="3" width="20" height="6" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#404058" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <strokes>
+                                <stroke opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                              </strokes>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:40" name="Container" maskType="ALPHA" x="0" y="79.75" width="102" height="38.5" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" counterAxisAlignItems="CENTER" itemSpacing="6" type="FRAME">
+                          <children>
+                            <Frame id="1:41" name="Container" maskType="ALPHA" x="0" y="0" width="26" height="38.5" type="FRAME">
+                              <children>
+                                <Frame id="1:42" name="Icon" maskType="ALPHA" x="0" y="0" width="26" height="26" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:43" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" x="3" y="3" width="20" height="20" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:44" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" strokeCap="ROUND" x="2.999995470046997" y="2.9978644847869873" width="20.000009536743164" height="17.07213592529297" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#00e5a0" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:45" name="Vector" maskType="ALPHA" strokeAlign="CENTER" x="8" y="8" width="10" height="10" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.11999999731779099" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#1c1c24" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:46" name="Vector" maskType="ALPHA" x="15.242640495300293" y="15.242640495300293" width="4.000000953674316" height="4.000000953674316" type="VECTOR">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#00e5a0" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:47" name="Text" maskType="ALPHA" x="4.734375" y="28" width="16.5234375" height="10.5" type="FRAME">
+                                  <children>
+                                    <Text id="1:48" name="TUNE" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="-0.5" width="17" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="TUNE" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0.3499999940395355" unit="PIXELS" />
+                                      <lineHeight value="10.5" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:49" name="Container" maskType="ALPHA" x="32" y="3.75" width="30" height="31" type="FRAME">
+                              <children>
+                                <Frame id="1:50" name="Container" maskType="ALPHA" x="0" y="0" width="30" height="10" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" itemSpacing="2" type="FRAME">
+                                  <children>
+                                    <Frame id="1:51" name="Button" cornerRadius="1" maskType="ALPHA" x="0" y="0" width="14" height="10" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                      <children>
+                                        <Text id="1:52" name="_" maskType="ALPHA" strokeAlign="OUTSIDE" x="3.890625" y="0.5" width="7" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="▲" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                          <fills>
+                                            <fill blendMode="NORMAL" color="#606078" />
+                                          </fills>
+                                          <constraints horizontal="MIN" vertical="MIN" />
+                                          <fontName family="Share Tech Mono" style="Regular" />
+                                          <letterSpacing value="0" unit="PIXELS" />
+                                          <lineHeight value="10.5" unit="PIXELS" />
+                                        </Text>
+                                      </children>
+                                      <strokes>
+                                        <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#1a1a22" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                    <Frame id="1:53" name="Button" cornerRadius="1" maskType="ALPHA" x="16" y="0" width="14" height="10" layoutGrow="1" layoutSizingHorizontal="FILL" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                      <children>
+                                        <Text id="1:54" name="_" maskType="ALPHA" strokeAlign="OUTSIDE" x="3.890625" y="0.5" width="7" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="▼" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                          <fills>
+                                            <fill blendMode="NORMAL" color="#606078" />
+                                          </fills>
+                                          <constraints horizontal="MIN" vertical="MIN" />
+                                          <fontName family="Share Tech Mono" style="Regular" />
+                                          <letterSpacing value="0" unit="PIXELS" />
+                                          <lineHeight value="10.5" unit="PIXELS" />
+                                        </Text>
+                                      </children>
+                                      <strokes>
+                                        <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#1a1a22" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:55" name="Text" maskType="ALPHA" x="4.1953125" y="12" width="21.6015625" height="8" type="FRAME">
+                                  <children>
+                                    <Text id="1:56" name="OCT_2" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="-0.5" width="22" height="8" fontSize="8" fontWeight="400" hyperlink="" characters="OCT 2" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#00e5a0" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="8" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:57" name="Text" maskType="ALPHA" x="5.2734375" y="22" width="19.4453125" height="9" type="FRAME">
+                                  <children>
+                                    <Text id="1:58" name="OCTAVE" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="20" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="OCTAVE" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#404058" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                      </children>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                    <Frame id="1:59" name="Container" maskType="ALPHA" x="118" y="6" width="1" height="118.25" type="FRAME">
+                      <fills>
+                        <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                      </fills>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                    <Frame id="1:60" name="Container" maskType="ALPHA" x="127" y="6" width="70" height="118.25" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" itemSpacing="4" type="FRAME">
+                      <children>
+                        <Frame id="1:61" name="Text" maskType="ALPHA" x="0" y="0" width="70" height="9.75" type="FRAME">
+                          <children>
+                            <Text id="1:62" name="FILTER" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="25" height="10" fontSize="6.5" fontWeight="400" hyperlink="" characters="FILTER" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                              <fills>
+                                <fill blendMode="NORMAL" color="#404058" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                              <fontName family="Share Tech Mono" style="Regular" />
+                              <letterSpacing value="0.7799999713897705" unit="PIXELS" />
+                              <lineHeight value="9.75" unit="PIXELS" />
+                            </Text>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:63" name="Container" maskType="ALPHA" x="0" y="13.75" width="70" height="44.5" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" itemSpacing="4" type="FRAME">
+                          <children>
+                            <Frame id="1:64" name="Container" maskType="ALPHA" x="0" y="0" width="32" height="44.5" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" counterAxisAlignItems="CENTER" itemSpacing="2" type="FRAME">
+                              <children>
+                                <Frame id="1:65" name="Icon" maskType="ALPHA" x="0" y="0" width="32" height="32" layoutGrow="1" layoutSizingVertical="FILL" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:66" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" x="3" y="3" width="26" height="26" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:67" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" strokeCap="ROUND" x="2.9999940395355225" y="2.9952242374420166" width="26.000011444091797" height="22.19477653503418" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#ff6b35" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:68" name="Vector" maskType="ALPHA" strokeAlign="CENTER" x="8" y="8" width="16" height="16" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.11999999731779099" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#1c1c24" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:69" name="Vector" maskType="ALPHA" x="20.36396026611328" y="20.36396026611328" width="4" height="4" type="VECTOR">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#ff6b35" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:70" name="Text" maskType="ALPHA" x="3.609375" y="34" width="24.78125" height="10.5" type="FRAME">
+                                  <children>
+                                    <Text id="1:71" name="CUTOFF" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="-0.5" width="25" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="CUTOFF" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0.3499999940395355" unit="PIXELS" />
+                                      <lineHeight value="10.5" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:72" name="Container" maskType="ALPHA" x="36" y="0" width="32" height="44.5" type="FRAME">
+                              <children>
+                                <Frame id="1:73" name="Icon" maskType="ALPHA" x="0" y="0" width="32" height="32" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:74" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" x="3" y="3" width="26" height="26" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:75" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" strokeCap="ROUND" x="2.9999940395355225" y="2.9952242374420166" width="26.000011444091797" height="22.19477653503418" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#ff6b35" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:76" name="Vector" maskType="ALPHA" strokeAlign="CENTER" x="8" y="8" width="16" height="16" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.11999999731779099" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#1c1c24" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:77" name="Vector" maskType="ALPHA" x="20.36396026611328" y="20.36396026611328" width="4" height="4" type="VECTOR">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#ff6b35" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:78" name="Text" maskType="ALPHA" x="7.734375" y="34" width="16.5234375" height="10.5" type="FRAME">
+                                  <children>
+                                    <Text id="1:79" name="RESO" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="-0.5" width="17" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="RESO" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0.3499999940395355" unit="PIXELS" />
+                                      <lineHeight value="10.5" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:80" name="Container" maskType="ALPHA" x="0" y="62.25" width="70" height="38.5" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" itemSpacing="4" type="FRAME">
+                          <children>
+                            <Frame id="1:81" name="Container" maskType="ALPHA" x="0" y="0" width="26" height="38.5" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" counterAxisAlignItems="CENTER" itemSpacing="2" type="FRAME">
+                              <children>
+                                <Frame id="1:82" name="Icon" maskType="ALPHA" x="0" y="0" width="26" height="26" layoutGrow="1" layoutSizingVertical="FILL" clipsContent="true" type="FRAME">
+                                  <children>
+                                    <Vector id="1:83" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" x="3" y="3" width="20" height="20" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:84" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" strokeCap="ROUND" x="2.999995470046997" y="2.9978644847869873" width="20.000009536743164" height="17.07213592529297" type="VECTOR">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#ff9900" />
+                                      </strokes>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:85" name="Vector" maskType="ALPHA" strokeAlign="CENTER" x="8" y="8" width="10" height="10" type="VECTOR">
+                                      <strokes>
+                                        <stroke opacity="0.11999999731779099" blendMode="NORMAL" color="#ffffff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#1c1c24" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                    <Vector id="1:86" name="Vector" maskType="ALPHA" x="15.242640495300293" y="15.242640495300293" width="4.000000953674316" height="4.000000953674316" type="VECTOR">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#ff9900" />
+                                      </fills>
+                                      <constraints horizontal="SCALE" vertical="SCALE" />
+                                    </Vector>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:87" name="Text" maskType="ALPHA" x="2.671875" y="28" width="20.65625" height="10.5" type="FRAME">
+                                  <children>
+                                    <Text id="1:88" name="DRIVE" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="-0.5" width="21" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="DRIVE" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0.3499999940395355" unit="PIXELS" />
+                                      <lineHeight value="10.5" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:89" name="Container" maskType="ALPHA" x="30" y="0" width="24" height="37" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" itemSpacing="2" type="FRAME">
+                              <children>
+                                <Frame id="1:90" name="Button" cornerRadius="2" maskType="ALPHA" x="0" y="0" width="24" height="11" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                  <children>
+                                    <Text id="1:91" name="LP" maskType="ALPHA" strokeAlign="OUTSIDE" x="8.7578125" y="1" width="7" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="LP" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#ff6b35" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <strokes>
+                                    <stroke opacity="0.4000000059604645" blendMode="NORMAL" color="#ff6b35" />
+                                  </strokes>
+                                  <fills>
+                                    <fill opacity="0.15000000596046448" blendMode="NORMAL" color="#ff6b35" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:92" name="Button" cornerRadius="2" maskType="ALPHA" x="0" y="13" width="24" height="11" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                  <children>
+                                    <Text id="1:93" name="BP" maskType="ALPHA" strokeAlign="OUTSIDE" x="8.7578125" y="1" width="7" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="BP" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#404058" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <strokes>
+                                    <stroke opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:94" name="Button" cornerRadius="2" maskType="ALPHA" x="0" y="26" width="24" height="11" layoutGrow="1" layoutSizingVertical="FILL" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                  <children>
+                                    <Text id="1:95" name="HP" maskType="ALPHA" strokeAlign="OUTSIDE" x="8.7578125" y="1" width="7" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="HP" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#404058" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <strokes>
+                                    <stroke opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                      </children>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                    <Frame id="1:96" name="Container" maskType="ALPHA" x="205" y="6" width="1" height="118.25" type="FRAME">
+                      <fills>
+                        <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                      </fills>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                    <Frame id="1:97" name="Container" maskType="ALPHA" x="214" y="6" width="72" height="118.25" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" itemSpacing="4" type="FRAME">
+                      <children>
+                        <Frame id="1:98" name="Text" maskType="ALPHA" x="0" y="0" width="72" height="9.75" type="FRAME">
+                          <children>
+                            <Text id="1:99" name="ENVELOPE" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="34" height="10" fontSize="6.5" fontWeight="400" hyperlink="" characters="ENVELOPE" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                              <fills>
+                                <fill blendMode="NORMAL" color="#404058" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                              <fontName family="Share Tech Mono" style="Regular" />
+                              <letterSpacing value="0.7799999713897705" unit="PIXELS" />
+                              <lineHeight value="9.75" unit="PIXELS" />
+                            </Text>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:100" name="Container" cornerRadius="3" maskType="ALPHA" x="0" y="13.75" width="72" height="28" layoutMode="VERTICAL" paddingLeft="1" paddingRight="-1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" primaryAxisSizingMode="FIXED" clipsContent="true" type="FRAME">
+                          <children>
+                            <Frame id="1:101" name="Icon" maskType="ALPHA" x="1" y="1" width="72" height="28" layoutAlign="STRETCH" layoutSizingHorizontal="FILL" clipsContent="true" type="FRAME">
+                              <children>
+                                <Vector id="1:102" name="Vector" maskType="ALPHA" strokeWeight="1.2000000476837158" strokeJoin="ROUND" strokeAlign="CENTER" strokeCap="ROUND" x="2" y="4" width="28.600000381469727" height="20" type="VECTOR">
+                                  <strokes>
+                                    <stroke blendMode="NORMAL" color="#7b61ff" />
+                                  </strokes>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <strokes>
+                            <stroke opacity="0.07000000029802322" blendMode="NORMAL" color="#ffffff" />
+                          </strokes>
+                          <fills>
+                            <fill blendMode="NORMAL" color="#080810" />
+                          </fills>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:103" name="Container" maskType="ALPHA" x="0" y="45.75" width="72" height="59" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" itemSpacing="3" type="FRAME">
+                          <children>
+                            <Frame id="1:104" name="Container" maskType="ALPHA" x="0" y="0" width="14" height="59" type="FRAME">
+                              <children>
+                                <Frame id="1:105" name="Container" cornerRadius="3" maskType="ALPHA" x="4" y="0" width="6" height="48" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                  <children>
+                                    <Frame id="1:106" name="Container" cornerRadius="3" maskType="ALPHA" x="1" y="40.1015625" width="4" height="6.8984375" type="FRAME">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#7b61ff" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                    <Frame id="1:107" name="Container" cornerRadius="2" maskType="ALPHA" x="-1" y="37.1015625" width="10" height="6" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#7b61ff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#2a2a38" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                  </children>
+                                  <strokes>
+                                    <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <fills>
+                                    <fill opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:108" name="Text" maskType="ALPHA" x="5.375" y="50" width="3.2421875" height="9" type="FRAME">
+                                  <children>
+                                    <Text id="1:109" name="A" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="4" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="A" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:110" name="Container" maskType="ALPHA" x="17" y="0" width="14" height="59" type="FRAME">
+                              <children>
+                                <Frame id="1:111" name="Container" cornerRadius="3" maskType="ALPHA" x="4" y="0" width="6" height="48" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                  <children>
+                                    <Frame id="1:112" name="Container" cornerRadius="3" maskType="ALPHA" x="1" y="28.6015625" width="4" height="18.3984375" type="FRAME">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#7b61ff" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                    <Frame id="1:113" name="Container" cornerRadius="2" maskType="ALPHA" x="-1" y="25.6015625" width="10" height="6" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#7b61ff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#2a2a38" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                  </children>
+                                  <strokes>
+                                    <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <fills>
+                                    <fill opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:114" name="Text" maskType="ALPHA" x="5.375" y="50" width="3.2421875" height="9" type="FRAME">
+                                  <children>
+                                    <Text id="1:115" name="D" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="4" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="D" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:116" name="Container" maskType="ALPHA" x="34" y="0" width="14" height="59" type="FRAME">
+                              <children>
+                                <Frame id="1:117" name="Container" cornerRadius="3" maskType="ALPHA" x="4" y="0" width="6" height="48" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                  <children>
+                                    <Frame id="1:118" name="Container" cornerRadius="3" maskType="ALPHA" x="1" y="14.8046875" width="4" height="32.1953125" type="FRAME">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#7b61ff" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                    <Frame id="1:119" name="Container" cornerRadius="2" maskType="ALPHA" x="-1" y="11.8046875" width="10" height="6" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#7b61ff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#2a2a38" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                  </children>
+                                  <strokes>
+                                    <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <fills>
+                                    <fill opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:120" name="Text" maskType="ALPHA" x="5.375" y="50" width="3.2421875" height="9" type="FRAME">
+                                  <children>
+                                    <Text id="1:121" name="S" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="4" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="S" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:122" name="Container" maskType="ALPHA" x="51" y="0" width="14" height="59" type="FRAME">
+                              <children>
+                                <Frame id="1:123" name="Container" cornerRadius="3" maskType="ALPHA" x="4" y="0" width="6" height="48" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                  <children>
+                                    <Frame id="1:124" name="Container" cornerRadius="3" maskType="ALPHA" x="1" y="30.90625" width="4" height="16.09375" type="FRAME">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#7b61ff" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                    <Frame id="1:125" name="Container" cornerRadius="2" maskType="ALPHA" x="-1" y="27.90625" width="10" height="6" paddingLeft="1" paddingRight="1" paddingTop="1" paddingBottom="1" horizontalPadding="1" verticalPadding="1" type="FRAME">
+                                      <strokes>
+                                        <stroke blendMode="NORMAL" color="#7b61ff" />
+                                      </strokes>
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#2a2a38" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                    </Frame>
+                                  </children>
+                                  <strokes>
+                                    <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <fills>
+                                    <fill opacity="0.05999999865889549" blendMode="NORMAL" color="#ffffff" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                                <Frame id="1:126" name="Text" maskType="ALPHA" x="5.375" y="50" width="3.2421875" height="9" type="FRAME">
+                                  <children>
+                                    <Text id="1:127" name="R" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="4" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="R" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                      <fills>
+                                        <fill blendMode="NORMAL" color="#606078" />
+                                      </fills>
+                                      <constraints horizontal="MIN" vertical="MIN" />
+                                      <fontName family="Share Tech Mono" style="Regular" />
+                                      <letterSpacing value="0" unit="PIXELS" />
+                                      <lineHeight value="9" unit="PIXELS" />
+                                    </Text>
+                                  </children>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                </Frame>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                      </children>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                    <Frame id="1:128" name="Container" maskType="ALPHA" x="294" y="6" width="1" height="118.25" type="FRAME">
+                      <fills>
+                        <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                      </fills>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                    <Frame id="1:129" name="Container" maskType="ALPHA" x="303" y="6" width="115" height="118.25" layoutGrow="115" layoutSizingHorizontal="FILL" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" itemSpacing="4" type="FRAME">
+                      <children>
+                        <Frame id="1:130" name="Text" maskType="ALPHA" x="0" y="0" width="115" height="9.75" type="FRAME">
+                          <children>
+                            <Text id="1:131" name="OUTPUT" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="0" width="25" height="10" fontSize="6.5" fontWeight="400" hyperlink="" characters="OUTPUT" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                              <fills>
+                                <fill blendMode="NORMAL" color="#404058" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                              <fontName family="Share Tech Mono" style="Regular" />
+                              <letterSpacing value="0.7799999713897705" unit="PIXELS" />
+                              <lineHeight value="9.75" unit="PIXELS" />
+                            </Text>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:132" name="Container" maskType="ALPHA" x="0" y="13.75" width="115" height="44.5" layoutMode="VERTICAL" primaryAxisSizingMode="FIXED" counterAxisAlignItems="CENTER" itemSpacing="2" type="FRAME">
+                          <children>
+                            <Frame id="1:133" name="Icon" maskType="ALPHA" x="41.5" y="0" width="32" height="32" layoutGrow="1" layoutSizingVertical="FILL" clipsContent="true" type="FRAME">
+                              <children>
+                                <Vector id="1:134" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" x="3" y="3" width="26" height="26" type="VECTOR">
+                                  <strokes>
+                                    <stroke opacity="0.07999999821186066" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                                <Vector id="1:135" name="Vector" maskType="ALPHA" strokeWeight="2.5" strokeAlign="CENTER" strokeCap="ROUND" x="2.9999940395355225" y="2.9952242374420166" width="26.000011444091797" height="22.19477653503418" type="VECTOR">
+                                  <strokes>
+                                    <stroke blendMode="NORMAL" color="#00cfff" />
+                                  </strokes>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                                <Vector id="1:136" name="Vector" maskType="ALPHA" strokeAlign="CENTER" x="8" y="8" width="16" height="16" type="VECTOR">
+                                  <strokes>
+                                    <stroke opacity="0.11999999731779099" blendMode="NORMAL" color="#ffffff" />
+                                  </strokes>
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#1c1c24" />
+                                  </fills>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                                <Vector id="1:137" name="Vector" maskType="ALPHA" x="20.36396026611328" y="20.36396026611328" width="4" height="4" type="VECTOR">
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#00cfff" />
+                                  </fills>
+                                  <constraints horizontal="SCALE" vertical="SCALE" />
+                                </Vector>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:138" name="Text" maskType="ALPHA" x="51.3046875" y="34" width="12.390625" height="10.5" type="FRAME">
+                              <children>
+                                <Text id="1:139" name="VOL" maskType="ALPHA" strokeAlign="OUTSIDE" x="0" y="-0.5" width="13" height="11" fontSize="7" fontWeight="400" hyperlink="" characters="VOL" type="TEXT" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#606078" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                  <fontName family="Share Tech Mono" style="Regular" />
+                                  <letterSpacing value="0.3499999940395355" unit="PIXELS" />
+                                  <lineHeight value="10.5" unit="PIXELS" />
+                                </Text>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:140" name="Container" maskType="ALPHA" x="0" y="62.25" width="115" height="16" layoutMode="HORIZONTAL" primaryAxisSizingMode="FIXED" itemSpacing="1.5" type="FRAME">
+                          <children>
+                            <Frame id="1:141" name="Container" cornerRadius="1" maskType="ALPHA" x="0" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:142" name="Container" cornerRadius="1" maskType="ALPHA" x="5.5" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:143" name="Container" cornerRadius="1" maskType="ALPHA" x="11" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:144" name="Container" cornerRadius="1" maskType="ALPHA" x="16.5" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:145" name="Container" cornerRadius="1" maskType="ALPHA" x="22" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:146" name="Container" cornerRadius="1" maskType="ALPHA" x="27.5" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:147" name="Container" cornerRadius="1" maskType="ALPHA" x="33" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:148" name="Container" cornerRadius="1" maskType="ALPHA" x="38.5" y="0" width="4" height="16" type="FRAME">
+                              <fills>
+                                <fill opacity="0.05000000074505806" blendMode="NORMAL" color="#ffffff" />
+                              </fills>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                        <Frame id="1:149" name="Container" cornerRadius="3" maskType="ALPHA" x="0" y="82.25" width="115" height="28.1953125" layoutMode="VERTICAL" paddingLeft="5" paddingRight="5" paddingTop="3" paddingBottom="1" horizontalPadding="5" verticalPadding="3" primaryAxisSizingMode="FIXED" type="FRAME">
+                          <children>
+                            <Frame id="1:150" name="Container" maskType="ALPHA" x="5" y="3" width="105" height="13.1953125" layoutAlign="STRETCH" layoutSizingHorizontal="FILL" type="FRAME">
+                              <children>
+                                <Text id="1:151" name="_28" maskType="ALPHA" strokeAlign="OUTSIDE" x="40.3671875" y="-0.5" width="24" height="14" fontSize="11" fontWeight="700" hyperlink="" characters="128" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#00cfff" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                  <fontName family="Orbitron" style="Bold" />
+                                  <letterSpacing value="0.550000011920929" unit="PIXELS" />
+                                  <lineHeight value="13.199999809265137" unit="PIXELS" />
+                                </Text>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                            <Frame id="1:152" name="Container" maskType="ALPHA" x="5" y="16.1953125" width="105" height="9" layoutAlign="STRETCH" layoutSizingHorizontal="FILL" type="FRAME">
+                              <children>
+                                <Text id="1:153" name="BPM" maskType="ALPHA" strokeAlign="OUTSIDE" x="47.734375" y="0" width="11" height="9" fontSize="6" fontWeight="400" hyperlink="" characters="BPM" type="TEXT" textAlignHorizontal="CENTER" textAlignVertical="TOP" textAutoResize="WIDTH_AND_HEIGHT">
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#404058" />
+                                  </fills>
+                                  <constraints horizontal="MIN" vertical="MIN" />
+                                  <fontName family="Share Tech Mono" style="Regular" />
+                                  <letterSpacing value="0.6000000238418579" unit="PIXELS" />
+                                  <lineHeight value="9" unit="PIXELS" />
+                                </Text>
+                              </children>
+                              <constraints horizontal="MIN" vertical="MIN" />
+                            </Frame>
+                          </children>
+                          <strokes>
+                            <stroke opacity="0.07000000029802322" blendMode="NORMAL" color="#ffffff" />
+                          </strokes>
+                          <fills>
+                            <fill blendMode="NORMAL" color="#080810" />
+                          </fills>
+                          <constraints horizontal="MIN" vertical="MIN" />
+                        </Frame>
+                      </children>
+                      <constraints horizontal="MIN" vertical="MIN" />
+                    </Frame>
+                  </children>
+                  <constraints horizontal="MIN" vertical="MIN" />
+                </Frame>
+              </children>
+              <strokes>
+                <stroke opacity="0.10000000149011612" blendMode="NORMAL" color="#ffffff" />
+              </strokes>
+              <fills>
+                <fill type="GRADIENT_LINEAR" blendMode="NORMAL">
+                  <gradientTransform matrix="0,1,0,-0.5,0,0.75" />
+                  <gradientStops>
+                    <gradientStop position="0" color="#141418" />
+                    <gradientStop position="1" color="#0f0f13" />
+                  </gradientStops>
+                </fill>
+              </fills>
+              <effects>
+                <effect type="INNER_SHADOW" radius="0" spread="0" blendMode="NORMAL" color="#ffffff">
+                  <offset x="0" y="1" />
+                </effect>
+                <effect type="DROP_SHADOW" radius="40" spread="0" blendMode="NORMAL" showShadowBehindNode="false" color="#000000">
+                  <offset x="0" y="0" />
+                </effect>
+              </effects>
+              <constraints horizontal="MIN" vertical="MIN" />
+            </Frame>
+          </children>
+          <fills>
+            <fill blendMode="NORMAL" color="#0d0d0f" />
+          </fills>
+          <constraints horizontal="MIN" vertical="MIN" />
+        </Frame>
+      </children>
+      <fills>
+        <fill blendMode="NORMAL" color="#0d0d0f" />
+      </fills>
+      <constraints horizontal="MIN" vertical="MIN" />
+    </Frame>
+  </children>
+  <backgrounds>
+    <background blendMode="NORMAL" color="#1e1e1e" />
+  </backgrounds>
+</page>

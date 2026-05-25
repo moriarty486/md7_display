@@ -1,0 +1,648 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?figml version="1.0"?>
+<page id="0:1" name="Page_1" type="PAGE">
+  <children>
+        <Frame id="9:2" name="MAIN_BIG_SCREEN" type="FRAME"
+          x="0.0" y="0.0" width="428.0" height="142.0"
+          strokeWeight="1.0">
+          <fills>
+            <fill blendMode="NORMAL" color="#0d0d0f" opacity="1.0" />
+          </fills>
+          <children>
+                <Frame id="9:3" name="App" type="FRAME"
+                  x="0.0" y="0.0" width="428.0" height="142.0"
+                  strokeWeight="1.0">
+                  <fills>
+                    <fill blendMode="NORMAL" color="#0a0a0e" opacity="1.0" />
+                  </fills>
+                  <children>
+                        <Frame id="9:4" name="main_container" type="FRAME"
+                          x="0.0" y="0.0" width="428.0" height="142.0"
+                          cornerRadius="6.0"
+                          strokeWeight="2.0">
+                          <fills>
+                            <fill blendMode="NORMAL" color="#111116" opacity="1.0" />
+                          </fills>
+                          <strokes>
+                            <stroke blendMode="NORMAL" color="#222230" />
+                          </strokes>
+                          <children>
+                                <Frame id="9:5" name="header_bar" type="FRAME"
+                                  x="2.0" y="2.0" width="424.0" height="17.5"
+                                  strokeWeight="1.0">
+                                  <fills>
+                                    <fill blendMode="NORMAL" color="#0c0c12" opacity="1.0" />
+                                  </fills>
+                                  <strokes>
+                                    <stroke blendMode="NORMAL" color="#222230" />
+                                  </strokes>
+                                  <children>
+                                        <Frame id="9:6" name="synth_name_label" type="FRAME"
+                                          x="12.0" y="0.0" width="48.84375" height="16.5"
+                                          strokeWeight="1.0">
+                                          <children>
+                                                <Text id="9:7" name="synth_name_text" type="TEXT"
+                                                  x="0.0" y="0.0" width="47.0" height="17.0"
+                                                  fontSize="11.0" fontWeight="400"
+                                                  characters="POLY-1">
+                                                  <fills>
+                                                    <fill blendMode="NORMAL" color="#00e5a0" opacity="1.0" />
+                                                  </fills>
+                                                  <fontName family="Share Tech Mono" style="Regular" />
+                                                </Text>
+                                          </children>
+                                        </Frame>
+                                        <Frame id="9:8" name="header_right" type="FRAME"
+                                          x="340.796875" y="1.25" width="71.203125" height="14.0"
+                                          strokeWeight="1.0">
+                                          <children>
+                                                <Frame id="9:9" name="status_dot" type="FRAME"
+                                                  x="0.0" y="3.5" width="7.0" height="7.0"
+                                                  cornerRadius="3.5"
+                                                  strokeWeight="1.0">
+                                                  <fills>
+                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                  </fills>
+                                                </Frame>
+                                                <Frame id="9:10" name="play_button" type="FRAME"
+                                                  x="17.0" y="0.0" width="54.203125" height="14.0"
+                                                  cornerRadius="3.0"
+                                                  strokeWeight="1.0">
+                                                  <strokes>
+                                                    <stroke blendMode="NORMAL" color="#333344" />
+                                                  </strokes>
+                                                  <children>
+                                                        <Text id="9:11" name="play_button_text" type="TEXT"
+                                                          x="8.0" y="0.5" width="39.0" height="14.0"
+                                                          fontSize="8" fontWeight="400"
+                                                          characters="▶ PLAY">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#a5a5b8" opacity="1.0" />
+                                                          </fills>
+                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                        </Text>
+                                                  </children>
+                                                </Frame>
+                                          </children>
+                                        </Frame>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:12" name="body_area" type="FRAME"
+                                  x="2.0" y="19.5" width="424.0" height="124.5"
+                                  strokeWeight="1.0">
+                                  <children>
+                                        <Frame id="9:13" name="osc_section" type="FRAME"
+                                          x="0.0" y="0.0" width="130.0390625" height="124.5"
+                                          strokeWeight="1.0">
+                                          <strokes>
+                                            <stroke blendMode="NORMAL" color="#1e1e2a" />
+                                          </strokes>
+                                          <children>
+                                                <Frame id="9:14" name="osc_label" type="FRAME"
+                                                  x="10.0" y="8.0" width="109.0390625" height="13.5"
+                                                  strokeWeight="1.0">
+                                                  <children>
+                                                        <Text id="9:15" name="osc_text" type="TEXT"
+                                                          x="0.0" y="-0.5" width="61.0" height="14.0"
+                                                          fontSize="8" fontWeight="400"
+                                                          characters="OSCILLATOR">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#9090a8" opacity="1.0" />
+                                                          </fills>
+                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                        </Text>
+                                                  </children>
+                                                </Frame>
+                                                <Frame id="9:16" name="wave_panel" type="FRAME"
+                                                  x="10.0" y="27.5" width="109.0390625" height="63.0"
+                                                  cornerRadius="4.0"
+                                                  strokeWeight="1.0">
+                                                  <fills>
+                                                    <fill blendMode="NORMAL" color="#080810" opacity="1.0" />
+                                                  </fills>
+                                                  <strokes>
+                                                    <stroke blendMode="NORMAL" color="#1e1e2a" />
+                                                  </strokes>
+                                                  <children>
+                                                        <Frame id="9:17" name="wave_icon" type="FRAME"
+                                                          x="1.0" y="1.0" width="107.03900146484375" height="61.0"
+                                                          strokeWeight="1.0">
+                                                          <children>
+                                                                <Frame id="9:18" name="wave_grid" type="FRAME"
+                                                                  x="53.519500732421875" y="0.0" width="0.0" height="61.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#000000" opacity="1.0" />
+                                                                  </fills>
+                                                                  <strokes>
+                                                                    <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                  </strokes>
+                                                                </Frame>
+                                                                <Frame id="9:19" name="wave_center_line" type="FRAME"
+                                                                  x="0.0" y="30.5" width="107.03900146484375" height="0.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#000000" opacity="1.0" />
+                                                                  </fills>
+                                                                  <strokes>
+                                                                    <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                  </strokes>
+                                                                </Frame>
+                                                                <Frame id="9:20" name="wave_sine" type="FRAME"
+                                                                  x="0.0" y="4.926910400390625" width="107.03900146484375" height="49.855770111083984">
+                                                                  <strokes>
+                                                                    <stroke blendMode="NORMAL" color="#00e5a0" />
+                                                                  </strokes>
+                                                                </Frame>
+                                                          </children>
+                                                        </Frame>
+                                                  </children>
+                                                </Frame>
+                                                <Frame id="9:21" name="waveform_buttons" type="FRAME"
+                                                  x="10.0" y="96.5" width="109.0390625" height="20.0"
+                                                  strokeWeight="1.0">
+                                                  <children>
+                                                        <Frame id="9:22" name="sin_button" type="FRAME"
+                                                          x="0.0" y="0.0" width="24.2578125" height="20.0"
+                                                          cornerRadius="3.0"
+                                                          strokeWeight="1.0">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#0e0e18" opacity="1.0" />
+                                                          </fills>
+                                                          <strokes>
+                                                            <stroke blendMode="NORMAL" color="#222230" />
+                                                          </strokes>
+                                                          <children>
+                                                                <Text id="9:23" name="sin_button_text" type="TEXT"
+                                                                  x="4.15625" y="2.75" width="16.0" height="14.0"
+                                                                  fontSize="8" fontWeight="400"
+                                                                  characters="SIN">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#9494a8" opacity="1.0" />
+                                                                  </fills>
+                                                                  <fontName family="Share Tech Mono" style="Regular" />
+                                                                </Text>
+                                                          </children>
+                                                        </Frame>
+                                                        <Frame id="9:24" name="saw_button" type="FRAME"
+                                                          x="28.2578125" y="0.0" width="24.265625" height="20.0"
+                                                          cornerRadius="3.0"
+                                                          strokeWeight="1.0">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#00e5a0" opacity="1.0" />
+                                                          </fills>
+                                                          <strokes>
+                                                            <stroke blendMode="NORMAL" color="#00e5a0" />
+                                                          </strokes>
+                                                          <children>
+                                                                <Text id="9:25" name="saw_button_text" type="TEXT"
+                                                                  x="4.1640625" y="2.75" width="16.0" height="14.0"
+                                                                  fontSize="8" fontWeight="400"
+                                                                  characters="SAW">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#FFFFFF" opacity="1.0" />
+                                                                  </fills>
+                                                                  <fontName family="Share Tech Mono" style="Regular" />
+                                                                </Text>
+                                                          </children>
+                                                        </Frame>
+                                                        <Frame id="9:26" name="sqr_button" type="FRAME"
+                                                          x="56.5234375" y="0.0" width="24.2578125" height="20.0"
+                                                          cornerRadius="3.0"
+                                                          strokeWeight="1.0">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#0e0e18" opacity="1.0" />
+                                                          </fills>
+                                                          <strokes>
+                                                            <stroke blendMode="NORMAL" color="#222230" />
+                                                          </strokes>
+                                                          <children>
+                                                                <Text id="9:27" name="sqr_button_text" type="TEXT"
+                                                                  x="4.15625" y="2.75" width="16.0" height="14.0"
+                                                                  fontSize="8" fontWeight="400"
+                                                                  characters="SQR">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#9494a8" opacity="1.0" />
+                                                                  </fills>
+                                                                  <fontName family="Share Tech Mono" style="Regular" />
+                                                                </Text>
+                                                          </children>
+                                                        </Frame>
+                                                        <Frame id="9:28" name="tri_button" type="FRAME"
+                                                          x="84.78125" y="0.0" width="24.2578125" height="20.0"
+                                                          cornerRadius="3.0"
+                                                          strokeWeight="1.0">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#0e0e18" opacity="1.0" />
+                                                          </fills>
+                                                          <strokes>
+                                                            <stroke blendMode="NORMAL" color="#222230" />
+                                                          </strokes>
+                                                          <children>
+                                                                <Text id="9:29" name="tri_button_text" type="TEXT"
+                                                                  x="4.15625" y="2.75" width="16.0" height="14.0"
+                                                                  fontSize="8" fontWeight="400"
+                                                                  characters="TRI">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#9494a8" opacity="1.0" />
+                                                                  </fills>
+                                                                  <fontName family="Share Tech Mono" style="Regular" />
+                                                                </Text>
+                                                          </children>
+                                                        </Frame>
+                                                  </children>
+                                                </Frame>
+                                          </children>
+                                        </Frame>
+                                        <Frame id="9:30" name="filter_section" type="FRAME"
+                                          x="130.0390625" y="0.0" width="133.0" height="124.5"
+                                          strokeWeight="1.0">
+                                          <strokes>
+                                            <stroke blendMode="NORMAL" color="#1e1e2a" />
+                                          </strokes>
+                                          <children>
+                                                <Frame id="9:31" name="filter_label" type="FRAME"
+                                                  x="12.0" y="8.0" width="108.0" height="13.5"
+                                                  strokeWeight="1.0">
+                                                  <children>
+                                                        <Text id="9:32" name="filter_text" type="TEXT"
+                                                          x="0.0" y="-0.5" width="36.0" height="14.0"
+                                                          fontSize="8" fontWeight="400"
+                                                          characters="FILTER">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#9090a8" opacity="1.0" />
+                                                          </fills>
+                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                        </Text>
+                                                  </children>
+                                                </Frame>
+                                                <Frame id="9:33" name="filter_knobs_row" type="FRAME"
+                                                  x="12.0" y="25.5" width="108.0" height="72.0"
+                                                  strokeWeight="1.0">
+                                                  <children>
+                                                        <Frame id="9:34" name="cutoff_knob" type="FRAME"
+                                                          x="0.0" y="0.0" width="54.0" height="72.0"
+                                                          strokeWeight="1.0">
+                                                          <children>
+                                                                <Frame id="9:35" name="cutoff_icon" type="FRAME"
+                                                                  x="0.0" y="0.0" width="54.0" height="54.0"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Frame id="9:36" name="knob_ring_1" type="FRAME"
+                                                                          x="4.0" y="4.0" width="46.0" height="46.0">
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:37" name="knob_tick_1" type="FRAME"
+                                                                          x="3.99371337890625" y="3.98681640625" width="41.61629104614258" height="39.273197174072266">
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ff6b35" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:38" name="knob_center_1" type="FRAME"
+                                                                          x="11.0" y="11.0" width="32.0" height="32.0">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                          </fills>
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:39" name="knob_pointer_1" type="FRAME"
+                                                                          x="37.7532958984375" y="14.007659912109375" width="6.0" height="6.0">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#ff6b35" opacity="1.0" />
+                                                                          </fills>
+                                                                        </Frame>
+                                                                  </children>
+                                                                </Frame>
+                                                                <Frame id="9:40" name="cutoff_label" type="FRAME"
+                                                                  x="8.3984375" y="57.0" width="37.203125" height="15.0"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Text id="9:41" name="cutoff_text" type="TEXT"
+                                                                          x="0.0" y="-0.5" width="37.0" height="15.0"
+                                                                          fontSize="10.0" fontWeight="400"
+                                                                          characters="CUTOFF">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#b0b0c8" opacity="1.0" />
+                                                                          </fills>
+                                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                                        </Text>
+                                                                  </children>
+                                                                </Frame>
+                                                          </children>
+                                                        </Frame>
+                                                        <Frame id="9:42" name="reso_knob" type="FRAME"
+                                                          x="54.0" y="0.0" width="54.0" height="72.0"
+                                                          strokeWeight="1.0">
+                                                          <children>
+                                                                <Frame id="9:43" name="reso_icon" type="FRAME"
+                                                                  x="0.0" y="0.0" width="54.0" height="54.0"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Frame id="9:44" name="knob_ring_2" type="FRAME"
+                                                                          x="4.0" y="4.0" width="46.0" height="46.0">
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:45" name="knob_tick_2" type="FRAME"
+                                                                          x="4.0009765625" y="13.480010986328125" width="6.7390313148498535" height="29.779998779296875">
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ff6b35" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:46" name="knob_center_2" type="FRAME"
+                                                                          x="11.0" y="11.0" width="32.0" height="32.0">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                          </fills>
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:47" name="knob_pointer_2" type="FRAME"
+                                                                          x="10.2467041015625" y="14.007659912109375" width="6.000000953674316" height="6.0">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#ff6b35" opacity="1.0" />
+                                                                          </fills>
+                                                                        </Frame>
+                                                                  </children>
+                                                                </Frame>
+                                                                <Frame id="9:48" name="reso_label" type="FRAME"
+                                                                  x="14.59375" y="57.0" width="24.8046875" height="15.0"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Text id="9:49" name="reso_text" type="TEXT"
+                                                                          x="0.0" y="-0.5" width="25.0" height="15.0"
+                                                                          fontSize="10.0" fontWeight="400"
+                                                                          characters="RESO">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#b0b0c8" opacity="1.0" />
+                                                                          </fills>
+                                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                                        </Text>
+                                                                  </children>
+                                                                </Frame>
+                                                          </children>
+                                                        </Frame>
+                                                  </children>
+                                                </Frame>
+                                                <Frame id="9:50" name="filter_values_row" type="FRAME"
+                                                  x="12.0" y="101.5" width="108.0" height="15.0"
+                                                  strokeWeight="1.0">
+                                                  <children>
+                                                        <Frame id="9:51" name="cutoff_val_label" type="FRAME"
+                                                          x="21.59375" y="0.0" width="10.8046875" height="15.0"
+                                                          strokeWeight="1.0">
+                                                          <children>
+                                                                <Text id="9:52" name="cutoff_value" type="TEXT"
+                                                                  x="0.0" y="-0.5" width="33.0" height="15.0"
+                                                                  fontSize="10.0" fontWeight="400"
+                                                                  characters="CUT 70">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#ff6b35" opacity="1.0" />
+                                                                  </fills>
+                                                                  <fontName family="Share Tech Mono" style="Regular" />
+                                                                </Text>
+                                                          </children>
+                                                        </Frame>
+                                                        <Frame id="9:53" name="reso_val_label" type="FRAME"
+                                                          x="75.59375" y="0.0" width="10.8046875" height="15.0"
+                                                          strokeWeight="1.0">
+                                                          <children>
+                                                                <Text id="9:54" name="reso_value" type="TEXT"
+                                                                  x="0.0" y="-0.5" width="33.0" height="15.0"
+                                                                  fontSize="10.0" fontWeight="400"
+                                                                  characters="RES 30">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#ff6b35" opacity="1.0" />
+                                                                  </fills>
+                                                                  <fontName family="Share Tech Mono" style="Regular" />
+                                                                </Text>
+                                                          </children>
+                                                        </Frame>
+                                                  </children>
+                                                </Frame>
+                                          </children>
+                                        </Frame>
+                                        <Frame id="9:55" name="output_section" type="FRAME"
+                                          x="263.0390625" y="0.0" width="160.9609375" height="124.5"
+                                          strokeWeight="1.0">
+                                          <children>
+                                                <Frame id="9:56" name="output_label" type="FRAME"
+                                                  x="12.0" y="8.0" width="136.9609375" height="13.5"
+                                                  strokeWeight="1.0">
+                                                  <children>
+                                                        <Text id="9:57" name="output_text" type="TEXT"
+                                                          x="0.0" y="-0.5" width="36.0" height="14.0"
+                                                          fontSize="8" fontWeight="400"
+                                                          characters="OUTPUT">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#9090a8" opacity="1.0" />
+                                                          </fills>
+                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                        </Text>
+                                                  </children>
+                                                </Frame>
+                                                <Frame id="9:58" name="output_content_row" type="FRAME"
+                                                  x="12.0" y="25.5" width="136.9609375" height="91.0"
+                                                  strokeWeight="1.0">
+                                                  <children>
+                                                        <Frame id="9:59" name="volume_knob" type="FRAME"
+                                                          x="0.0" y="9.5" width="54.0" height="72.0"
+                                                          strokeWeight="1.0">
+                                                          <children>
+                                                                <Frame id="9:60" name="volume_icon" type="FRAME"
+                                                                  x="0.0" y="0.0" width="54.0" height="54.0"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Frame id="9:61" name="knob_ring_3" type="FRAME"
+                                                                          x="4.0" y="4.0" width="46.0" height="46.0">
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:62" name="knob_tick_3" type="FRAME"
+                                                                          x="4.00286865234375" y="3.995941162109375" width="45.7171630859375" height="39.264068603515625">
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#00cfff" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:63" name="knob_center_3" type="FRAME"
+                                                                          x="11.0" y="11.0" width="32.0" height="32.0">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                          </fills>
+                                                                          <strokes>
+                                                                            <stroke blendMode="NORMAL" color="#ffffff" />
+                                                                          </strokes>
+                                                                        </Frame>
+                                                                        <Frame id="9:64" name="knob_pointer_3" type="FRAME"
+                                                                          x="40.79071044921875" y="21.340606689453125" width="6.0" height="6.0">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#00cfff" opacity="1.0" />
+                                                                          </fills>
+                                                                        </Frame>
+                                                                  </children>
+                                                                </Frame>
+                                                                <Frame id="9:65" name="volume_label" type="FRAME"
+                                                                  x="8.3984375" y="57.0" width="37.203125" height="15.0"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Text id="9:66" name="volume_text" type="TEXT"
+                                                                          x="0.0" y="-0.5" width="37.0" height="15.0"
+                                                                          fontSize="10.0" fontWeight="400"
+                                                                          characters="VOLUME">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#b0b0c8" opacity="1.0" />
+                                                                          </fills>
+                                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                                        </Text>
+                                                                  </children>
+                                                                </Frame>
+                                                          </children>
+                                                        </Frame>
+                                                        <Frame id="9:67" name="divider_lines" type="FRAME"
+                                                          x="66.0" y="7.0" width="9.999999747378752e-05" height="77.0"
+                                                          strokeWeight="1.0">
+                                                          <children>
+                                                                <Frame id="9:68" name="divider_dot_1" type="FRAME"
+                                                                  x="0.0" y="0.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:69" name="divider_dot_2" type="FRAME"
+                                                                  x="0.0" y="8.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:70" name="divider_dot_3" type="FRAME"
+                                                                  x="0.0" y="16.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:71" name="divider_dot_4" type="FRAME"
+                                                                  x="0.0" y="24.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:72" name="divider_dot_5" type="FRAME"
+                                                                  x="0.0" y="32.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:73" name="divider_dot_6" type="FRAME"
+                                                                  x="0.0" y="40.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:74" name="divider_dot_7" type="FRAME"
+                                                                  x="0.0" y="48.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:75" name="divider_dot_8" type="FRAME"
+                                                                  x="0.0" y="56.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:76" name="divider_dot_9" type="FRAME"
+                                                                  x="0.0" y="64.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                                <Frame id="9:77" name="divider_dot_10" type="FRAME"
+                                                                  x="0.0" y="72.0" width="9.999999747378752e-05" height="5.0"
+                                                                  cornerRadius="2.0"
+                                                                  strokeWeight="1.0">
+                                                                  <fills>
+                                                                    <fill blendMode="NORMAL" color="#1a1a22" opacity="1.0" />
+                                                                  </fills>
+                                                                </Frame>
+                                                          </children>
+                                                        </Frame>
+                                                        <Frame id="9:78" name="bpm_box" type="FRAME"
+                                                          x="78.0001220703125" y="19.25" width="58.9609375" height="52.5"
+                                                          cornerRadius="4.0"
+                                                          strokeWeight="1.0">
+                                                          <fills>
+                                                            <fill blendMode="NORMAL" color="#080810" opacity="1.0" />
+                                                          </fills>
+                                                          <strokes>
+                                                            <stroke blendMode="NORMAL" color="#1e1e2a" />
+                                                          </strokes>
+                                                          <children>
+                                                                <Frame id="9:79" name="bpm_val_label" type="FRAME"
+                                                                  x="11.0" y="7.0" width="36.9609375" height="22.0"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Text id="9:80" name="bpm_value" type="TEXT"
+                                                                          x="0.0" y="0.5" width="86.0" height="22.0"
+                                                                          fontSize="22.0" fontWeight="400"
+                                                                          characters="BPM 128">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#00cfff" opacity="1.0" />
+                                                                          </fills>
+                                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                                        </Text>
+                                                                  </children>
+                                                                </Frame>
+                                                                <Frame id="9:81" name="bpm_label" type="FRAME"
+                                                                  x="20.5703125" y="32.0" width="17.8203125" height="13.5"
+                                                                  strokeWeight="1.0">
+                                                                  <children>
+                                                                        <Text id="9:82" name="bpm_text" type="TEXT"
+                                                                          x="0.0" y="-0.5" width="17.0" height="14.0"
+                                                                          fontSize="8" fontWeight="400"
+                                                                          characters="BPM">
+                                                                          <fills>
+                                                                            <fill blendMode="NORMAL" color="#9090a8" opacity="1.0" />
+                                                                          </fills>
+                                                                          <fontName family="Share Tech Mono" style="Regular" />
+                                                                        </Text>
+                                                                  </children>
+                                                                </Frame>
+                                                          </children>
+                                                        </Frame>
+                                                  </children>
+                                                </Frame>
+                                          </children>
+                                        </Frame>
+                                  </children>
+                                </Frame>
+                          </children>
+                        </Frame>
+                  </children>
+                </Frame>
+          </children>
+        </Frame>
+  </children>
+</page>

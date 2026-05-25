@@ -2,24 +2,26 @@
 
 ## 1. System Overview
 
-**Three ESP32-S3 boards** connected via a shared I²C bus form a modular synthesizer:
+**Three ESP32-S3 boards** communicate via **UART** (inter-board) and **I²C** (local peripherals):
 
-| Board | Role | I²C Address | Project Path |
-|-------|------|-------------|-------------|
-| **A** | Master Controller & Display | 0x08 | `lvgl_test` |
+| Board | Role | Address | Project Path |
+|-------|------|---------|-------------|
+| **A** | Master Controller & Display | — | `lvgl_test` |
 | **B** | Motor Controller (FOC) | 0x09 (slave) | `esp_stock_idf_foc` |
 | **C** | Sound Engine | 0x0A (slave) | `ml_synth_sampler_example` |
 
-**I²C Bus Topology:**
-- Board A is the **sole master**; B and C are **slaves only**
-
 **Communication flow:**
 ```
-[Piano keys / UI] → Board A → I²C commands → Board B (motors)
-                                          → Board C (audio)
-[Encoder angles]   ← Board B → I²C reads ← Board A (master)
-[Board C status]   ← Board C → I²C reads ← Board A (master)
+[Piano keys / UI] → Board A ──UART1──→ Board B (motors)
+                           ──UART2──→ Board C (audio)
+[Encoder angles]   ← Board B ──UART1──→ Board A
+[Board C status]   ← Board C ──UART2──→ Board A
 ```
+
+> **Note:** Inter-board communication uses **UART** with a SYNC-framed protocol.
+> I²C bus (42 SDA, 41 SCL) is reserved for local peripherals (AS5600 encoders, MAX17048 fuel gauge, etc.).
+> Board B has a dedicated I²C bus for its two AS5600 encoders.
+> Board C has a dedicated I²C bus for the ES8388 codec.
 
 **Development environment:** ESP-IDF v5.5.3
 
@@ -29,14 +31,50 @@ source /Users/steve/.espressif/v5.5.3/esp-idf/export.sh
 
 ---
 
-## 2. I²C Protocol
+## 2. UART Inter-Board Protocol
 
-The shared protocol header is `main/i2c_protocol.h` (present in each project). Key definitions:
+All inter-board communication uses a UART-framed protocol. The legacy I²C command codes are reused as the command byte within UART frames.
+
+### Frame Format (Board A → Board B and Board A → Board C)
+
+```
+SYNC (0xAA) | LENGTH (1B) | CMD (1B) | DATA… | CHECKSUM (1B)
+```
+
+- **SYNC:** `0xAA` — frame start marker
+- **LENGTH:** `1 + len(DATA)` (counts the CMD byte + payload)
+- **CMD:** Command byte (from `i2c_protocol.h` — same command codes)
+- **DATA:** Variable-length payload (up to 128 bytes)
+- **CHECKSUM:** XOR of LENGTH, CMD, and all DATA bytes
+
+### UART Configurations
+
+| Link | UART | TX (A) | RX (A) | Baud Rate |
+|------|------|--------|--------|-----------|
+| Board A → Board B | UART1 | GPIO3 → B GPIO16 | GPIO46 ← B GPIO4 | 115200 |
+| Board A → Board C | UART2 | GPIO42 → C GPIO39 | GPIO41 ← C GPIO38 | 460800 |
+
+> Board A's UART0 is reserved for USB-CDC console output.
+
+### Heartbeat / Ping
+
+| Command | Code | Purpose |
+|---------|------|---------|
+| `CMD_PING` | 0xFF | Board A sends; slave replies with `CMD_PONG` |
+| `CMD_PONG` | 0xFE | Board B/C → Board A reply (includes status data from Board C) |
+
+Both `motor_comm` and `sound_comm` maintain a periodic ping cycle (1s interval) with 2s timeout for connection monitoring.
+
+---
+
+## 3. I²C Protocol (Legacy Codes Reused)
+
+The shared protocol header is `main/i2c_protocol.h` (present in each project). Although inter-board communication now uses UART frames, the **command codes, parameter IDs, and enums** defined here remain the authoritative reference.
 
 ### Addresses
 | Address | Device |
 |---------|--------|
-| 0x08 | Board A (master) |
+| 0x08 | Board A (master — local I²C peripherals) |
 | 0x09 | Board B (motor controller) |
 | 0x0A | Board C (sound engine) |
 | 0x36 | AS5600 magnetic encoder |
@@ -47,15 +85,17 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 | `CMD_SET_MOTOR_ANGLE` | 0x10 | motor(1) + angle_hi + angle_lo |
 | `CMD_READ_MOTOR_ANGLE` | 0x11 | motor(1) → angle_hi + angle_lo |
 | `CMD_SET_MOTOR_MODE` | 0x12 | motor(1) + mode(1) |
-| `CMD_SET_MOTOR_TORQUE` | 0x13 | motor(1) + torque(1) |
+| `CMD_SET_MOTOR_TORQUE` | 0x13 | motor(1) + torque_signed(1) [-100..+100] |
 | `CMD_SET_MOTOR_DETENTS` | 0x14 | motor(1) + detents(1) |
 | `CMD_READ_BOTH_ANGLES` | 0x15 | → m0_hi + m0_lo + m1_hi + m1_lo |
+| `CMD_PING` | 0xFF | Heartbeat → Board B replies `CMD_PONG` |
+| `CMD_PONG` | 0xFE | Board B → A: heartbeat reply |
 
 ### Board A → Board C Commands
 | Command | Code | Payload |
 |---------|------|---------|
 | `CMD_NOTE_ON` | 0x30 | note(1) + velocity(1) |
-| `CMD_NOTE_OFF` | 0x31 | note(1) |
+| `CMD_NOTE_OFF` | 0x31 | note(1) + velocity(1) |
 | `CMD_SELECT_PRESET` | 0x32 | preset(1) |
 | `CMD_SET_PARAM` | 0x33 | param_id(1) + value(1) |
 | `CMD_SET_BPM` | 0x34 | bpm_hi + bpm_lo |
@@ -65,6 +105,10 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 | `CMD_LOOPER_CTL` | 0x38 | track(1) + action(1) |
 | `CMD_SET_DRUM_PATTERN` | 0x39 | pattern(1) |
 | `CMD_ALL_NOTES_OFF` | 0x3A | panic |
+| `CMD_SET_SOUND_FX` | 0x3C | sound_fx_id(1) — select sound effect engine |
+| `CMD_KEYPRESS_BITS` | 0x3D | bitmask_lo(1) + bitmask_hi(1) — 12-key fire-and-forget bitmask |
+| `CMD_PING` → `CMD_PONG` | 0xFF / 0xFE | Heartbeat (PONG carries CPU load + underrun flag) |
+| `CMD_ACK_KEYPRESS` | 0xFD | Board C → A: legacy per-note ACK (deprecated; bitmask is fire-and-forget) |
 
 ### Parameter IDs (for `CMD_SET_PARAM`)
 | ID | Name | Description |
@@ -81,6 +125,47 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 | 0x09 | MOTOR1_ASSIGN | Motor 1 parameter mapping |
 | 0x0A | ARP_MODE | Arpeggiator mode |
 | 0x0B | ARP_OCTAVES | Arpeggiator octave range |
+| 0x0C | SOUND_C1 | Sound engine control 1 |
+| 0x0D | SOUND_C2 | Sound engine control 2 |
+
+### Semantic Aliases (defined in `i2c_protocol.h`)
+| Alias | Maps To | Purpose |
+|-------|---------|---------|
+| `I2C_PARAM_MASTER_VOLUME` | `PARAM_VOLUME` (0x00) | Master volume |
+| `I2C_PARAM_REVERB` | `PARAM_FX_MIX` (0x02) | Reverb wet/dry |
+| `I2C_PARAM_CHORUS` | `PARAM_FX_RATE` (0x05) | Chorus rate |
+| `I2C_PARAM_DELAY` | `PARAM_FX_TIME` (0x03) | Delay time |
+| `I2C_PARAM_FILTER_CUTOFF` | `PARAM_FILTER_CUTOFF` (0x06) | Filter cutoff |
+| `I2C_PARAM_FILTER_RESONANCE` | `PARAM_FILTER_RES` (0x07) | Filter resonance |
+
+### Sound Effect IDs (for `CMD_SET_SOUND_FX`)
+| ID | Name | Engine |
+|----|------|--------|
+| 0 | SOUND_FX_MULTISAW_SAW | MultiSawSynth — sawtooth |
+| 1 | SOUND_FX_MULTISAW_SINE | MultiSawSynth — sine |
+| 2 | SOUND_FX_MULTISAW_TRIANGLE | MultiSawSynth — triangle |
+| 3 | SOUND_FX_MULTISAW_SQUARE | MultiSawSynth — square |
+| 4 | SOUND_FX_FMSYNTH_EPIANO | FmSynth — electric piano |
+| 5 | SOUND_FX_FMSYNTH_BELL | FmSynth — bell |
+| 6 | SOUND_FX_EPIANO_PIANO | ML_EPiano — piano |
+| 7 | SOUND_FX_EPIANO_STRINGS | ML_EPiano — strings |
+| 8 | SOUND_FX_MULTISAW_JUNO_POLY | MultiSawSynth — Juno poly |
+| 9 | SOUND_FX_EPIANO_FLUTE | ML_EPiano — flute |
+| 10 | SOUND_FX_EASYSYNTH_BRASS | EasySynth — brass |
+| 11 | SOUND_FX_EPIANO_OCEAN_PAD | ML_EPiano — ocean pad |
+| 12 | SOUND_FX_EASYSYNTH_CLARINET | EasySynth — clarinet |
+| 13 | SOUND_FX_EPIANO_WURLI | ML_EPiano — Wurlitzer |
+| 14 | SOUND_FX_EPIANO_VOX_AHH | ML_EPiano — vox ahh |
+| 15 | SOUND_FX_EASYSYNTH_VIBRAPHONE | EasySynth — vibraphone |
+| 16 | SOUND_FX_EPIANO_ACOUSTIC | ML_EPiano — acoustic |
+| 17 | SOUND_FX_EASYSYNTH_HARP | EasySynth — harp |
+| 18 | SOUND_FX_EPIANO_HUMMING | ML_EPiano — humming |
+| 19 | SOUND_FX_MULTISAW_ROBBO | MultiSawSynth — robbo |
+| 20 | SOUND_FX_MULTISAW_SHUTTER | MultiSawSynth — shutter |
+| 21 | SOUND_FX_MULTISAW_SAWSQUARE | MultiSawSynth — saw+square |
+| 22 | SOUND_FX_ORGAN_JAZZ | Organ — jazz |
+| 23 | SOUND_FX_ORGAN_FULL | Organ — full |
+| 24 | SOUND_FX_ORGAN_SOFT | Organ — soft |
 
 ### Enums
 | Enum | Values |
@@ -97,15 +182,40 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 ## 3. Board A — Master Controller & Display
 
 ### Hardware
-- **ESP32-S3** with 3.5" TFT LCD (ILI9488, 320×480, 16-bit parallel interface)
-- **WS2812 LED strip** on IO48 (RMT peripheral)
-- **Battery** monitoring via ADC (IO1)
+- **ESP32-S3** with **NV3007** 428×142 TFT LCD via **SPI3** (10 MHz, 16-bit RGB565 color)
+- **WS2812 LED strip** on **IO8** (RMT peripheral, 14 LEDs)
+- **Battery** monitoring via ADC on **IO1** (3.3k/1k voltage divider)
+- **Power supply control** GPIOs: 5V_EN_AMP(4), TFT_3V0_EN(5), 5V_EN(6), AVDD_EN(7)
+
+### Pin Mapping — Display (SPI3)
+| Signal | GPIO | Notes |
+|--------|------|-------|
+| MOSI (SDA_DISPLAY) | 38 | SPI data |
+| SCLK (SCL_DISPLAY) | 48 | SPI clock |
+| CS (CS_DISPLAY) | 47 | Chip select |
+| DC (RS_DISPLAY) | 39 | Data/Command |
+| RST (RESET_DISPLAY) | 40 | Hardware reset |
+| BL (Backlight) | — | Not wired on this board |
+
+### Pin Mapping — Inter-Board UART
+| Signal | GPIO | Notes |
+|--------|------|-------|
+| UART1 TX (→ Board B) | 3 | Board B GPIO16 (RX) |
+| UART1 RX (← Board B) | 46 | Board B GPIO4 (TX) |
+| UART2 TX (→ Board C) | 42 | Board C GPIO39 (RX) — repurposed former I²C SDA |
+| UART2 RX (← Board C) | 41 | Board C GPIO38 (TX) — repurposed former I²C SCL |
+
+### Pin Mapping — Local I²C Bus
+| Signal | GPIO | Notes |
+|--------|------|-------|
+| SDA | 42 | I2C_NUM_1 — local peripherals (see note above: shared with UART2 on same GPIOs; I²C used only for local devices) |
+| SCL | 41 | I2C_NUM_1 — 100 kHz |
+
+> **Note on GPIO 41/42:** These pins are shared between I²C (I2C_NUM_1, 100 kHz) for local peripherals and UART2 (460800 baud) for Board C communication. In the current implementation, UART2 takes priority on these pins for inter-board communication. The I²C bus on these pins may be used for local I²C devices (e.g., MAX17048 fuel gauge) when UART2 is not active.
 
 ### Pin Mapping — Piano Keyboard
 | Button | GPIO | Note |
 |--------|------|------|
-| Shared SDA | 42 | Also used by Board B & C |
-| Shared SCL | 41 | Also used by Board B & C |
 | BTN 0 | 15 | C |
 | BTN 1 | 16 | C# |
 | BTN 2 | 17 | D |
@@ -119,23 +229,34 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 | BTN 10 | 21 | A# |
 | BTN 11 | 2 | B |
 
+### Pin Mapping — Other
+| Signal | GPIO | Notes |
+|--------|------|-------|
+| LED Strip Data | 8 | WS2812, 14 LEDs |
+| Battery ADC | 1 | ADC1_CH0, 3.3k/1k divider → B+ |
+| 5V_EN_AMP | 4 | Enable dual NS4150C power |
+| TFT_3V0_EN | 5 | Enable display 3.0V |
+| 5V_EN | 6 | Enable MOSFET & WS2811 LED |
+| AVDD_EN | 7 | Enable ES8388 power |
+| Encoder 1–4 | -1 | Placeholder (future hardware) |
+
 ### Software Modules
 | Module | File | Responsibility |
 |--------|------|----------------|
-| I²C Master | `i2c_master.c` | All master-mode I²C transactions on IO18/IO19 |
-| Piano Keyboard | `piano_keyboard.c` | 50ms scan/debounce, note-on/off events |
-| Motor Communication | `motor_comm.c` | Send motor commands, read encoder angles |
-| Sound Communication | `sound_comm.c` | Send audio commands, read Board C status |
+| I²C Master | `i2c_master.c` | Local I²C bus (IO42/IO41, I2C_NUM_1, 100 kHz) |
+| Motor Communication | `motor_comm.c` | **UART1** framing: SYNC/LEN/CMD/DATA/CHECKSUM to Board B |
+| Sound Communication | `sound_comm.c` | **UART2** framing: SYNC/LEN/CMD/DATA/CHECKSUM to Board C |
+| Piano Keyboard | `piano_keyboard.c` | 10ms scan/debounce, bitmask sender, note-on/off events |
 | Note Mapper | `note_mapper.c` | Keyboard note → MIDI note number mapping |
 | UI Main Screen | `ui_main_screen.c` | Main performance/settings view |
 | UI Effects Page | `ui_effects_page.c` | Scrollable effects configuration |
 | UI Motor Assign | `ui_motor_assign_page.c` | Motor knob parameter assignment |
 | UI Components | `ui_components.c` | Shared UI widgets |
 | UI Styles | `ui_styles.c` | Dark theme, custom fonts |
-| Synthesizer App | `synthesizer_app.c` | Top-level application orchestration |
+| Synthesizer App | `synthesizer_app.c` | Top-level application orchestration (init sequence, LVGL display) |
 | Synth State | `synth_state.c` | Global synthesizer state management |
-| Battery Monitor | `battery_monitor.c` | ADC reading + fuel gauge |
-| I²C Connection | `i2c_connection_monitor.c` | Health monitoring of slave devices |
+| Battery Monitor | `battery_monitor.c` | ADC reading (IO1), voltage/percentage, 20ms update |
+| I²C Connection | `i2c_connection_monitor.c` | UART ping (Board B) + UART ping (Board C) health monitoring |
 
 ---
 
@@ -143,19 +264,28 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 
 ### Hardware
 - **2× BLDC motors** with AS5600 magnetic encoders
-- **Motor 0 encoder** — read locally
-- **Motor 1 encoder** — read locally
+- **Motor 0 encoder** — read locally via dedicated I²C
+- **Motor 1 encoder** — read locally via dedicated I²C
 - **INA181 current sense** amplifiers on ADC channels
+
+### Inter-Board Communication
+| Direction | Link | Board A Pin | Board B Pin |
+|-----------|------|-------------|-------------|
+| A → B (TX) | UART1 | GPIO3 | GPIO16 (RX) |
+| B → A (RX) | UART1 | GPIO46 | GPIO4 (TX) |
+
+> Board B receives UART-framed commands from Board A at 115200 baud.
+> Same frame format: SYNC(0xAA) | LEN | CMD | DATA | CHECKSUM.
 
 ### Pin Mapping
 | Signal | GPIO | Notes |
 |--------|------|-------|
-| Shared SDA | 17 | Also used by Board A & C |
-| Shared SCL | 16 | Also used by Board A & C |
-| M0 Encoder SDA | 19| Dedicated bus |
-| M0 Encoder SCL | 18 | Dedicated bus |
-| M1 Encoder SDA | 5 | Dedicated bus |
-| M1 Encoder SCL | 23 | Dedicated bus |
+| UART RX (from A) | 16 | Receives motor commands |
+| UART TX (to A) | 4 | Sends encoder angles, PONG |
+| M0 Encoder SDA | 19 | Dedicated I²C bus |
+| M0 Encoder SCL | 18 | Dedicated I²C bus |
+| M1 Encoder SDA | 5 | Dedicated I²C bus |
+| M1 Encoder SCL | 23 | Dedicated I²C bus |
 | PWM0_A | 32 | Motor 0, MCPWM group 0 |
 | PWM0_B | 33 | Motor 0, MCPWM group 0 |
 | PWM0_C | 25 | Motor 0, MCPWM group 0 |
@@ -170,9 +300,10 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 ### Software Modules
 | Module | Responsibility |
 |--------|----------------|
-| `i2c_slave_b.c` | I²C slave at 0x09 on I2C_NUM_0, receives commands from Board A |
+| `i2c_slave_b.c` | I²C slave at 0x09 (local encoder bus) |
 | `main.cpp` | FOC loop tasks for both motors using `esp_simplefoc` library |
 | `motor_controller.c` (planned) | Smart knob modes: detent, free-spin, spring-return, end-stop |
+| `uart_parser.c` | UART frame parser for incoming Board A commands |
 
 ### FOC Configuration (from `main.cpp`)
 - **Library:** esp_simplefoc
@@ -183,7 +314,6 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 - **PID Velocity:** P=0.02, I=4.0
 - **Sample Rate:** 1 kHz (1ms FOC loop)
 
- 
 ---
 
 ## 5. Board C — Sound Engine
@@ -192,13 +322,23 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 - **ESP32-S3** with ES8388 audio codec
 - **I²S interface** for audio data: 16-bit, 44.1 kHz, I²S Philips format
 - **SD card** for sample/preset storage
-- **5 auxiliary buttons** for extended control (read via Board C GPIO, reported in status 0x37)
+- **5 auxiliary buttons** for extended control (read via Board C GPIO, reported in status)
+
+### Inter-Board Communication
+| Direction | Link | Board A Pin | Board C Pin |
+|-----------|------|-------------|-------------|
+| A → C (TX) | UART2 | GPIO42 | GPIO39 (RX) |
+| C → A (RX) | UART2 | GPIO41 | GPIO38 (TX) |
+
+> Board C receives UART-framed commands from Board A at **460800 baud**.
+> Same frame format: SYNC(0xAA) | LEN | CMD | DATA | CHECKSUM.
+> Board C sends `CMD_PONG` responses (carrying CPU load + underrun flag) on each PING.
 
 ### Pin Mapping
 | Signal | GPIO | Notes |
 |--------|------|-------|
-| Shared SDA | 39 | Shared I²C bus Also used by Board A & B | 
-| Shared SCL | 38 | Shared I²C bus Also used by Board A & B |
+| UART RX (from A) | 39 | Receives audio/keypress commands |
+| UART TX (to A) | 38 | Sends status/PONG responses |
 | ES8388 I2C SDA | 21 | Dedicated bus for codec control |
 | ES8388 I2C SCL | 47 | Dedicated bus for codec control |
 | I2S BCLK | 41 | Bit clock |
@@ -215,7 +355,7 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). K
 ### Software Modules
 | Module | Responsibility |
 |--------|----------------|
-| `i2c_slave_c.c` | I²C slave at 0x0A, receives audio commands from Board A |
+| `uart_slave_c.c` | UART frame parser, receives audio/keypress commands from Board A |
 | `es8388_driver.c` | Autonomous ES8388 boot initialization |
 | `synth_analog.c` (planned) | 2-oscillator subtractive synth |
 | `synth_fm.c` (planned) | 4-operator FM synthesis |
@@ -242,12 +382,13 @@ Board C initializes autonomously — no start command from Board A required.
 
 ## 6. UI/UX Design (Board A)
 
-### Main Screen (428×142 landscape on 3.5" 320×480 TFT)
+### Main Screen (428×142 landscape on NV3007 SPI display)
 - **Piano keyboard** visualization (highlighted notes)
 - **Current preset** display (Analog / FM / Sampler)
 - **BPM** readout with tap-tempo
 - **Octave** indicator (+/- buttons)
 - **Navigation buttons:** Effects, Motor Assign, Settings
+- **Status bar** with battery voltage, Board B/C connection indicators
 
 ### Effects Page
 - Scrollable list of all 6 effects
@@ -264,37 +405,55 @@ Board C initializes autonomously — no start command from Board A required.
 ## 7. Power Management
 
 - **Battery:** Li-Po 3.7V nominal
-- **Monitoring:** ADC on IO1 + MAX17048 fuel gauge on I²C
+- **Monitoring:** ADC on IO1 (3.3k/1k voltage divider, ADC1_CH0, 12dB attenuation)
+  - Full: 4.2V, Empty: 3.0V
+  - Update interval: 20ms
 - **Low-battery warning** displayed on main screen at < 3.4V
+- **Power supply control GPIOs** (all HIGH on init):
+  - GPIO4: 5V_EN_AMP (dual NS4150C amplifiers)
+  - GPIO5: TFT_3V0_EN (display 3.0V)
+  - GPIO6: 5V_EN (MOSFET driver & WS2811 LED)
+  - GPIO7: AVDD_EN (ES8388 power)
 - Each board has independent power regulation; power domain separation prevents motor noise from coupling into audio
 
 ---
 
-## 8. Implementation Phases
+## 8. Implementation Progress
 
-### Phase 1 — Infrastructure & Refactoring (Week 1–2)
+### ✅ Completed (Phase 1 — Infrastructure)
 **Board A:**
-- [ ] Refactor `main/lvgl.c` → modular file structure
-- [ ] Implement `i2c_master.c` for shared I²C bus
-- [ ] Implement `piano_keyboard.c` with 50ms scan + debounce
-- [ ] Implement `battery_monitor.c`
+- [x] Refactor `main/lvgl.c` → modular file structure (`synthesizer_app.c`, `ui_*.c`, etc.)
+- [x] NV3007 SPI display driver with LVGL v9 integration (428×142, full-screen buffer, 180° rotation)
+- [x] Implement `i2c_master.c` for local I²C bus (IO42/IO41, I2C_NUM_1, 100 kHz)
+- [x] Implement `motor_comm.c` — UART1 framing to Board B (GPIO3 TX, GPIO46 RX, 115200 baud)
+- [x] Implement `sound_comm.c` — UART2 framing to Board C (GPIO42 TX, GPIO41 RX, 460800 baud)
+- [x] Implement `piano_keyboard.c` with 10ms scan + debounce + fire-and-forget bitmask sender
+- [x] Implement `battery_monitor.c` with ADC on IO1
+- [x] WS2812 LED strip init (IO8, 14 LEDs)
+- [x] Power supply pin initialization (4, 5, 6, 7)
 
-**Board B:**
-- [ ] Project skeleton, `i2c_slave.c` echo/ACK handler
-- [ ] Verify I²C bus communication
+**Board A (UI Foundation):**
+- [x] `ui_main_screen.c` — landscape layout with status bar, gauges, key indicators
+- [x] `ui_styles.c` — dark theme
+- [x] `ui_components.c` — shared widgets (status bar I²C indicator)
+- [x] `ui_effects_page.c` — effects configuration page (planned structure)
+- [x] `ui_motor_assign_page.c` — motor assignment page (planned structure)
 
-**Board C:**
-- [ ] Project skeleton, `i2c_slave.c` echo/ACK handler
-- [ ] Implement `es8388_driver.c` autonomous boot init
+**Inter-Board Communication:**
+- [x] UART1 link (Board A → Board B): Motor commands (set torque, set angle, get angle, estop, ping/pong)
+- [x] UART2 link (Board A → Board C): Note on/off, keypress bitmask, sound FX, params, ping/pong
+- [x] UART framing protocol: SYNC(0xAA) | LEN | CMD | DATA | CHECKSUM
+- [x] `i2c_connection_monitor.c` — UART ping-based health monitoring (Board B via UART1, Board C via UART2, 1s interval, 2s timeout)
+- [x] Board C status caching: CPU load + underrun flag from PONG responses
 
-### Phase 2 — UI Foundation (Week 2–3)
-- [ ] `ui_main_screen.c` — landscape layout
-- [ ] `ui_effects_page.c` — scrollable effects configuration
-- [ ] `ui_motor_assign_page.c` — motor assignment lists
-- [ ] `ui_styles.c` — dark theme, custom fonts
+### 🔲 In Progress / Planned
+
+**Phase 2 — UI Polish:**
 - [ ] Screen navigation (button-based page switching)
+- [ ] Encoder knob support (pins placed but hardware not yet integrated)
+- [ ] LED strip animations (beat pulse, recording indicator, mode colors)
 
-### Phase 3 — Sound Engine (Week 3–5)
+**Phase 3 — Sound Engine (Board C):**
 - [ ] `synth_analog.c` — 2-oscillator subtractive synth
 - [ ] `synth_fm.c` — 4-operator FM
 - [ ] `sampler.c` — SF2/WAV from SD card
@@ -302,20 +461,21 @@ Board C initializes autonomously — no start command from Board A required.
 - [ ] `effects_chain.c` — 6-effect DSP chain
 - [ ] `drum_machine.c` — 16-step sequencer
 - [ ] `looper.c` — 4-track looper
-- [ ] Full I²C command handler integration
+- [ ] Full UART command handler integration with audio pipeline
 
-### Phase 4 — Motor Control (Week 4–5)
-- [ ] Dual FOC loops (esp_simplefoc)
+**Phase 4 — Motor Control (Board B):**
+- [ ] UART frame parser integration with FOC loop
 - [ ] Smart knob modes: detent, free-spin, spring-return, end-stop
-- [ ] Full I²C command handler integration
+- [ ] Encoder angle reporting via UART PONG
+- [ ] Full UART command handler integration
 
-### Phase 5 — Integration (Week 5–6)
-- [ ] Piano key → I²C → Board C → audio output
-- [ ] Motor disc turn → I²C read → I²C param set → real-time parameter change
+**Phase 5 — Integration:**
+- [ ] Piano key → UART bitmask → Board C → audio output
+- [ ] Motor disc turn → UART read → UART param set → real-time parameter change
 - [ ] BPM → delay/arpeggio/drum/looper sync
 - [ ] Chord mode + octave transpose
 
-### Phase 6 — Polish (Week 6–7)
+**Phase 6 — Polish:**
 - [ ] LED strip animations (beat pulse, recording indicator, mode colors)
 - [ ] Haptic feedback on motor knobs
 - [ ] Battery voltage display with low-battery warning
@@ -340,8 +500,73 @@ Board C initializes autonomously — no start command from Board A required.
 | BTN 9 | A | 14 | — | Piano A |
 | BTN 10 | A | 21 | — | Piano A# |
 | BTN 11 | A | 2 | — | Piano B |
-| BTN 12 | C | 16 | Status 0x37 | C (high octave) |
-| BTN 13 | C | 17 | Status 0x37 | Fn (function) |
-| BTN 14 | C | 18 | Status 0x37 | Aux 1 |
-| BTN 15 | C | 48 | Status 0x37 | Aux 3 |
-| BTN 16 | C | 40 | Status 0x37 | Aux 2 |
+| BTN 12 | C | 16 | PONG status | C (high octave) |
+| BTN 13 | C | 17 | PONG status | Fn (function) |
+| BTN 14 | C | 18 | PONG status | Aux 1 |
+| BTN 15 | C | 48 | PONG status | Aux 3 |
+| BTN 16 | C | 40 | PONG status | Aux 2 |
+
+---
+
+## Appendix B: UART Frame Examples
+
+### Board A → Board B: Set Torque (Motor 0, +50%)
+```
+AA 03 13 00 32 21
+│  │  │  │  │  └─ CHECKSUM: XOR of (03,13,00,32) = 21
+│  │  │  │  └──── DATA[1]: torque_signed = 0x32 (+50)
+│  │  │  └─────── DATA[0]: motor_idx = 0
+│  │  └────────── CMD: CMD_SET_MOTOR_TORQUE (0x13)
+│  └───────────── LENGTH: 1 + 2 = 3 (CMD + 2 data bytes)
+└──────────────── SYNC: 0xAA
+```
+
+### Board A → Board C: Keypress Bitmask (keys 0, 4, 7 pressed)
+```
+AA 04 3D 91 00 96
+│  │  │  │  │  └─ CHECKSUM: XOR of (04,3D,91,00) = 96
+│  │  │  │  └──── DATA[1]: bitmask_hi = 0x00
+│  │  │  └─────── DATA[0]: bitmask_lo = 0x91 (bits 0,4,7 set)
+│  │  └────────── CMD: CMD_KEYPRESS_BITS (0x3D)
+│  └───────────── LENGTH: 1 + 2 = 4
+└──────────────── SYNC: 0xAA
+```
+
+### Board A → Board C: Heartbeat Ping
+Board A sends:
+```
+AA 01 FF FE
+│  │  │  └─ CHECKSUM: 01 ^ FF = FE
+│  │  └──── CMD: CMD_PING (0xFF)
+│  └─────── LENGTH: 1 + 0 = 1 (CMD byte only)
+└────────── SYNC: 0xAA
+```
+Board C replies:
+```
+AA 04 FE 00 3C 00 C6
+│  │  │  │  │  │  └─ CHECKSUM: 04 ^ FE ^ 00 ^ 3C ^ 00 = C6
+│  │  │  │  │  └──── DATA[2]: underrun flag = 0x00
+│  │  │  │  └─────── DATA[1]: CPU load = 60% (0x3C)
+│  │  │  └────────── DATA[0]: board_id = 0x00 (C)
+│  │  └───────────── CMD: CMD_PONG (0xFE)
+│  └──────────────── LENGTH: 1 + 3 = 4 (CMD + 3 data bytes)
+└─────────────────── SYNC: 0xAA
+```
+
+---
+
+## Appendix C: Initialization Sequence (Board A)
+
+1. **Hardware reset** — LCD RST pin pulse
+2. **Power supply** — GPIOs 4,5,6,7 all HIGH
+3. **SPI bus** — SPI2_HOST @ 10 MHz, MOSI=38, CLK=48, CS=47, DC=39
+4. **LVGL port** — spawns dedicated LVGL task, creates display (428×142, RGB565_SWAPPED)
+5. **NV3007 raw init** — vendor register sequence + MADCTL 0xA0 (180° rotation)
+6. **I²C master** — I2C_NUM_1, SDA=42, SCL=41, 100 kHz
+7. **Sound comm** — UART2 init (GPIO42 TX, GPIO41 RX, 460800 baud) + RX task
+8. **LED strip** — all 14 LEDs to dim white (50,50,50)
+9. **Piano keyboard** — 12-key scan task with bitmask sender callback
+10. **Battery monitor** — ADC task on IO1
+11. **Motor comm** — UART1 init (GPIO3 TX, GPIO46 RX, 115200 baud) + RX task
+12. **Connection monitor** — periodic ping task (UART1 → B, UART2 → C, 1s interval)
+13. **Status UI updater** — task updating Board B/C connection indicators at 500ms

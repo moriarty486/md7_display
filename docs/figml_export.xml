@@ -1,0 +1,482 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?figml version="1.0"?>
+<page id="0:1" name="Page_1" type="PAGE">
+  <children>
+        <Frame id="9:2" name="MAIN_BIG_SCREEN" x="424.0" y="420.0" width="428.0" height="142.0" type="FRAME" strokeWeight="1.0">
+          <fills>
+            <fill color="#0d0d0f"/>
+          </fills>
+          <children>
+            <Frame id="9:3" name="App" x="424.0" y="420.0" width="428.0" height="142.0" type="FRAME" strokeWeight="1.0">
+              <fills>
+                <fill color="#0a0a0e"/>
+              </fills>
+              <children>
+                <Frame id="9:4" name="Container" x="424.0" y="420.0" width="428.0" height="142.0" type="FRAME" cornerRadius="6.0" strokeWeight="2.0">
+                  <fills>
+                    <fill color="#111116"/>
+                  </fills>
+                  <strokes>
+                    <stroke color="#222230"/>
+                  </strokes>
+                  <children>
+                    <Frame id="9:5" name="Container" x="426.0" y="422.0" width="424.0" height="17.5" type="FRAME" strokeWeight="1.0">
+                      <fills>
+                        <fill color="#0c0c12"/>
+                      </fills>
+                      <strokes>
+                        <stroke color="#222230"/>
+                      </strokes>
+                      <children>
+                        <Frame id="9:6" name="Text" x="438.0" y="422.0" width="48.84375" height="16.5" type="FRAME" strokeWeight="1.0">
+                          <children>
+                            <Text id="9:7" name="POLY_1" x="438.0" y="422.0" width="47.0" height="17.0" type="TEXT" strokeWeight="1.0">
+                              <fills>
+                                <fill color="#00e5a0"/>
+                              </fills>
+                              characters="POLY-1" fontSize="11.0" fontWeight="400"
+                              <fontName family="Share Tech Mono" style="Regular"/>
+                            </Text>
+                          </children>
+                        </Frame>
+                        <Frame id="9:8" name="Container" x="766.796875" y="423.25" width="71.203125" height="14.0" type="FRAME" strokeWeight="1.0">
+                          <children>
+                            <Frame id="9:9" name="Container" x="766.796875" y="426.75" width="7.0" height="7.0" type="FRAME" cornerRadius="3.5" strokeWeight="1.0">
+                              <fills>
+                                <fill color="#1a1a22"/>
+                              </fills>
+                            </Frame>
+                            <Frame id="9:10" name="Button" x="783.796875" y="423.25" width="54.203125" height="14.0" type="FRAME" cornerRadius="3.0" strokeWeight="1.0">
+                              <strokes>
+                                <stroke color="#333344"/>
+                              </strokes>
+                              <children>
+                                <Text id="9:11" name="__PLAY" x="791.796875" y="423.75" width="39.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#555568"/>
+                                  </fills>
+                                  characters="▶ PLAY" fontSize="9.0" fontWeight="400"
+                                  <fontName family="Share Tech Mono" style="Regular"/>
+                                </Text>
+                              </children>
+                            </Frame>
+                          </children>
+                        </Frame>
+                      </children>
+                    </Frame>
+                    <Frame id="9:12" name="Container" x="426.0" y="439.5" width="424.0" height="124.5" type="FRAME" strokeWeight="1.0">
+                      <children>
+                        <Frame id="9:13" name="Container" x="426.0" y="439.5" width="130.0390625" height="124.5" type="FRAME" strokeWeight="1.0">
+                          <strokes>
+                            <stroke color="#1e1e2a"/>
+                          </strokes>
+                          <children>
+                            <Frame id="9:14" name="Text" x="436.0" y="447.5" width="109.0390625" height="13.5" type="FRAME" strokeWeight="1.0">
+                              <children>
+                                <Text id="9:15" name="OSCILLATOR" x="436.0" y="447.0" width="61.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#404058"/>
+                                  </fills>
+                                  characters="OSCILLATOR" fontSize="9.0" fontWeight="400"
+                                  <fontName family="Share Tech Mono" style="Regular"/>
+                                </Text>
+                              </children>
+                            </Frame>
+                            <Frame id="9:16" name="Container" x="436.0" y="467.0" width="109.0390625" height="63.0" type="FRAME" cornerRadius="4.0" strokeWeight="1.0">
+                              <fills>
+                                <fill color="#080810"/>
+                              </fills>
+                              <strokes>
+                                <stroke color="#1e1e2a"/>
+                              </strokes>
+                              <children>
+                                <Frame id="9:17" name="Icon" x="437.0" y="468.0" width="107.03900146484375" height="61.0" type="FRAME" strokeWeight="1.0">
+                                  <children>
+                                    <Frame id="9:18" name="Vector" x="490.5195007324219" y="468.0" width="0.0" height="61.0" type="VECTOR" strokeWeight="1.0229246616363525">
+                                      <fills>
+                                        <fill color="#000000"/>
+                                      </fills>
+                                      <strokes>
+                                        <stroke color="#ffffff"/>
+                                      </strokes>
+                                    </Frame>
+                                    <Frame id="9:19" name="Vector" x="437.0" y="498.5" width="107.03900146484375" height="0.0" type="VECTOR" strokeWeight="1.0229246616363525">
+                                      <fills>
+                                        <fill color="#000000"/>
+                                      </fills>
+                                      <strokes>
+                                        <stroke color="#ffffff"/>
+                                      </strokes>
+                                    </Frame>
+                                    <Frame id="9:20" name="Vector" x="437.0" y="472.9269104003906" width="107.03900146484375" height="49.855770111083984" type="VECTOR" strokeWeight="2.045849323272705">
+                                      <strokes>
+                                        <stroke color="#00e5a0"/>
+                                      </strokes>
+                                    </Frame>
+                                  </children>
+                                </Frame>
+                              </children>
+                            </Frame>
+                            <Frame id="9:21" name="Container" x="436.0" y="536.0" width="109.0390625" height="20.0" type="FRAME" strokeWeight="1.0">
+                              <children>
+                                <Frame id="9:22" name="Button" x="436.0" y="536.0" width="24.2578125" height="20.0" type="FRAME" cornerRadius="3.0" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#0e0e18"/>
+                                  </fills>
+                                  <strokes>
+                                    <stroke color="#222230"/>
+                                  </strokes>
+                                  <children>
+                                    <Text id="9:23" name="SIN" x="440.15625" y="538.75" width="16.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#444458"/>
+                                      </fills>
+                                      characters="SIN" fontSize="9.0" fontWeight="400"
+                                      <fontName family="Share Tech Mono" style="Regular"/>
+                                    </Text>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:24" name="Button" x="464.2578125" y="536.0" width="24.265625" height="20.0" type="FRAME" cornerRadius="3.0" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#00e5a0"/>
+                                  </fills>
+                                  <strokes>
+                                    <stroke color="#00e5a0"/>
+                                  </strokes>
+                                  <children>
+                                    <Text id="9:25" name="SAW" x="468.421875" y="538.75" width="16.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#00e5a0"/>
+                                      </fills>
+                                      characters="SAW" fontSize="9.0" fontWeight="400"
+                                      <fontName family="Share Tech Mono" style="Regular"/>
+                                    </Text>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:26" name="Button" x="492.5234375" y="536.0" width="24.2578125" height="20.0" type="FRAME" cornerRadius="3.0" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#0e0e18"/>
+                                  </fills>
+                                  <strokes>
+                                    <stroke color="#222230"/>
+                                  </strokes>
+                                  <children>
+                                    <Text id="9:27" name="SQR" x="496.6796875" y="538.75" width="16.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#444458"/>
+                                      </fills>
+                                      characters="SQR" fontSize="9.0" fontWeight="400"
+                                      <fontName family="Share Tech Mono" style="Regular"/>
+                                    </Text>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:28" name="Button" x="520.78125" y="536.0" width="24.2578125" height="20.0" type="FRAME" cornerRadius="3.0" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#0e0e18"/>
+                                  </fills>
+                                  <strokes>
+                                    <stroke color="#222230"/>
+                                  </strokes>
+                                  <children>
+                                    <Text id="9:29" name="TRI" x="524.9375" y="538.75" width="16.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#444458"/>
+                                      </fills>
+                                      characters="TRI" fontSize="9.0" fontWeight="400"
+                                      <fontName family="Share Tech Mono" style="Regular"/>
+                                    </Text>
+                                  </children>
+                                </Frame>
+                              </children>
+                            </Frame>
+                          </children>
+                        </Frame>
+                        <Frame id="9:30" name="Container" x="556.0390625" y="439.5" width="133.0" height="124.5" type="FRAME" strokeWeight="1.0">
+                          <strokes>
+                            <stroke color="#1e1e2a"/>
+                          </strokes>
+                          <children>
+                            <Frame id="9:31" name="Text" x="568.0390625" y="447.5" width="108.0" height="13.5" type="FRAME" strokeWeight="1.0">
+                              <children>
+                                <Text id="9:32" name="FILTER" x="568.0390625" y="447.0" width="36.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#404058"/>
+                                  </fills>
+                                  characters="FILTER" fontSize="9.0" fontWeight="400"
+                                  <fontName family="Share Tech Mono" style="Regular"/>
+                                </Text>
+                              </children>
+                            </Frame>
+                            <Frame id="9:33" name="Container" x="568.0390625" y="465.0" width="108.0" height="72.0" type="FRAME" strokeWeight="1.0">
+                              <children>
+                                <Frame id="9:34" name="Knob" x="568.0390625" y="465.0" width="54.0" height="72.0" type="FRAME" strokeWeight="1.0">
+                                  <children>
+                                    <Frame id="9:35" name="Icon" x="568.0390625" y="465.0" width="54.0" height="54.0" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Frame id="9:36" name="Vector" x="572.0390625" y="469.0" width="46.0" height="46.0" type="VECTOR" strokeWeight="3.0">
+                                          <strokes>
+                                            <stroke color="#ffffff"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:37" name="Vector" x="572.0327758789062" y="468.98681640625" width="41.61629104614258" height="39.273197174072266" type="VECTOR" strokeWeight="3.0">
+                                          <strokes>
+                                            <stroke color="#ff6b35"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:38" name="Vector" x="579.0390625" y="476.0" width="32.0" height="32.0" type="VECTOR" strokeWeight="1.5">
+                                          <fills>
+                                            <fill color="#1a1a22"/>
+                                          </fills>
+                                          <strokes>
+                                            <stroke color="#ffffff"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:39" name="Vector" x="605.7923583984375" y="479.0076599121094" width="6.0" height="6.0" type="VECTOR" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#ff6b35"/>
+                                          </fills>
+                                        </Frame>
+                                      </children>
+                                    </Frame>
+                                    <Frame id="9:40" name="Text" x="576.4375" y="522.0" width="37.203125" height="15.0" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Text id="9:41" name="CUTOFF" x="576.4375" y="521.5" width="37.0" height="15.0" type="TEXT" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#606078"/>
+                                          </fills>
+                                          characters="CUTOFF" fontSize="10.0" fontWeight="400"
+                                          <fontName family="Share Tech Mono" style="Regular"/>
+                                        </Text>
+                                      </children>
+                                    </Frame>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:42" name="Knob" x="622.0390625" y="465.0" width="54.0" height="72.0" type="FRAME" strokeWeight="1.0">
+                                  <children>
+                                    <Frame id="9:43" name="Icon" x="622.0390625" y="465.0" width="54.0" height="54.0" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Frame id="9:44" name="Vector" x="626.0390625" y="469.0" width="46.0" height="46.0" type="VECTOR" strokeWeight="3.0">
+                                          <strokes>
+                                            <stroke color="#ffffff"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:45" name="Vector" x="626.0400390625" y="478.4800109863281" width="6.7390313148498535" height="29.779998779296875" type="VECTOR" strokeWeight="3.0">
+                                          <strokes>
+                                            <stroke color="#ff6b35"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:46" name="Vector" x="633.0390625" y="476.0" width="32.0" height="32.0" type="VECTOR" strokeWeight="1.5">
+                                          <fills>
+                                            <fill color="#1a1a22"/>
+                                          </fills>
+                                          <strokes>
+                                            <stroke color="#ffffff"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:47" name="Vector" x="632.2857666015625" y="479.0076599121094" width="6.000000953674316" height="6.0" type="VECTOR" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#ff6b35"/>
+                                          </fills>
+                                        </Frame>
+                                      </children>
+                                    </Frame>
+                                    <Frame id="9:48" name="Text" x="636.6328125" y="522.0" width="24.8046875" height="15.0" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Text id="9:49" name="RESO" x="636.6328125" y="521.5" width="25.0" height="15.0" type="TEXT" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#606078"/>
+                                          </fills>
+                                          characters="RESO" fontSize="10.0" fontWeight="400"
+                                          <fontName family="Share Tech Mono" style="Regular"/>
+                                        </Text>
+                                      </children>
+                                    </Frame>
+                                  </children>
+                                </Frame>
+                              </children>
+                            </Frame>
+                            <Frame id="9:50" name="Container" x="568.0390625" y="541.0" width="108.0" height="15.0" type="FRAME" strokeWeight="1.0">
+                              <children>
+                                <Frame id="9:51" name="Text" x="589.6328125" y="541.0" width="10.8046875" height="15.0" type="FRAME" strokeWeight="1.0">
+                                  <children>
+                                    <Text id="9:52" name="_70" x="589.6328125" y="540.5" width="11.0" height="15.0" type="TEXT" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#ff6b35"/>
+                                      </fills>
+                                      characters="70" fontSize="10.0" fontWeight="400"
+                                      <fontName family="Share Tech Mono" style="Regular"/>
+                                    </Text>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:53" name="Text" x="643.6328125" y="541.0" width="10.8046875" height="15.0" type="FRAME" strokeWeight="1.0">
+                                  <children>
+                                    <Text id="9:54" name="_30" x="643.6328125" y="540.5" width="11.0" height="15.0" type="TEXT" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#ff6b35"/>
+                                      </fills>
+                                      characters="30" fontSize="10.0" fontWeight="400"
+                                      <fontName family="Share Tech Mono" style="Regular"/>
+                                    </Text>
+                                  </children>
+                                </Frame>
+                              </children>
+                            </Frame>
+                          </children>
+                        </Frame>
+                        <Frame id="9:55" name="Container" x="689.0390625" y="439.5" width="160.9609375" height="124.5" type="FRAME" strokeWeight="1.0">
+                          <children>
+                            <Frame id="9:56" name="Text" x="701.0390625" y="447.5" width="136.9609375" height="13.5" type="FRAME" strokeWeight="1.0">
+                              <children>
+                                <Text id="9:57" name="OUTPUT" x="701.0390625" y="447.0" width="36.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#404058"/>
+                                  </fills>
+                                  characters="OUTPUT" fontSize="9.0" fontWeight="400"
+                                  <fontName family="Share Tech Mono" style="Regular"/>
+                                </Text>
+                              </children>
+                            </Frame>
+                            <Frame id="9:58" name="Container" x="701.0390625" y="465.0" width="136.9609375" height="91.0" type="FRAME" strokeWeight="1.0">
+                              <children>
+                                <Frame id="9:59" name="Knob" x="701.0390625" y="474.5" width="54.0" height="72.0" type="FRAME" strokeWeight="1.0">
+                                  <children>
+                                    <Frame id="9:60" name="Icon" x="701.0390625" y="474.5" width="54.0" height="54.0" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Frame id="9:61" name="Vector" x="705.0390625" y="478.5" width="46.0" height="46.0" type="VECTOR" strokeWeight="3.0">
+                                          <strokes>
+                                            <stroke color="#ffffff"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:62" name="Vector" x="705.0419311523438" y="478.4959411621094" width="45.7171630859375" height="39.264068603515625" type="VECTOR" strokeWeight="3.0">
+                                          <strokes>
+                                            <stroke color="#00cfff"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:63" name="Vector" x="712.0390625" y="485.5" width="32.0" height="32.0" type="VECTOR" strokeWeight="1.5">
+                                          <fills>
+                                            <fill color="#1a1a22"/>
+                                          </fills>
+                                          <strokes>
+                                            <stroke color="#ffffff"/>
+                                          </strokes>
+                                        </Frame>
+                                        <Frame id="9:64" name="Vector" x="741.8297729492188" y="495.8406066894531" width="6.0" height="6.0" type="VECTOR" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#00cfff"/>
+                                          </fills>
+                                        </Frame>
+                                      </children>
+                                    </Frame>
+                                    <Frame id="9:65" name="Text" x="709.4375" y="531.5" width="37.203125" height="15.0" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Text id="9:66" name="VOLUME" x="709.4375" y="531.0" width="37.0" height="15.0" type="TEXT" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#606078"/>
+                                          </fills>
+                                          characters="VOLUME" fontSize="10.0" fontWeight="400"
+                                          <fontName family="Share Tech Mono" style="Regular"/>
+                                        </Text>
+                                      </children>
+                                    </Frame>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:67" name="Container" x="767.0390625" y="472.0" width="9.999999747378752e-05" height="77.0" type="FRAME" strokeWeight="1.0">
+                                  <children>
+                                    <Frame id="9:68" name="Container" x="767.0390625" y="472.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:69" name="Container" x="767.0390625" y="480.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:70" name="Container" x="767.0390625" y="488.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:71" name="Container" x="767.0390625" y="496.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:72" name="Container" x="767.0390625" y="504.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:73" name="Container" x="767.0390625" y="512.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:74" name="Container" x="767.0390625" y="520.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:75" name="Container" x="767.0390625" y="528.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:76" name="Container" x="767.0390625" y="536.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                    <Frame id="9:77" name="Container" x="767.0390625" y="544.0" width="9.999999747378752e-05" height="5.0" type="FRAME" cornerRadius="2.0" strokeWeight="1.0">
+                                      <fills>
+                                        <fill color="#1a1a22"/>
+                                      </fills>
+                                    </Frame>
+                                  </children>
+                                </Frame>
+                                <Frame id="9:78" name="Container" x="779.0391845703125" y="484.25" width="58.9609375" height="52.5" type="FRAME" cornerRadius="4.0" strokeWeight="1.0">
+                                  <fills>
+                                    <fill color="#080810"/>
+                                  </fills>
+                                  <strokes>
+                                    <stroke color="#1e1e2a"/>
+                                  </strokes>
+                                  <children>
+                                    <Frame id="9:79" name="Text" x="790.0391845703125" y="491.25" width="36.9609375" height="22.0" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Text id="9:80" name="_128" x="790.0391845703125" y="491.75" width="37.0" height="22.0" type="TEXT" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#00cfff"/>
+                                          </fills>
+                                          characters="128" fontSize="22.0" fontWeight="400"
+                                          <fontName family="Share Tech Mono" style="Regular"/>
+                                        </Text>
+                                      </children>
+                                    </Frame>
+                                    <Frame id="9:81" name="Text" x="799.6094970703125" y="516.25" width="17.8203125" height="13.5" type="FRAME" strokeWeight="1.0">
+                                      <children>
+                                        <Text id="9:82" name="BPM" x="799.6094970703125" y="515.75" width="17.0" height="14.0" type="TEXT" strokeWeight="1.0">
+                                          <fills>
+                                            <fill color="#404058"/>
+                                          </fills>
+                                          characters="BPM" fontSize="9.0" fontWeight="400"
+                                          <fontName family="Share Tech Mono" style="Regular"/>
+                                        </Text>
+                                      </children>
+                                    </Frame>
+                                  </children>
+                                </Frame>
+                              </children>
+                            </Frame>
+                          </children>
+                        </Frame>
+                      </children>
+                    </Frame>
+                  </children>
+                </Frame>
+              </children>
+            </Frame>
+          </children>
+        </Frame>
+  </children>
+</page>

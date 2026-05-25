@@ -23,6 +23,7 @@
 #include "battery_monitor.h"
 #include "ui_components.h"
 #include "ui_main_screen.h"
+#include "ui_src/include/ui_main_big_screen.h"
 
 /* ESP-IDF */
 #include "driver/gpio.h"
@@ -593,28 +594,25 @@ static void lcd_raw_init(void) {
 /*  UI creation                                                     */
 /* ================================================================ */
 static void create_ui(lv_display_t *disp) {
-    lv_obj_t *scr = lv_display_get_screen_active(disp);
+    (void)disp;
+    ui_main_big_screen_init();
+    ui_main_big_screen_load();
 
-    /* Build the full main screen (gauges, presets, key indicators, nav) */
-    ui_main_screen_create(scr);
+    /* Fix screen background — LVGL default is white */
+    lv_obj_t *scr = lv_scr_act();
+    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0D0D0F), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(scr, 0, 0);
 
-    /* Cache the battery label from the status bar for cross-task updates.
-       The status bar is the first child of the main page's flex layout. */
-    lv_obj_t *main_page = lv_obj_get_child(scr, 0);
-    s_status_bar = lv_obj_get_child(main_page, 0);
-    if (s_status_bar != NULL) {
-        uint32_t child_cnt = lv_obj_get_child_count(s_status_bar);
-        for (uint32_t i = 0; i < child_cnt; i++) {
-            lv_obj_t *child = lv_obj_get_child(s_status_bar, i);
-            if (lv_obj_check_type(child, &lv_label_class)) {
-                const char *txt = lv_label_get_text(child);
-                if (txt && txt[0] == 'B' && txt[1] == 'A' && txt[2] == 'T') {
-                    s_battery_label = child;
-                    break;
-                }
-            }
-        }
-    }
+    /* DEBUG: bright red rectangle to confirm rendering works */
+    lv_obj_t *dbg = lv_obj_create(scr);
+    lv_obj_set_pos(dbg, 0, 0);
+    lv_obj_set_size(dbg, 20, 20);
+    lv_obj_set_style_bg_color(dbg, lv_color_hex(0xFF0000), 0);
+    lv_obj_set_style_bg_opa(dbg, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(dbg, 0, 0);
+    lv_obj_set_style_radius(dbg, 0, 0);
+    lv_obj_set_style_pad_all(dbg, 0, 0);
 }
 
 /* ================================================================ */
@@ -704,7 +702,8 @@ esp_err_t synthesizer_app_init(void) {
 
     /* 4. LVGL port — spawns dedicated LVGL task */
     ESP_LOGI(TAG, "Initialising LVGL port");
-    const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    port_cfg.task_stack = 16384;  /* increased for figma2lvgl nested widgets */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
     ESP_LOGI(TAG, "Creating LVGL display (428x142 landscape, 180° rotated)");
