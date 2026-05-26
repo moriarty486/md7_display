@@ -1,0 +1,2 @@
+# LVGL Snapshot support (required by screen_capture)
+CONFIG_LV_USE_SNAPSHOT=y

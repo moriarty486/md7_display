@@ -32,6 +32,12 @@
 /* Espressif LVGL port (handles lv_tick + lv_timer_handler task) */
 #include "esp_lvgl_port.h"
 
+/* Synth panel (Figma MD-1 design) */
+#include "ui_synth_panel.h"
+
+/* Screen capture (BMP over serial) */
+#include "screen_capture.h"
+
 /* WS2812 LED strip */
 #include "led_strip.h"
 
@@ -696,6 +702,13 @@ static void my_flush_cb(lv_display_t *disp, const lv_area_t *area,
 	nv3007_send_color(disp, (uint8_t[]){0x2C}, 1, px_map, len);
 }
 
+/* ── Screen capture one-shot timer callback ──────── */
+static void screen_capture_timer_cb(lv_timer_t *t) {
+    (void)t;
+    screen_capture();
+    lv_timer_delete(t);
+}
+
 /* ================================================================ */
 /*  app_main                                                         */
 /* ================================================================ */
@@ -751,134 +764,16 @@ void app_main(void) {
 		/* Software-only 180° rotation — MADCTL stays at 0xE0 */
 		lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
 
-		/* ---- Landscape Demo UI (428 wide × 142 tall) ---- */
+		/* ---- Synth Panel UI (from Figma MD-1 design) ---- */
 		lv_obj_t *scr = lv_display_get_screen_active(disp);
-		lv_obj_set_style_bg_color(scr, lv_color_hex(0x003a57), LV_PART_MAIN);
-		lv_obj_set_style_pad_all(scr, 6, LV_PART_MAIN);
+		lv_obj_set_style_bg_color(scr, lv_color_hex(0x0a0a0e), LV_PART_MAIN);
+		lv_obj_set_style_pad_all(scr, 0, LV_PART_MAIN);
 
-		/* ── Left panel: icon + title ── */
-		lv_obj_t *icon = lv_label_create(scr);
-		lv_obj_set_style_text_color(icon, lv_color_hex(0x2196F3), LV_PART_MAIN);
-		lv_label_set_text(icon, LV_SYMBOL_HOME);
-		lv_obj_align(icon, LV_ALIGN_LEFT_MID, 8, -20);
+		ui_synth_panel_create(scr);
 
-		lv_obj_t *title = lv_label_create(scr);
-		lv_obj_set_style_text_color(title, lv_color_hex(0xFFFFFF),
-									LV_PART_MAIN);
-		lv_label_set_text(title, "MD 2026!");
-		lv_obj_align(title, LV_ALIGN_LEFT_MID, 8, 0);
-
-		lv_obj_t *sub = lv_label_create(scr);
-		lv_obj_set_style_text_color(sub, lv_color_hex(0xAACCFF), LV_PART_MAIN);
-		lv_label_set_text(sub, "428x142");
-		lv_obj_align(sub, LV_ALIGN_LEFT_MID, 8, 18);
-
-		/* Green status */
-		lv_obj_t *dot = lv_obj_create(scr);
-		lv_obj_set_size(dot, 8, 8);
-		lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-		lv_obj_set_style_bg_color(dot, lv_color_hex(0x4CAF50), LV_PART_MAIN);
-		lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
-		lv_obj_align(dot, LV_ALIGN_LEFT_MID, 8, 38);
-
-		lv_obj_t *status = lv_label_create(scr);
-		lv_obj_set_style_text_color(status, lv_color_hex(0x4CAF50),
-									LV_PART_MAIN);
-		lv_label_set_text(status, "Claude");
-		lv_obj_align(status, LV_ALIGN_LEFT_MID, 22, 38);
-
-		/* ── Vertical separator ── */
-		lv_obj_t *vsep = lv_obj_create(scr);
-		lv_obj_set_size(vsep, 2, 110);
-		lv_obj_set_style_bg_color(vsep, lv_color_hex(0x2196F3), LV_PART_MAIN);
-		lv_obj_set_style_border_width(vsep, 0, LV_PART_MAIN);
-		lv_obj_set_style_radius(vsep, 0, LV_PART_MAIN);
-		lv_obj_align(vsep, LV_ALIGN_LEFT_MID, 75, 0);
-
-		/* ── Middle: 3 info cards in a row ── */
-		/* Card 1: CPU */
-		lv_obj_t *card1 = lv_obj_create(scr);
-		lv_obj_set_size(card1, 90, 55);
-		lv_obj_set_style_bg_color(card1, lv_color_hex(0x004a6b), LV_PART_MAIN);
-		lv_obj_set_style_border_width(card1, 1, LV_PART_MAIN);
-		lv_obj_set_style_border_color(card1, lv_color_hex(0x2196F3),
-									  LV_PART_MAIN);
-		lv_obj_set_style_radius(card1, 6, LV_PART_MAIN);
-		lv_obj_set_style_pad_all(card1, 4, LV_PART_MAIN);
-		lv_obj_align(card1, LV_ALIGN_LEFT_MID, 88, -30);
-
-		lv_obj_t *c1_icon = lv_label_create(card1);
-		lv_obj_set_style_text_color(c1_icon, lv_color_hex(0x2196F3),
-									LV_PART_MAIN);
-		lv_label_set_text(c1_icon, LV_SYMBOL_CHARGE " CPU");
-		lv_obj_align(c1_icon, LV_ALIGN_TOP_MID, 0, 0);
-
-		lv_obj_t *c1_val = lv_label_create(card1);
-		lv_obj_set_style_text_color(c1_val, lv_color_hex(0xFFFFFF),
-									LV_PART_MAIN);
-		lv_label_set_text(c1_val, "160MHz");
-		lv_obj_align(c1_val, LV_ALIGN_BOTTOM_MID, 0, 0);
-
-		/* Card 2: RAM */
-		lv_obj_t *card2 = lv_obj_create(scr);
-		lv_obj_set_size(card2, 90, 55);
-		lv_obj_set_style_bg_color(card2, lv_color_hex(0x004a6b), LV_PART_MAIN);
-		lv_obj_set_style_border_width(card2, 1, LV_PART_MAIN);
-		lv_obj_set_style_border_color(card2, lv_color_hex(0x2196F3),
-									  LV_PART_MAIN);
-		lv_obj_set_style_radius(card2, 6, LV_PART_MAIN);
-		lv_obj_set_style_pad_all(card2, 4, LV_PART_MAIN);
-		lv_obj_align(card2, LV_ALIGN_LEFT_MID, 185, -30);
-
-		lv_obj_t *c2_icon = lv_label_create(card2);
-		lv_obj_set_style_text_color(c2_icon, lv_color_hex(0x2196F3),
-									LV_PART_MAIN);
-		lv_label_set_text(c2_icon, LV_SYMBOL_DRIVE " RAM");
-		lv_obj_align(c2_icon, LV_ALIGN_TOP_MID, 0, 0);
-
-		lv_obj_t *c2_val = lv_label_create(card2);
-		lv_obj_set_style_text_color(c2_val, lv_color_hex(0xFFFFFF),
-									LV_PART_MAIN);
-		lv_label_set_text(c2_val, "253 KB");
-		lv_obj_align(c2_val, LV_ALIGN_BOTTOM_MID, 0, 0);
-
-		/* Card 3: SPI */
-		lv_obj_t *card3 = lv_obj_create(scr);
-		lv_obj_set_size(card3, 90, 55);
-		lv_obj_set_style_bg_color(card3, lv_color_hex(0x004a6b), LV_PART_MAIN);
-		lv_obj_set_style_border_width(card3, 1, LV_PART_MAIN);
-		lv_obj_set_style_border_color(card3, lv_color_hex(0x2196F3),
-									  LV_PART_MAIN);
-		lv_obj_set_style_radius(card3, 6, LV_PART_MAIN);
-		lv_obj_set_style_pad_all(card3, 4, LV_PART_MAIN);
-		lv_obj_align(card3, LV_ALIGN_LEFT_MID, 282, -30);
-
-		lv_obj_t *c3_icon = lv_label_create(card3);
-		lv_obj_set_style_text_color(c3_icon, lv_color_hex(0x2196F3),
-									LV_PART_MAIN);
-		lv_label_set_text(c3_icon, LV_SYMBOL_WIFI " SPI");
-		lv_obj_align(c3_icon, LV_ALIGN_TOP_MID, 0, 0);
-
-		lv_obj_t *c3_val = lv_label_create(card3);
-		lv_obj_set_style_text_color(c3_val, lv_color_hex(0xFFFFFF),
-									LV_PART_MAIN);
-		lv_label_set_text(c3_val, "10 MHz");
-		lv_obj_align(c3_val, LV_ALIGN_BOTTOM_MID, 0, 0);
-
-		/* ── Bottom row: LVGL + ESP32-S3 info + button ── */
-		lv_obj_t *info = lv_label_create(scr);
-		lv_obj_set_style_text_color(info, lv_color_hex(0xAACCFF), LV_PART_MAIN);
-		lv_label_set_text(info, "LVGL v9  |  ESP32-S3");
-		lv_obj_align(info, LV_ALIGN_BOTTOM_LEFT, 88, -8);
-
-		lv_obj_t *btn = lv_button_create(scr);
-		lv_obj_set_size(btn, 90, 30);
-		lv_obj_align(btn, LV_ALIGN_BOTTOM_RIGHT, -8, -5);
-		lv_obj_set_style_bg_color(btn, lv_color_hex(0x2196F3), LV_PART_MAIN);
-
-		lv_obj_t *btn_label = lv_label_create(btn);
-		lv_label_set_text(btn_label, LV_SYMBOL_OK " Hello!");
-		lv_obj_center(btn_label);
+		/* Schedule a one-shot screen capture after 3 seconds */
+		static lv_timer_t *cap_timer = NULL;
+		cap_timer = lv_timer_create(screen_capture_timer_cb, 3000, NULL);
 
 		lvgl_port_unlock();
 	}

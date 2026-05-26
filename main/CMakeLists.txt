@@ -1,4 +1,4 @@
-idf_component_register(SRCS "i2c_connection_monitor.c" "synth_state.c"
+idf_component_register(SRCS "screen_capture.c" "lvgl.c" "ui_synth_panel.c" "i2c_connection_monitor.c" "synth_state.c"
                              "note_mapper.c"
                              "sound_comm.c"
                              "motor_comm.c"
