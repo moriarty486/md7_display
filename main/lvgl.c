@@ -712,7 +712,8 @@ static void screen_capture_timer_cb(lv_timer_t *t) {
 /* ================================================================ */
 /*  app_main                                                         */
 /* ================================================================ */
-void app_main(void) {
+/* ── Standalone demo entry (rename if synthesizer_app.c app_main is active) ── */
+void lvgl_standalone_demo(void) {
 	
 	
 	button_init();

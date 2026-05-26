@@ -91,7 +91,7 @@ static void synth_styles_init(void) {
     lv_style_init(&style_synth_header);
     lv_style_set_bg_color(&style_synth_header, lv_color_hex(HEADER_BG));
     lv_style_set_bg_opa(&style_synth_header, LV_OPA_COVER);
-    lv_style_set_border_width(&style_synth_header, 0);
+    lv_style_set_border_width(&style_synth_header, 1);
     lv_style_set_border_side(&style_synth_header, LV_BORDER_SIDE_BOTTOM);
     lv_style_set_border_color(&style_synth_header, lv_color_hex(HEADER_BORDER));
     lv_style_set_border_opa(&style_synth_header, LV_OPA_COVER);
@@ -325,22 +325,22 @@ lv_obj_t *ui_synth_panel_create(lv_obj_t *parent) {
     lv_obj_set_style_border_width(wrap, 0, 0);
     lv_obj_set_style_pad_all(wrap, 0, 0);
 
-    /* ── Main container ─────────────────────────── */
+    /* ── Main container (flex column: header + body) ── */
     lv_obj_t *panel = lv_obj_create(wrap);
     lv_obj_set_size(panel, PANEL_W, PANEL_H);
     lv_obj_add_style(panel, &style_synth_panel, 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_OFF);
 
     /* ── Header bar ─────────────────────────────── */
     lv_obj_t *header = lv_obj_create(panel);
     lv_obj_set_size(header, PANEL_W, HEADER_H);
+    lv_obj_set_flex_grow(header, 0);
     lv_obj_add_style(header, &style_synth_header, 0);
     lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(header, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_align(header, LV_ALIGN_TOP_MID, 0, 0);
     lv_obj_set_scrollbar_mode(header, LV_SCROLLBAR_MODE_OFF);
-
-    /* POLY-1 title */
     lv_obj_t *title = lv_label_create(header);
     lv_label_set_text(title, "POLY-1");
     lv_obj_add_style(title, &style_synth_heading, 0);
@@ -370,10 +370,10 @@ lv_obj_t *ui_synth_panel_create(lv_obj_t *parent) {
     lv_obj_set_style_text_color(play_label, lv_color_hex(COLOR_LABEL_MUTED), 0);
     lv_obj_add_style(play_label, &style_synth_play_btn, 0);
 
-    /* ── Body area ──────────────────────────────── */
+    /* ── Body area (flex row, fills remaining height) ── */
     lv_obj_t *body = lv_obj_create(panel);
-    lv_obj_set_size(body, PANEL_W, BODY_H);
-    lv_obj_align(body, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_size(body, PANEL_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(body, 1);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -387,27 +387,26 @@ lv_obj_t *ui_synth_panel_create(lv_obj_t *parent) {
     lv_obj_t *osc = lv_obj_create(body);
     lv_obj_set_size(osc, OSC_W, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(osc, 0);
+    lv_obj_set_flex_flow(osc, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_bg_opa(osc, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(osc, 0, 0);
+    lv_obj_set_style_border_width(osc, 1, 0);
     lv_obj_set_style_border_side(osc, LV_BORDER_SIDE_RIGHT, 0);
     lv_obj_set_style_border_color(osc, lv_color_hex(COLOR_BORDER_MID), 0);
     lv_obj_set_style_border_opa(osc, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(osc, 0, 0);
     lv_obj_set_style_pad_left(osc, 10, 0);
     lv_obj_set_style_pad_top(osc, 8, 0);
     lv_obj_set_style_pad_right(osc, 11, 0);
     lv_obj_set_style_pad_bottom(osc, 8, 0);
+    lv_obj_set_style_pad_row(osc, 8, 0);
 
     /* "OSCILLATOR" heading */
     lv_obj_t *osc_label = lv_label_create(osc);
     lv_label_set_text(osc_label, "OSCILLATOR");
     lv_obj_add_style(osc_label, &style_synth_section_label, 0);
-    lv_obj_align(osc_label, LV_ALIGN_TOP_LEFT, 0, 0);
 
     /* Waveform display panel (109×63) */
     lv_obj_t *wbuf = lv_obj_create(osc);
     lv_obj_set_size(wbuf, 109, 63);
-    lv_obj_align(wbuf, LV_ALIGN_TOP_LEFT, 0, 20);
     lv_obj_add_style(wbuf, &style_synth_wave_panel, 0);
     lv_obj_set_scrollbar_mode(wbuf, LV_SCROLLBAR_MODE_OFF);
 
@@ -421,8 +420,7 @@ lv_obj_t *ui_synth_panel_create(lv_obj_t *parent) {
 
     /* Waveform buttons row (SIN | SAW | SQR | TRI) */
     lv_obj_t *wbtn_row = lv_obj_create(osc);
-    lv_obj_set_size(wbtn_row, 109, 20);
-    lv_obj_align(wbtn_row, LV_ALIGN_TOP_LEFT, 0, 89);
+    lv_obj_set_size(wbtn_row, LV_SIZE_CONTENT, 20);
     lv_obj_set_flex_flow(wbtn_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(wbtn_row, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -450,7 +448,7 @@ lv_obj_t *ui_synth_panel_create(lv_obj_t *parent) {
     lv_obj_set_flex_align(filter, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_bg_opa(filter, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(filter, 0, 0);
+    lv_obj_set_style_border_width(filter, 1, 0);
     lv_obj_set_style_border_side(filter, LV_BORDER_SIDE_RIGHT, 0);
     lv_obj_set_style_border_color(filter, lv_color_hex(COLOR_BORDER_MID), 0);
     lv_obj_set_style_border_opa(filter, LV_OPA_COVER, 0);

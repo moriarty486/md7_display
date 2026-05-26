@@ -24,6 +24,8 @@
 #include "ui_components.h"
 #include "ui_main_screen.h"
 #include "ui_src/include/ui_main_big_screen.h"
+#include "ui_synth_panel.h"
+#include "screen_capture.h"
 
 /* ESP-IDF */
 #include "driver/gpio.h"
@@ -592,27 +594,28 @@ static void lcd_raw_init(void) {
 
 /* ================================================================ */
 /*  UI creation                                                     */
+/* ── Screen capture one-shot timer callback ──────── */
+static void screen_capture_timer_cb(lv_timer_t *t) {
+    (void)t;
+    screen_capture();
+    lv_timer_delete(t);
+}
+
 /* ================================================================ */
 static void create_ui(lv_display_t *disp) {
     (void)disp;
-    ui_main_big_screen_init();
-    ui_main_big_screen_load();
 
-    /* Fix screen background — LVGL default is white */
-    lv_obj_t *scr = lv_scr_act();
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0D0D0F), 0);
+    /* Synth panel from Figma MD-1 design */
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(scr, 0, 0);
+    ui_synth_panel_create(lv_scr_act());
 
-    /* DEBUG: bright red rectangle to confirm rendering works */
-    lv_obj_t *dbg = lv_obj_create(scr);
-    lv_obj_set_pos(dbg, 0, 0);
-    lv_obj_set_size(dbg, 20, 20);
-    lv_obj_set_style_bg_color(dbg, lv_color_hex(0xFF0000), 0);
-    lv_obj_set_style_bg_opa(dbg, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(dbg, 0, 0);
-    lv_obj_set_style_radius(dbg, 0, 0);
-    lv_obj_set_style_pad_all(dbg, 0, 0);
+    /* One-shot screen capture after 3 seconds */
+    static lv_timer_t *cap_timer = NULL;
+    cap_timer = lv_timer_create(screen_capture_timer_cb, 3000, NULL);
+    (void)cap_timer;
 }
 
 /* ================================================================ */
