@@ -45,7 +45,8 @@ void synth_state_init(synth_state_t *st) {
     st->master_volume  = 100;
     st->muted          = false;
     st->motor_estop    = false;
-    ESP_LOGI(TAG, "Synth state initialised (8 presets)");
+    st->current_octave = 0;
+    ESP_LOGI(TAG, "Synth state initialised (8 presets, octave=0)");
 }
 
 void synth_state_load_presets(synth_state_t *st) {
@@ -63,19 +64,26 @@ void synth_state_save_presets(const synth_state_t *st) {
 /* ── Keyboard input ────────────────────────────── */
 void synth_state_note_on(synth_state_t *st, uint8_t note, uint8_t velocity) {
     if (st->motor_estop) return;
+
+    /* Apply octave shift from Board B's haptic knob */
+    int shifted = (int)note + (int)st->current_octave * 12;
+    if (shifted < 0)   shifted = 0;
+    if (shifted > 127) shifted = 127;
+    uint8_t note_out = (uint8_t)shifted;
+
     if (st->muted) {
         /* Still send note to sound engine for visual feedback */
-        sound_comm_note_on(note, velocity);
+        sound_comm_note_on(note_out, velocity);
         return;
     }
 
     /* Forward to sound engine */
-    sound_comm_note_on(note, velocity);
+    sound_comm_note_on(note_out, velocity);
 
     /* Map to motor output */
     int8_t   torque[4][2];
     uint16_t angle[4][2];
-    note_mapper_note_on(&st->mapper, note, velocity, torque, angle);
+    note_mapper_note_on(&st->mapper, note_out, velocity, torque, angle);
 
     /* Send to motor controllers */
     for (int m = 0; m < 2; m++) {
@@ -149,4 +157,33 @@ void synth_state_emergency_stop(synth_state_t *st) {
     motor_comm_estop();
     sound_comm_set_mute(true);
     ESP_LOGW(TAG, "EMERGENCY STOP activated");
+}
+
+/* ── Octave shift ───────────────────────────────── */
+
+bool synth_state_poll_octave(synth_state_t *st)
+{
+    int8_t new_octave = 0;
+    if (!motor_comm_poll_octave(&new_octave)) {
+        return false;  /* no update from Board B this cycle */
+    }
+
+    /* Always forward CMD_SET_OCTAVE to Board C — even if the value
+     * hasn't changed — because Board B re-sends periodically and
+     * we must ensure Board C never misses the shift. */
+    uint8_t payload = (uint8_t)(new_octave);
+    sound_comm_send(CMD_SET_OCTAVE, &payload, 1);
+
+    if (new_octave == st->current_octave) {
+        return false;  /* same value — no state change to report */
+    }
+
+    st->current_octave = new_octave;
+    ESP_LOGI(TAG, "Octave shift → %d (from Board B knob)", new_octave);
+    return true;
+}
+
+int8_t synth_state_get_octave(const synth_state_t *st)
+{
+    return st->current_octave;
 }

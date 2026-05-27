@@ -34,6 +34,10 @@ static bool s_initialised = false;
 static int64_t s_last_pong_us = 0;
 #define PONG_TIMEOUT_US (2 * 1000 * 1000)  /* 2 seconds */
 
+/* ── Octave shift state (Board B → Board A) ──────── */
+static int8_t s_current_octave = 0;
+static bool   s_octave_updated = false;
+
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
                                        size_t data_len)
@@ -143,6 +147,10 @@ static void motor_comm_rx_task(void *pvParameters)
                 cmd = buf[0];
                 if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
+                } else if (cmd == CMD_OCTAVE_SHIFT && data_idx >= 2) {
+                    s_current_octave = (int8_t)buf[1];
+                    s_octave_updated  = true;
+                    ESP_LOGI(TAG, "← Board B octave shift → %d", s_current_octave);
                 }
             }
             state = RXS_SYNC;
@@ -275,4 +283,21 @@ bool motor_comm_is_alive(void)
     }
     int64_t now_us = esp_timer_get_time();
     return (now_us - s_last_pong_us) < PONG_TIMEOUT_US;
+}
+
+/* ── Octave shift getters ────────────────────────── */
+
+int8_t motor_comm_get_octave(void)
+{
+    return s_current_octave;
+}
+
+bool motor_comm_poll_octave(int8_t *out_octave)
+{
+    if (s_octave_updated) {
+        s_octave_updated = false;
+        if (out_octave) *out_octave = s_current_octave;
+        return true;
+    }
+    return false;
 }

@@ -19,6 +19,7 @@
 #include "i2c_connection_monitor.h"
 #include "motor_comm.h"
 #include "sound_comm.h"
+#include "synth_state.h"
 #include "piano_keyboard.h"
 #include "battery_monitor.h"
 #include "ui_components.h"
@@ -66,6 +67,9 @@ static led_strip_handle_t s_led_strip = NULL;
 static lv_obj_t *s_status_bar = NULL;
 static lv_obj_t *s_battery_label = NULL;
 
+/* ── Global synthesis state ────────────────────── */
+static synth_state_t s_synth_state;
+
 /* ── Forward declarations ────────────────────────── */
 static void lcd_hw_reset(void);
 static void pwr_supply_init(void);
@@ -88,6 +92,7 @@ static void create_ui(lv_display_t *disp);
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data);
 static void bat_level_handler(int mv, int percent, void *user_data);
 static void i2c_status_update_task(void *pvParameters);
+static void synth_octave_poll_task(void *pvParameters);
 
 /* ================================================================ */
 /*  Power supply pin initialization  (from lvgl.c)                  */
@@ -675,6 +680,56 @@ static void i2c_status_update_task(void *pvParameters) {
 }
 
 /* ================================================================ */
+/*  LED strip octave colour helper                                  */
+/*  Maps octave -1…+3 to a blue‑to‑red gradient across all 14 LEDs.*/
+/* ================================================================ */
+static void led_set_octave_color(int8_t octave)
+{
+    if (s_led_strip == NULL) return;
+
+    /* Blue(-1) → Green(0) → Yellow(+1) → Orange(+2) → Red(+3) */
+    static const struct { uint8_t r, g, b; } oct_colors[] = {
+        {  0,  30, 120 },   /* -1: deep blue   */
+        {  0, 100,   0 },   /*  0: green        */
+        { 120, 120,   0 },   /* +1: yellow       */
+        { 150,  50,   0 },   /* +2: orange       */
+        { 150,   0,   0 },   /* +3: red          */
+    };
+
+    int idx = octave + 1;  /* shift -1…+3 → 0…4 */
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+
+    uint8_t r = oct_colors[idx].r;
+    uint8_t g = oct_colors[idx].g;
+    uint8_t b = oct_colors[idx].b;
+
+    for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
+        led_strip_set_pixel(s_led_strip, i, r, g, b);
+    }
+    led_strip_refresh(s_led_strip);
+}
+
+/* ================================================================ */
+/*  Octave poll task — watches for Board B knob changes             */
+/* ================================================================ */
+static void synth_octave_poll_task(void *pvParameters)
+{
+    (void)pvParameters;
+    ESP_LOGI(TAG, "Octave poll task started (50 ms interval)");
+
+    /* Set initial LED colour to octave 0 (green) */
+    led_set_octave_color(0);
+
+    for (;;) {
+        if (synth_state_poll_octave(&s_synth_state)) {
+            led_set_octave_color(s_synth_state.current_octave);
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+
+/* ================================================================ */
 /*  Public API                                                      */
 /* ================================================================ */
 void synthesizer_app_show_page(synthesizer_page_t page) {
@@ -792,6 +847,11 @@ esp_err_t synthesizer_app_init(void) {
 
     /* 11. Start connection status UI update task */
     xTaskCreate(i2c_status_update_task, "i2c_status_ui", 4096, NULL, 3, NULL);
+
+    /* 12. Initialise synth state and start octave poll task */
+    synth_state_init(&s_synth_state);
+    xTaskCreate(synth_octave_poll_task, "octave_poll", 4096, NULL, 4, NULL);
+    ESP_LOGI(TAG, "Synth state initialised, octave poll task started");
 
     ESP_LOGI(TAG, "========================================");
     ESP_LOGI(TAG, "  Synthesizer app initialised OK");

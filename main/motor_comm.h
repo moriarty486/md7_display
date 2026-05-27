@@ -89,6 +89,24 @@ esp_err_t motor_comm_ping(void);
  */
 bool motor_comm_is_alive(void);
 
+/**
+ * Get the most recent octave value received from Board B's haptic knob.
+ * The value is latched — call motor_comm_poll_octave() to check for
+ * new updates.
+ *
+ * @return current octave (-2 … +2)
+ */
+int8_t motor_comm_get_octave(void);
+
+/**
+ * Poll for a new octave value from Board B.
+ * Clears the "new data" flag on return.
+ *
+ * @param out_octave  [out] receives the new octave value, NULL to ignore
+ * @return true if a new octave was received since last poll
+ */
+bool motor_comm_poll_octave(int8_t *out_octave);
+
 #ifdef __cplusplus
 }
 #endif

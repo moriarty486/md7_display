@@ -39,6 +39,7 @@ typedef struct {
     bool             muted;
     bool             motor_estop;
     uint8_t          master_volume; /* 0–127 */
+    int8_t           current_octave; /* -2 … +2, from Board B haptic knob */
 } synth_state_t;
 
 /* ── Lifecycle ─────────────────────────────────── */
@@ -54,10 +55,22 @@ void synth_state_note_off(synth_state_t *st, uint8_t note);
 void synth_state_set_effects(synth_state_t *st, const effects_params_t *fx);
 void synth_state_recall_preset(synth_state_t *st, uint8_t preset_idx);
 
-/* ── Global control ────────────────────────────── */
+/** Global control ────────────────────────────── */
 void synth_state_set_master_volume(synth_state_t *st, uint8_t vol);
 void synth_state_set_mute(synth_state_t *st, bool mute);
 void synth_state_emergency_stop(synth_state_t *st);
+
+/** Octave shift ──────────────────────────────────
+ *  Polls motor_comm for a new octave from Board B's haptic knob.
+ *  When the octave changes, forwards CMD_SET_OCTAVE to Board C
+ *  and updates the internal state.  Call this from the app loop.
+ *
+ *  @return true if the octave changed this cycle
+ */
+bool synth_state_poll_octave(synth_state_t *st);
+
+/** Get the current octave shift value (-2 … +2). */
+int8_t synth_state_get_octave(const synth_state_t *st);
 
 #ifdef __cplusplus
 }
