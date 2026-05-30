@@ -62,18 +62,24 @@
 #define PIN_ENC4_B      -1
 
 /* ── PIANO KEYBOARD (12 keys, per MD §2.1) ───── */
-#define PIN_KEY_1       15   /* C   — BUTTON_0  */
-#define PIN_KEY_2       16   /* C#  — BUTTON_1  */
-#define PIN_KEY_3       17   /* D   — BUTTON_2  */
-#define PIN_KEY_4       18   /* D#  — BUTTON_3  */
-#define PIN_KEY_5       9    /* E   — BUTTON_4  */
-#define PIN_KEY_6       10   /* F   — BUTTON_5  */
-#define PIN_KEY_7       11   /* F#  — BUTTON_6  */
-#define PIN_KEY_8       12   /* G   — BUTTON_7  */
-#define PIN_KEY_9       13   /* G#  — BUTTON_8  */
-#define PIN_KEY_10      14   /* A   — BUTTON_9  */
-#define PIN_KEY_11      21   /* A#  — BUTTON_10 */
-#define PIN_KEY_12      2    /* B   — BUTTON_11 */
+#define PIN_KEY_1       15   /* C   — BUTTON_0  LED14 */
+#define PIN_KEY_2       16   /* C#  — BUTTON_1  LED1*/
+#define PIN_KEY_3       17   /* D   — BUTTON_2  LED13*/
+#define PIN_KEY_4       18   /* D#  — BUTTON_3  LED2*/
+#define PIN_KEY_5       9    /* E   — BUTTON_4  LED12*/
+#define PIN_KEY_6       10   /* F   — BUTTON_5  LED11*/
+#define PIN_KEY_7       11   /* F#  — BUTTON_6  LED3*/
+#define PIN_KEY_8       12   /* G   — BUTTON_7  LED10*/
+#define PIN_KEY_9       13   /* G#  — BUTTON_8  LED4*/
+#define PIN_KEY_10      14   /* A   — BUTTON_9  LED9*/
+#define PIN_KEY_11      21   /* A#  — BUTTON_10 LED5*/
+#define PIN_KEY_12      2    /* B   — BUTTON_11 LED8*/
+#define PIN_BTN_C_HIGH   /* Board C —  LED7*/
+#define PIN_BTN_FN       /* Board C —  LED6*/
+#define PIN_BTN_AUX1     /* Board C —  NO LED*/
+#define PIN_BTN_AUX3     /* Board C —  NO LED*/
+#define PIN_BTN_AUX2     /* Board C —  NO LED*/
+
 
 #define NUM_PIANO_KEYS  12
 

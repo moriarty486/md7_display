@@ -41,6 +41,7 @@
 #define CMD_ALL_NOTES_OFF      0x3A  /* panic */
 #define CMD_SET_SOUND_FX       0x3C  /* + sound_fx_id(1) — select sound effect engine */
 #define CMD_KEYPRESS_BITS      0x3D  /* + bitmask_lo(1) + bitmask_hi(1) — 12-key bitmask (fire-and-forget) */
+#define CMD_BTN_EVENT          0x3E  /* Board C→A: + btn_id(1) + state(1) */
 #define CMD_ACK_KEYPRESS       0xFD  /* Board C → A: ack for note on/off, + note(1) (legacy, deprecated) */
 
 /* ── Enums ──────────────────────────────────────── */

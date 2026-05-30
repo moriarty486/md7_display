@@ -37,6 +37,8 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "rom/ets_sys.h"
 
 /* LVGL */
 #include "lvgl.h"
@@ -63,12 +65,16 @@ static spi_device_handle_t spi_dev;
 /* ── LED strip handle ──────────────────────────── */
 static led_strip_handle_t s_led_strip = NULL;
 
+/* ── Per-key octave tracking for LED colours ───── */
+#define NUM_KEYS            12
+static int8_t s_key_octave[NUM_KEYS];  /* octave at press time, or -99 = off */
+
 /* ── UI objects for cross-task updates ─────────── */
 static lv_obj_t *s_status_bar = NULL;
 static lv_obj_t *s_battery_label = NULL;
 
 /* ── Global synthesis state ────────────────────── */
-static synth_state_t s_synth_state;
+synth_state_t s_synth_state;
 
 /* ── Forward declarations ────────────────────────── */
 static void lcd_hw_reset(void);
@@ -116,8 +122,11 @@ static void pwr_supply_init(void) {
 }
 
 /* ================================================================ */
-/*  WS2812 LED strip init (from lvgl.c)                             */
+/*  WS2812 LED strip init                                          */
+/*  WS2812B-2020 (LCSC C965555): reset > 280 us, DMA for glitch-free*/
 /* ================================================================ */
+static SemaphoreHandle_t s_led_mutex = NULL;
+
 static void led_strip_init_white(void) {
     led_strip_config_t strip_config = {
         .strip_gpio_num = PIN_LED_STRIP,
@@ -129,16 +138,19 @@ static void led_strip_init_white(void) {
     led_strip_rmt_config_t rmt_config = {
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = 10 * 1000 * 1000, /* 10 MHz */
-        .flags.with_dma = false,
+        .flags.with_dma = true,  /* DMA prevents IRQ glitches during waveform */
     };
     ESP_ERROR_CHECK(
         led_strip_new_rmt_device(&strip_config, &rmt_config, &s_led_strip));
 
-    /* Set all 14 LEDs to white (R=255, G=255, B=255) */
+    s_led_mutex = xSemaphoreCreateMutex();
+
+    /* Set all 14 LEDs to white (R=50, G=50, B=50) */
     for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
         led_strip_set_pixel(s_led_strip, i, 50, 50, 50);
     }
     led_strip_refresh(s_led_strip);
+    ets_delay_us(300);  /* WS2812B-2020 reset > 280 us */
 
     ESP_LOGI(TAG, "WS2812 LED strip: all %d LEDs set to WHITE (GPIO %d)",
              LED_STRIP_NUM_LEDS, PIN_LED_STRIP);
@@ -630,12 +642,108 @@ static void create_ui(lv_display_t *disp) {
 /*  sender() in synthesizer_app_init().                             */
 /*  This callback is used for local UI / logging only.              */
 /* ================================================================ */
-static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data) {
-    if (on) {
-        ESP_LOGI(TAG, "Note ON:  %d  vel %d", note, velocity);
+/* ── Octave‑to‑RGB helper ─────────────────────── */
+static void octave_to_rgb(int8_t octave, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    static const struct { uint8_t r, g, b; } oct_colors[] = {
+        {  0,  30, 180 },   /* -1: deep blue   */
+        { 120, 120, 120 },   /*  0: white        */
+        { 180, 180,   0 },   /* +1: yellow       */
+        { 200,  60,   0 },   /* +2: orange       */
+        { 200,   0,   0 },   /* +3: red          */
+    };
+    int idx = octave + 1;
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    *r = oct_colors[idx].r;
+    *g = oct_colors[idx].g;
+    *b = oct_colors[idx].b;
+}
+
+/* ── Physical LED‑strip‑index for each piano key (from pin_config_a.h) ── */
+static const int s_key_led_index[NUM_KEYS] = {
+    13,  // Key 0: C   → physical LED 14 → strip index 13
+     0,  // Key 1: C#  → physical LED 1  → strip index 0
+    12,  // Key 2: D   → physical LED 13 → strip index 12
+     1,  // Key 3: D#  → physical LED 2  → strip index 1
+    11,  // Key 4: E   → physical LED 12 → strip index 11
+    10,  // Key 5: F   → physical LED 11 → strip index 10
+     2,  // Key 6: F#  → physical LED 3  → strip index 2
+     9,  // Key 7: G   → physical LED 10 → strip index 9
+     3,  // Key 8: G#  → physical LED 4  → strip index 3
+     8,  // Key 9: A   → physical LED 9  → strip index 8
+     4,  // Key 10: A# → physical LED 5  → strip index 4
+     7,  // Key 11: B  → physical LED 8  → strip index 7
+};
+#define LED_BTN_FN       5   /* Board C BTN_FN      → physical LED 6  */
+#define LED_BTN_C_HIGH   6   /* Board C BTN_C_HIGH  → physical LED 7  */
+
+/* Board C button state (updated by sound_comm RX task) */
+bool s_btn_fn_pressed     = false;
+bool s_btn_c_high_pressed = false;
+int8_t s_btn_c_high_octave = 0;   /* octave locked at press time */
+
+/* ── Refresh all 14 LEDs (called from sound_comm RX task too) ── */
+void led_refresh(void)
+{
+    if (s_led_strip == NULL) return;
+
+    /* Guard against concurrent RMT transmissions from kb_note_handler
+     * (piano scan task) and sound_comm_rx_task (CMD_BTN_EVENT). */
+    if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) {
+        return;  /* busy — skip this frame, next one will catch up */
+    }
+
+    uint8_t cur_r, cur_g, cur_b;
+    octave_to_rgb(s_synth_state.current_octave, &cur_r, &cur_g, &cur_b);
+
+    /* Piano keys: pressed → locked colour, unpressed → current octave */
+    for (int i = 0; i < NUM_KEYS; i++) {
+        int led = s_key_led_index[i];
+        if (s_key_octave[i] >= -1) {
+            uint8_t kr, kg, kb;
+            octave_to_rgb(s_key_octave[i], &kr, &kg, &kb);
+            led_strip_set_pixel(s_led_strip, led, kr, kg, kb);
+        } else {
+            led_strip_set_pixel(s_led_strip, led, cur_r, cur_g, cur_b);
+        }
+    }
+
+    /* Board C BTN_FN → LED6 (index 5): bright white when pressed, current octave when idle */
+    led_strip_set_pixel(s_led_strip, LED_BTN_FN,
+        s_btn_fn_pressed ? 200 : cur_r,
+        s_btn_fn_pressed ? 200 : cur_g,
+        s_btn_fn_pressed ? 200 : cur_b);
+
+    /* Board C BTN_C_HIGH → LED7 (index 6): locks octave at press time */
+    if (s_btn_c_high_pressed) {
+        uint8_t lr, lg, lb;
+        octave_to_rgb(s_btn_c_high_octave, &lr, &lg, &lb);
+        led_strip_set_pixel(s_led_strip, LED_BTN_C_HIGH, lr, lg, lb);
     } else {
+        led_strip_set_pixel(s_led_strip, LED_BTN_C_HIGH, cur_r, cur_g, cur_b);
+    }
+
+    led_strip_refresh(s_led_strip);
+    ets_delay_us(300);  /* WS2812B-2020 reset > 280 us */
+    if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+}
+
+/* ── Keyboard callback ────────────────────────── */
+static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data)
+{
+    int idx = (int)note - 60;  /* C4=60 → index 0, B4=71 → index 11 */
+    if (idx < 0 || idx >= NUM_KEYS) return;
+
+    if (on) {
+        s_key_octave[idx] = s_synth_state.current_octave;
+        ESP_LOGI(TAG, "Note ON:  %d  vel %d  oct=%d", note, velocity,
+                 s_synth_state.current_octave);
+    } else {
+        s_key_octave[idx] = -99;  /* off */
         ESP_LOGI(TAG, "Note OFF: %d", note);
     }
+    led_refresh();
 }
 
 /* ================================================================ */
@@ -680,35 +788,10 @@ static void i2c_status_update_task(void *pvParameters) {
 }
 
 /* ================================================================ */
-/*  LED strip octave colour helper                                  */
-/*  Maps octave -1…+3 to a blue‑to‑red gradient across all 14 LEDs.*/
+/*  LED strip refresh — called by key handler + octave poll         */
+/*  LEDs 0‑11: per-key colour (locked at press-time octave)         */
+/*  LEDs 12‑13: always show current octave (for new keys)           */
 /* ================================================================ */
-static void led_set_octave_color(int8_t octave)
-{
-    if (s_led_strip == NULL) return;
-
-    /* Blue(-1) → Green(0) → Yellow(+1) → Orange(+2) → Red(+3) */
-    static const struct { uint8_t r, g, b; } oct_colors[] = {
-        {  0,  30, 120 },   /* -1: deep blue   */
-        {  0, 100,   0 },   /*  0: green        */
-        { 120, 120,   0 },   /* +1: yellow       */
-        { 150,  50,   0 },   /* +2: orange       */
-        { 150,   0,   0 },   /* +3: red          */
-    };
-
-    int idx = octave + 1;  /* shift -1…+3 → 0…4 */
-    if (idx < 0) idx = 0;
-    if (idx > 4) idx = 4;
-
-    uint8_t r = oct_colors[idx].r;
-    uint8_t g = oct_colors[idx].g;
-    uint8_t b = oct_colors[idx].b;
-
-    for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
-        led_strip_set_pixel(s_led_strip, i, r, g, b);
-    }
-    led_strip_refresh(s_led_strip);
-}
 
 /* ================================================================ */
 /*  Octave poll task — watches for Board B knob changes             */
@@ -718,13 +801,13 @@ static void synth_octave_poll_task(void *pvParameters)
     (void)pvParameters;
     ESP_LOGI(TAG, "Octave poll task started (50 ms interval)");
 
-    /* Set initial LED colour to octave 0 (green) */
-    led_set_octave_color(0);
+    /* Init per‑key state and set initial LED colours */
+    for (int i = 0; i < NUM_KEYS; i++) s_key_octave[i] = -99;
+    led_refresh();
 
     for (;;) {
-        if (synth_state_poll_octave(&s_synth_state)) {
-            led_set_octave_color(s_synth_state.current_octave);
-        }
+        synth_state_poll_octave(&s_synth_state);
+        led_refresh();
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 }

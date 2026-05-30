@@ -14,6 +14,7 @@
 
 #include "sound_comm.h"
 #include "i2c_protocol.h"
+#include "synth_state.h"
 #include "pin_config_a.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
@@ -227,6 +228,29 @@ static void sound_comm_rx_task(void *pvParameters)
                     /* Explicit status response: [CMD_REQ_STATUS, cpu_load, underrun] */
                     s_board_c_cpu_load = buf[1];
                     s_board_c_underrun = buf[2];
+                } else if (cmd == CMD_BTN_EVENT && data_idx >= 3) {
+                    /* Board C button event: [CMD_BTN_EVENT, btn_id, state]
+                     * btn_id: 0=C_HIGH, 1=FN, 2=AUX1, 3=AUX2, 4=AUX3
+                     * state: 0=released, 1=pressed */
+                    extern bool s_btn_fn_pressed;
+                    extern bool s_btn_c_high_pressed;
+                    extern int8_t s_btn_c_high_octave;
+                    extern synth_state_t s_synth_state;
+                    uint8_t btn_id = buf[1];
+                    bool    pressed = (buf[2] != 0);
+                    ESP_LOGI(TAG, "BTN_EVENT id=%d state=%d", btn_id, pressed);
+                    if (btn_id == 0) {
+                        /* Capture octave only on rising edge (release→press),
+                         * not on periodic re-sends. */
+                        if (pressed && !s_btn_c_high_pressed) {
+                            s_btn_c_high_octave = s_synth_state.current_octave;
+                        }
+                        s_btn_c_high_pressed = pressed;
+                    }
+                    else if (btn_id == 1) s_btn_fn_pressed     = pressed;
+                    /* Trigger LED refresh from synthesizer_app */
+                    extern void led_refresh(void);
+                    led_refresh();
                 }
             } else {
                 ESP_LOGW(TAG, "RX checksum mismatch: calc=0x%02X got=0x%02X", calc, b);
