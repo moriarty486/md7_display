@@ -38,6 +38,11 @@ static int64_t s_last_pong_us = 0;
 static int8_t s_current_octave = 0;
 static bool   s_octave_updated = false;
 
+/* ── Motor angle cache (Phase 1.2) ────────────────── */
+static float  s_m0_angle_deg = 0.0f;
+static float  s_m1_angle_deg = 0.0f;
+static bool   s_angles_updated = false;
+
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
                                        size_t data_len)
@@ -147,10 +152,20 @@ static void motor_comm_rx_task(void *pvParameters)
                 cmd = buf[0];
                 if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
-                } else if (cmd == CMD_OCTAVE_SHIFT && data_idx >= 2) {
-                    s_current_octave = (int8_t)buf[1];
-                    s_octave_updated  = true;
-                    ESP_LOGI(TAG, "← Board B octave shift → %d", s_current_octave);
+                } else if (cmd == CMD_MOTOR_STATUS && data_idx >= 6) {
+                    /* Phase 1.2: unified periodic packet from Board B
+                     * [CMD, m0_hi, m0_lo, m1_hi, m1_lo, octave] */
+                    uint16_t a0 = ((uint16_t)buf[1] << 8) | buf[2];
+                    uint16_t a1 = ((uint16_t)buf[3] << 8) | buf[4];
+                    int8_t   oct = (int8_t)buf[5];
+                    s_m0_angle_deg = (float)a0 / 100.0f;
+                    s_m1_angle_deg = (float)a1 / 100.0f;
+                    s_angles_updated = true;
+                    if (oct != s_current_octave) {
+                        s_current_octave = oct;
+                        s_octave_updated = true;
+                        ESP_LOGI(TAG, "← Board B octave → %d", oct);
+                    }
                 }
             }
             state = RXS_SYNC;
@@ -232,13 +247,18 @@ esp_err_t motor_comm_set_torque(uint8_t motor_idx, int8_t torque_signed)
 
 esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t angle_deg)
 {
-    /* Payload: motor(1) + angle_hi(1) + angle_lo(1)             */
     uint8_t data[3] = {
         motor_idx,
         (uint8_t)(angle_deg >> 8),
         (uint8_t)(angle_deg & 0xFF)
     };
     return motor_comm_send_frame(CMD_SET_MOTOR_ANGLE, data, sizeof(data));
+}
+
+esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode)
+{
+    uint8_t data[2] = { motor_idx, (uint8_t)mode };
+    return motor_comm_send_frame(CMD_SET_MOTOR_MODE, data, sizeof(data));
 }
 
 esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg)
@@ -297,6 +317,25 @@ bool motor_comm_poll_octave(int8_t *out_octave)
     if (s_octave_updated) {
         s_octave_updated = false;
         if (out_octave) *out_octave = s_current_octave;
+        return true;
+    }
+    return false;
+}
+
+/* ── Motor angle getters (Phase 1.2) ─────────────── */
+
+esp_err_t motor_comm_request_angles(void)
+{
+    /* Send CMD_READ_BOTH_ANGLES (0x15) — no payload */
+    return motor_comm_send_frame(CMD_READ_BOTH_ANGLES, NULL, 0);
+}
+
+bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)
+{
+    if (s_angles_updated) {
+        s_angles_updated = false;
+        if (m0_deg) *m0_deg = s_m0_angle_deg;
+        if (m1_deg) *m1_deg = s_m1_angle_deg;
         return true;
     }
     return false;

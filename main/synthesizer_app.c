@@ -25,7 +25,6 @@
 #include "ui_components.h"
 #include "ui_main_screen.h"
 #include "ui_src/include/ui_main_big_screen.h"
-#include "ui_synth_panel.h"
 #include "screen_capture.h"
 
 /* ESP-IDF */
@@ -35,6 +34,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -73,8 +73,42 @@ static int8_t s_key_octave[NUM_KEYS];  /* octave at press time, or -99 = off */
 static lv_obj_t *s_status_bar = NULL;
 static lv_obj_t *s_battery_label = NULL;
 
+/* ── Free Play mode overlay (Phase 1.2) ─────────── */
+static lv_obj_t *s_fp_engine_label = NULL;
+static lv_obj_t *s_fp_octave_label = NULL;
+static lv_obj_t *s_fp_pitch_label  = NULL;
+static int8_t   s_last_sound_fx    = -1;   /* for engine change detection */
+
 /* ── Global synthesis state ────────────────────── */
 synth_state_t s_synth_state;
+
+/* ── Mode & page state (Phase 0.3) ─────────────── */
+static synth_mode_t     s_current_mode = SYNTH_MODE_FREE_PLAY;
+static synth_mode_t     s_prev_mode    = SYNTH_MODE_FREE_PLAY; /* for settings exit */
+static lv_obj_t        *s_page_objs[PAGE_COUNT] = { NULL };
+static synthesizer_page_t s_current_page = PAGE_MAIN;
+
+/* ── Fn key state for mode switching ───────────── */
+static bool     s_fn_long_press_pending = false;
+static uint32_t s_fn_press_start_ms     = 0;
+#define FN_LONG_PRESS_MS   800   /* hold duration for settings toggle */
+#define FN_COOLDOWN_MS     300   /* debounce after mode switch */
+static uint32_t s_mode_switch_cooldown_ms = 0;
+
+/* ── Settings navigation state ─────────────────── */
+static int      s_settings_cursor = 0;
+static bool     s_settings_editing = false;  /* true = editing a value */
+#define SETTINGS_ITEM_COUNT  6
+static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
+    "Bluetooth", "Brightness", "Volume", "MIDI Out",
+    "Cal: Zero Point", "Cal: Initial Point"
+};
+static lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT] = { NULL };
+static lv_obj_t *s_settings_title = NULL;
+
+/* ── Settings values (0-127 range for UART params) ── */
+static uint8_t s_setting_volume    = 100;  /* 0-127, synced from synth_state */
+static uint8_t s_setting_brightness = 80;  /* 0-127, local display brightness */
 
 /* ── Forward declarations ────────────────────────── */
 static void lcd_hw_reset(void);
@@ -83,7 +117,6 @@ static void spi_init(void);
 static void lcd_raw_init(void);
 static void lcd_cmd(uint8_t cmd);
 static void lcd_data(uint8_t data);
-static void lcd_data_buf(const uint8_t *buf, size_t len);
 static void spi_pre_transfer_cb(spi_transaction_t *t);
 static void nv3007_send_cmd(lv_display_t *disp, const uint8_t *cmd,
                             size_t cmd_size, const uint8_t *param,
@@ -99,6 +132,14 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 static void bat_level_handler(int mv, int percent, void *user_data);
 static void i2c_status_update_task(void *pvParameters);
 static void synth_octave_poll_task(void *pvParameters);
+
+/* Phase 0.3 forward declarations */
+static void fn_key_state_update(bool pressed);
+static void settings_nav_up(void);
+static void settings_nav_down(void);
+static void settings_nav_select(void);
+static void settings_refresh_ui(void);
+static void fn_key_poll(void);
 
 /* ================================================================ */
 /*  Power supply pin initialization  (from lvgl.c)                  */
@@ -622,17 +663,99 @@ static void screen_capture_timer_cb(lv_timer_t *t) {
 static void create_ui(lv_display_t *disp) {
     (void)disp;
 
-    /* Synth panel from Figma MD-1 design */
+    /* Synth panel from Figma MD-1 design (PAGE_MAIN) */
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(scr, 0, 0);
-    ui_synth_panel_create(lv_scr_act());
 
-    /* One-shot screen capture after 3 seconds */
-    static lv_timer_t *cap_timer = NULL;
-    cap_timer = lv_timer_create(screen_capture_timer_cb, 3000, NULL);
-    (void)cap_timer;
+    /* PAGE_MAIN — synth panel (default visible) */
+    s_page_objs[PAGE_MAIN] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_MAIN], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_MAIN], 0, 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MAIN], LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_MAIN], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_MAIN], 0, 0);
+
+    /* Phase 1.2: Free Play dynamic overlay (no old Figma UI) */
+    s_fp_engine_label = lv_label_create(s_page_objs[PAGE_MAIN]);
+    lv_label_set_text(s_fp_engine_label, "Engine: --");
+    lv_obj_set_style_text_color(s_fp_engine_label, lv_color_hex(0x00FF88), 0);
+    lv_obj_set_pos(s_fp_engine_label, 4, 4);
+
+    s_fp_octave_label = lv_label_create(s_page_objs[PAGE_MAIN]);
+    lv_label_set_text(s_fp_octave_label, "Oct: 0");
+    lv_obj_set_style_text_color(s_fp_octave_label, lv_color_hex(0x8888FF), 0);
+    lv_obj_set_pos(s_fp_octave_label, 4, LCD_V_RES - 18);
+
+    s_fp_pitch_label = lv_label_create(s_page_objs[PAGE_MAIN]);
+    lv_label_set_text(s_fp_pitch_label, "Bend: --");
+    lv_obj_set_style_text_color(s_fp_pitch_label, lv_color_hex(0xFFAA00), 0);
+    lv_obj_set_pos(s_fp_pitch_label, LCD_H_RES - 120, LCD_V_RES - 18);
+
+    /* PAGE_EFFECTS — effects config page (placeholder) */
+    s_page_objs[PAGE_EFFECTS] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_EFFECTS], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_EFFECTS], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_EFFECTS], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_EFFECTS], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_EFFECTS], 0, 0);
+    lv_obj_add_flag(s_page_objs[PAGE_EFFECTS], LV_OBJ_FLAG_HIDDEN);
+    {
+        lv_obj_t *label = lv_label_create(s_page_objs[PAGE_EFFECTS]);
+        lv_label_set_text(label, "Effects");
+        lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_center(label);
+    }
+
+    /* PAGE_MOTOR_ASSIGN — motor assignment page (placeholder) */
+    s_page_objs[PAGE_MOTOR_ASSIGN] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_MOTOR_ASSIGN], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_MOTOR_ASSIGN], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_MOTOR_ASSIGN], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MOTOR_ASSIGN], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_MOTOR_ASSIGN], 0, 0);
+    lv_obj_add_flag(s_page_objs[PAGE_MOTOR_ASSIGN], LV_OBJ_FLAG_HIDDEN);
+    {
+        lv_obj_t *label = lv_label_create(s_page_objs[PAGE_MOTOR_ASSIGN]);
+        lv_label_set_text(label, "Motor Assign");
+        lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_center(label);
+    }
+
+    /* PAGE_SETTINGS — scrollable settings list (Phase 1.1) */
+    s_page_objs[PAGE_SETTINGS] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_SETTINGS], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_SETTINGS], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_SETTINGS], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_SETTINGS], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_SETTINGS], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_SETTINGS], 4, 0);
+    lv_obj_add_flag(s_page_objs[PAGE_SETTINGS], LV_OBJ_FLAG_HIDDEN);
+    {
+        /* Title bar */
+        s_settings_title = lv_label_create(s_page_objs[PAGE_SETTINGS]);
+        lv_label_set_text(s_settings_title, "SETTINGS    Fn:exit  C:select");
+        lv_obj_set_style_text_color(s_settings_title, lv_color_hex(0x888888), 0);
+        lv_obj_set_pos(s_settings_title, 4, 2);
+
+        /* 6 scrollable item labels */
+        for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
+            s_settings_labels[i] = lv_label_create(s_page_objs[PAGE_SETTINGS]);
+            char buf[128];
+            snprintf(buf, sizeof(buf), "  %s", s_settings_names[i]);
+            lv_label_set_text(s_settings_labels[i], buf);
+            lv_obj_set_style_text_color(s_settings_labels[i], lv_color_hex(0xAAAAAA), 0);
+            lv_obj_set_pos(s_settings_labels[i], 4, 22 + i * 24);
+        }
+    }
+
+    s_current_page = PAGE_MAIN;
+
+    /* One-shot screen capture after 3 seconds — disabled for now */
+    // static lv_timer_t *cap_timer = NULL;
+    // cap_timer = lv_timer_create(screen_capture_timer_cb, 3000, NULL);
+    // (void)cap_timer;
 }
 
 /* ================================================================ */
@@ -732,9 +855,28 @@ void led_refresh(void)
 /* ── Keyboard callback ────────────────────────── */
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data)
 {
+    (void)velocity;
+    (void)user_data;
+
     int idx = (int)note - 60;  /* C4=60 → index 0, B4=71 → index 11 */
     if (idx < 0 || idx >= NUM_KEYS) return;
 
+    /* ── Settings navigation: A/B keys (Board A) + C_HIGH (Board C) ── */
+    if (s_current_mode == SYNTH_MODE_SETTINGS && on) {
+        switch (idx) {
+        case 9:  /* A  → Up */
+            settings_nav_up();
+            return;
+        case 11: /* B  → Down */
+            settings_nav_down();
+            return;
+        default:
+            break;  /* other keys ignored in settings */
+        }
+        return;
+    }
+
+    /* ── Normal note handling ──────────────────── */
     if (on) {
         s_key_octave[idx] = s_synth_state.current_octave;
         ESP_LOGI(TAG, "Note ON:  %d  vel %d  oct=%d", note, velocity,
@@ -746,8 +888,311 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     led_refresh();
 }
 
-/* ================================================================ */
-/*  Battery callback  (runs in battery monitor task)                */
+/* ── Fn key poll: called from octave poll task ──────── */
+static void fn_key_poll(void) {
+    static bool s_prev_fn = false;
+    static bool s_prev_c_high = false;
+    uint32_t now_ms = esp_timer_get_time() / 1000;
+
+    /* Edge-triggered: press / release */
+    if (s_btn_fn_pressed != s_prev_fn) {
+        s_prev_fn = s_btn_fn_pressed;
+        fn_key_state_update(s_btn_fn_pressed);
+    }
+
+    /* C_HIGH button (Board C): SELECT in settings mode */
+    if (s_btn_c_high_pressed != s_prev_c_high) {
+        s_prev_c_high = s_btn_c_high_pressed;
+        if (s_btn_c_high_pressed && s_current_mode == SYNTH_MODE_SETTINGS) {
+            settings_nav_select();
+        }
+    }
+
+    /* Level-triggered: fire long-press immediately when threshold
+     * is crossed while the key is STILL HELD, not waiting for release. */
+    if (s_btn_fn_pressed && s_fn_long_press_pending) {
+        uint32_t held_ms = now_ms - s_fn_press_start_ms;
+        if (held_ms >= FN_LONG_PRESS_MS) {
+            /* Fire the long-press action once */
+            s_fn_long_press_pending = false;
+            if (s_current_mode == SYNTH_MODE_SETTINGS) {
+                synthesizer_app_set_mode(s_prev_mode);
+                ESP_LOGI(TAG, "Fn LONG HOLD → exit Settings → %s",
+                         synthesizer_app_mode_name(s_current_mode));
+            } else {
+                synthesizer_app_set_mode(SYNTH_MODE_SETTINGS);
+                ESP_LOGI(TAG, "Fn LONG HOLD → enter Settings");
+            }
+        }
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════
+ *  Mode management (Phase 0.3)
+ * ═══════════════════════════════════════════════════════════ */
+
+synth_mode_t synthesizer_app_get_mode(void) {
+    return s_current_mode;
+}
+
+const char *synthesizer_app_mode_name(synth_mode_t mode) {
+    switch (mode) {
+    case SYNTH_MODE_FREE_PLAY: return "Free Play";
+    case SYNTH_MODE_CHORD:     return "Chord";
+    case SYNTH_MODE_LOOPER:    return "Looper";
+    case SYNTH_MODE_BEAT:      return "Beat";
+    case SYNTH_MODE_SETTINGS:  return "Settings";
+    default:                   return "Unknown";
+    }
+}
+
+void synthesizer_app_set_mode(synth_mode_t mode) {
+    if (mode == s_current_mode) return;
+    if (mode >= SYNTH_MODE_COUNT) return;
+
+    /* Save settings on exit */
+    if (s_current_mode == SYNTH_MODE_SETTINGS) {
+        s_settings_editing = false;
+        synth_state_save_presets(&s_synth_state);
+    }
+
+    ESP_LOGI(TAG, "Mode switch: %s → %s",
+             synthesizer_app_mode_name(s_current_mode),
+             synthesizer_app_mode_name(mode));
+
+    s_prev_mode = s_current_mode;
+    s_current_mode = mode;
+    s_mode_switch_cooldown_ms = esp_timer_get_time() / 1000;
+
+    switch (mode) {
+    case SYNTH_MODE_FREE_PLAY:
+        synthesizer_app_show_page(PAGE_MAIN);
+        /* Motor 1: DETENT mode for engine selection (no free-spin) */
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        break;
+    case SYNTH_MODE_CHORD:
+        synthesizer_app_show_page(PAGE_MAIN);  /* reuse main; chord engine runs on Board C */
+        break;
+    case SYNTH_MODE_LOOPER:
+        synthesizer_app_show_page(PAGE_MAIN);  /* looper display is mode-dependent overlay */
+        break;
+    case SYNTH_MODE_BEAT:
+        synthesizer_app_show_page(PAGE_MAIN);  /* beat grid is mode-dependent overlay */
+        break;
+    case SYNTH_MODE_SETTINGS:
+        s_settings_cursor = 0;
+        s_settings_editing = false;
+        s_setting_volume = s_synth_state.master_volume; /* sync from synth state */
+        synthesizer_app_show_page(PAGE_SETTINGS);
+        settings_refresh_ui();
+        break;
+    default:
+        break;
+    }
+}
+
+/* ── Settings UI refresh ──────────────────────────── */
+static void settings_refresh_ui(void) {
+    if (s_current_mode != SYNTH_MODE_SETTINGS) return;
+    if (!lvgl_port_lock(0)) return;
+
+    for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
+        if (s_settings_labels[i] == NULL) continue;
+
+        char val_buf[16];
+        const char *val_str = "";
+
+        switch (i) {
+        case 0: val_str = "---"; break;           /* Bluetooth */
+        case 1: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness);
+                val_str = val_buf; break;          /* Brightness */
+        case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_volume * 100 / 127);
+                val_str = val_buf; break;          /* Volume */
+        case 3: val_str = "---"; break;           /* MIDI Out */
+        case 4: val_str = "Set"; break;           /* Cal Zero */
+        case 5: val_str = "Set"; break;           /* Cal Init */
+        }
+
+        const char *edit_marker = "";
+        if (s_settings_editing && i == s_settings_cursor) {
+            edit_marker = " <EDIT>";
+        }
+
+        /* Use LVGL format helper to avoid GCC snprintf truncation warning */
+        lv_label_set_text_fmt(s_settings_labels[i],
+                 "%c%s: %s%s",
+                 (i == s_settings_cursor) ? '>' : ' ',
+                 s_settings_names[i],
+                 val_str,
+                 edit_marker);
+
+        /* Highlight selected */
+        if (i == s_settings_cursor) {
+            lv_obj_set_style_text_color(s_settings_labels[i],
+                lv_color_hex(0x00FF88), 0);
+        } else {
+            lv_obj_set_style_text_color(s_settings_labels[i],
+                lv_color_hex(0xAAAAAA), 0);
+        }
+    }
+    lvgl_port_unlock();
+}
+
+/* ── Settings navigation: A/B keys + C_HIGH (Board C) ── */
+static void settings_nav_up(void) {
+    if (s_current_mode != SYNTH_MODE_SETTINGS) return;
+
+    if (s_settings_editing) {
+        /* Editing: A = increase value */
+        if (s_settings_cursor == 2) { /* Volume */
+            if (s_setting_volume < 127) s_setting_volume += 8;
+            if (s_setting_volume > 127) s_setting_volume = 127;
+            synth_state_set_master_volume(&s_synth_state, s_setting_volume);
+            ESP_LOGI(TAG, "Settings: Volume ↑ %d%%", s_setting_volume * 100 / 127);
+        }
+    } else {
+        /* Navigating */
+        if (s_settings_cursor > 0) s_settings_cursor--;
+    }
+    settings_refresh_ui();
+}
+
+static void settings_nav_down(void) {
+    if (s_current_mode != SYNTH_MODE_SETTINGS) return;
+
+    if (s_settings_editing) {
+        /* Editing: B = decrease value */
+        if (s_settings_cursor == 2) { /* Volume */
+            if (s_setting_volume > 0) {
+                s_setting_volume = (s_setting_volume >= 8) ? s_setting_volume - 8 : 0;
+            }
+            synth_state_set_master_volume(&s_synth_state, s_setting_volume);
+            ESP_LOGI(TAG, "Settings: Volume ↓ %d%%", s_setting_volume * 100 / 127);
+        }
+    } else {
+        /* Navigating */
+        if (s_settings_cursor < SETTINGS_ITEM_COUNT - 1) s_settings_cursor++;
+    }
+    settings_refresh_ui();
+}
+
+static void settings_nav_select(void) {
+    if (s_current_mode != SYNTH_MODE_SETTINGS) return;
+
+    /* Toggle edit mode for Volume item */
+    if (s_settings_cursor == 2) {
+        s_settings_editing = !s_settings_editing;
+        if (!s_settings_editing) {
+            /* Save volume to NVS when exiting edit mode */
+            synth_state_save_presets(&s_synth_state);
+        }
+        ESP_LOGI(TAG, "Settings: Volume edit %s",
+                 s_settings_editing ? "ON" : "OFF (saved)");
+    } else {
+        /* Other items: log placeholder */
+        ESP_LOGI(TAG, "Settings: SELECT '%s' (not yet implemented)",
+                 s_settings_names[s_settings_cursor]);
+    }
+    settings_refresh_ui();
+}
+
+/* ── Fn key state tracking ────────────────────────
+ *  Called on press AND release edges by fn_key_poll().
+ *  Long-press is handled by the level-triggered timer
+ *  in fn_key_poll() itself — this function only handles
+ *  the short-press (mode cycle) on release.            */
+static void fn_key_state_update(bool pressed) {
+    uint32_t now_ms = esp_timer_get_time() / 1000;
+
+    /* Cooldown: ignore Fn key for a short window after mode switch */
+    if ((now_ms - s_mode_switch_cooldown_ms) < FN_COOLDOWN_MS) {
+        return;
+    }
+
+    if (pressed) {
+        /* Fn pressed — start long-press timer */
+        if (!s_fn_long_press_pending) {
+            s_fn_press_start_ms = now_ms;
+            s_fn_long_press_pending = true;
+            ESP_LOGI(TAG, "Fn key DOWN — waiting %d ms for long-press",
+                     FN_LONG_PRESS_MS);
+        }
+    } else {
+        /* Fn released — if still pending, it was a short press */
+        if (s_fn_long_press_pending) {
+            s_fn_long_press_pending = false;
+            uint32_t held_ms = now_ms - s_fn_press_start_ms;
+
+            if (held_ms < FN_LONG_PRESS_MS) {
+                /* Short press: cycle through play modes (skip Settings) */
+                synth_mode_t next = s_current_mode;
+                do {
+                    next = (synth_mode_t)((int)next + 1);
+                    if (next >= SYNTH_MODE_SETTINGS) next = SYNTH_MODE_FREE_PLAY;
+                } while (next == SYNTH_MODE_SETTINGS);
+                synthesizer_app_set_mode(next);
+                ESP_LOGI(TAG, "Fn SHORT press → cycle to %s",
+                         synthesizer_app_mode_name(s_current_mode));
+            }
+            /* Long-press was already handled by the level-triggered
+             * timer in fn_key_poll() — nothing to do here. */
+        }
+    }
+}
+
+/* ── Sound engine names for display ────────────── */
+static const char *s_sound_fx_names[] = {
+    "Saw", "Sine", "Triangle", "Square", "E.Piano", "Bell",
+    "Piano", "Strings", "Juno Poly", "Flute", "Brass", "Ocean Pad",
+    "Clarinet", "Wurli", "Vox Ahh", "Vibraphone", "Acoustic",
+    "Harp", "Humming", "Robbo", "Shutter", "SawSquare",
+    "Organ Jazz", "Organ Full", "Organ Soft"
+};
+#define NUM_SOUND_FX  25
+
+static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
+{
+    /* ── Disk 1 (Right): Sound engine swap ─────────
+     *  Each ~30° of rotation = next sound engine.
+     *  Map 0-360° → engine index 0-24.                */
+    int engine_idx = (int)(m1_deg / (360.0f / (float)NUM_SOUND_FX));
+    if (engine_idx < 0) engine_idx = 0;
+    if (engine_idx >= NUM_SOUND_FX) engine_idx = NUM_SOUND_FX - 1;
+
+    if (engine_idx != s_last_sound_fx) {
+        s_last_sound_fx = engine_idx;
+        sound_comm_send(CMD_SET_SOUND_FX, (const uint8_t *)&engine_idx, 1);
+        ESP_LOGI(TAG, "FreePlay: engine → %s (fx_id=%d)",
+                 s_sound_fx_names[engine_idx], engine_idx);
+    }
+
+    /* ── Update display ──────────────────────────── */
+    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (s_fp_engine_label) {
+            char ebuf[32];
+            snprintf(ebuf, sizeof(ebuf), "%s", s_sound_fx_names[engine_idx]);
+            lv_label_set_text(s_fp_engine_label, ebuf);
+        }
+        if (s_fp_octave_label) {
+            char obuf[16];
+            snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+            lv_label_set_text(s_fp_octave_label, obuf);
+        }
+        if (s_fp_pitch_label) {
+            /* Pitch bend: deviation from region center, shortest path */
+            float region_center = (float)(octave - 1) * 72.0f;
+            if (region_center < 0.0f) region_center += 360.0f;
+            float diff = m0_deg - region_center;
+            if (diff > 180.0f) diff -= 360.0f;
+            if (diff < -180.0f) diff += 360.0f;
+            int bend_cents = (int)(diff * 100.0f / 36.0f); /* ±100 cents at edge */
+            char pbuf[16];
+            snprintf(pbuf, sizeof(pbuf), "Bend: %+d", bend_cents);
+            lv_label_set_text(s_fp_pitch_label, pbuf);
+        }
+        lvgl_port_unlock();
+    }
+}
 /* ================================================================ */
 static void bat_level_handler(int mv, int percent, void *user_data) {
     (void)user_data;
@@ -805,10 +1250,21 @@ static void synth_octave_poll_task(void *pvParameters)
     for (int i = 0; i < NUM_KEYS; i++) s_key_octave[i] = -99;
     led_refresh();
 
+    bool led_dirty = false;
+
     for (;;) {
-        synth_state_poll_octave(&s_synth_state);
-        led_refresh();
-        vTaskDelay(pdMS_TO_TICKS(50));
+        bool oct_changed = synth_state_poll_octave(&s_synth_state);
+        fn_key_poll();
+        if (oct_changed) led_dirty = true;
+        if (led_dirty) { led_refresh(); led_dirty = false; }
+
+        /* Poll for angle response from Board B (proactive CMD_MOTOR_STATUS every 80ms) */
+        float m0_deg, m1_deg;
+        if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
+            freeplay_update(m0_deg, m1_deg, s_synth_state.current_octave);
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
@@ -816,9 +1272,27 @@ static void synth_octave_poll_task(void *pvParameters)
 /*  Public API                                                      */
 /* ================================================================ */
 void synthesizer_app_show_page(synthesizer_page_t page) {
-    ESP_LOGI(TAG, "show_page: %d", (int)page);
-    /* TODO: implement page switching */
-    (void)page;
+    ESP_LOGI(TAG, "show_page: %d (%s)", (int)page,
+             page == PAGE_MAIN ? "Main" :
+             page == PAGE_EFFECTS ? "Effects" :
+             page == PAGE_MOTOR_ASSIGN ? "MotorAssign" :
+             page == PAGE_SETTINGS ? "Settings" : "?");
+
+    if (page >= PAGE_COUNT) return;
+    s_current_page = page;
+
+    /* Hide all pages, show selected one */
+    if (lvgl_port_lock(0)) {
+        for (int i = 0; i < PAGE_COUNT; i++) {
+            if (s_page_objs[i] != NULL) {
+                lv_obj_add_flag(s_page_objs[i], LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+        if (s_page_objs[page] != NULL) {
+            lv_obj_remove_flag(s_page_objs[page], LV_OBJ_FLAG_HIDDEN);
+        }
+        lvgl_port_unlock();
+    }
 }
 
 void synthesizer_app_run(void) {
@@ -883,6 +1357,11 @@ esp_err_t synthesizer_app_init(void) {
         lvgl_port_unlock();
     }
 
+    /* 4b. Start octave poll task IMMEDIATELY after LVGL —
+     *     before any I2C/UART/NVS init that might crash.  */
+    xTaskCreate(synth_octave_poll_task, "octave_poll", 8192, NULL, 4, NULL);
+    ESP_LOGI(TAG, "Octave poll task created (stack 8K, priority 4)");
+
     /* 5. I²C master */
     ret = i2c_master_init(I2C_MASTER_PORT, PIN_I2C_MASTER_SDA, PIN_I2C_MASTER_SCL,
                           I2C_MASTER_FREQ_HZ);
@@ -922,6 +1401,11 @@ esp_err_t synthesizer_app_init(void) {
         ESP_LOGE(TAG, "Motor comm init failed: %s", esp_err_to_name(ret));
     }
 
+    /* Set motor modes: M0=detent knob, M1=detent (not free-spin) */
+    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+    ESP_LOGI(TAG, "Motor modes: M0=DETENT, M1=DETENT");
+
     /* 10. Connection monitor (UART→B, I²C→C) */
     ret = i2c_connection_monitor_init();
     if (ret != ESP_OK) {
@@ -931,10 +1415,23 @@ esp_err_t synthesizer_app_init(void) {
     /* 11. Start connection status UI update task */
     xTaskCreate(i2c_status_update_task, "i2c_status_ui", 4096, NULL, 3, NULL);
 
-    /* 12. Initialise synth state and start octave poll task */
+    /* 12. Initialise NVS flash for preset persistence (Phase 0.4) */
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES ||
+        nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS flash needs erase — erasing...");
+        nvs_err = nvs_flash_erase();
+        if (nvs_err == ESP_OK) nvs_err = nvs_flash_init();
+    }
+    if (nvs_err != ESP_OK) {
+        ESP_LOGW(TAG, "NVS init: %s (presets use defaults)", esp_err_to_name(nvs_err));
+    } else {
+        ESP_LOGI(TAG, "NVS flash initialised");
+    }
+
+    /* 14. Initialise synth state */
     synth_state_init(&s_synth_state);
-    xTaskCreate(synth_octave_poll_task, "octave_poll", 4096, NULL, 4, NULL);
-    ESP_LOGI(TAG, "Synth state initialised, octave poll task started");
+    ESP_LOGI(TAG, "Synth state initialised");
 
     ESP_LOGI(TAG, "========================================");
     ESP_LOGI(TAG, "  Synthesizer app initialised OK");

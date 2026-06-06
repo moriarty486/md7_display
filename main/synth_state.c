@@ -4,9 +4,25 @@
 #include "synth_state.h"
 #include "i2c_protocol.h"
 #include "esp_log.h"
+#include "nvs_flash.h"
+#include "nvs.h"
 #include <string.h>
 
 static const char *TAG = "SYNTH_STATE";
+
+/* ── NVS namespace ─────────────────────────────── */
+#define NVS_NAMESPACE       "synth"
+#define NVS_KEY_PRESET      "cur_preset"
+#define NVS_KEY_VOLUME      "volume"
+#define NVS_KEY_OCTAVE      "octave"
+#define NVS_KEY_MUTED       "muted"
+
+/* Per-preset effect keys: "p0_rev", "p0_cho", "p0_dly", "p0_cut", "p0_res" */
+#define NVS_KEY_FMT_REV     "p%u_rev"
+#define NVS_KEY_FMT_CHO     "p%u_cho"
+#define NVS_KEY_FMT_DLY     "p%u_dly"
+#define NVS_KEY_FMT_CUT     "p%u_cut"
+#define NVS_KEY_FMT_RES     "p%u_res"
 
 /* ── Default presets ───────────────────────────── */
 static const synth_preset_t default_presets[8] = {
@@ -47,18 +63,115 @@ void synth_state_init(synth_state_t *st) {
     st->motor_estop    = false;
     st->current_octave = 0;
     ESP_LOGI(TAG, "Synth state initialised (8 presets, octave=0)");
+
+    /* Load persisted presets from NVS (overwrites defaults if found) */
+    synth_state_load_presets(st);
 }
 
 void synth_state_load_presets(synth_state_t *st) {
-    /* TODO Phase 3: load from NVS */
-    (void)st;
-    ESP_LOGI(TAG, "Presets loaded (defaults, NVS stubbed)");
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGI(TAG, "NVS not found — using defaults (first boot)");
+        return;
+    }
+
+    /* ── Global settings ────────────────────────── */
+    uint8_t val_u8;
+    err = nvs_get_u8(handle, NVS_KEY_PRESET, &val_u8);
+    if (err == ESP_OK && val_u8 < 8) {
+        st->current_preset = val_u8;
+    }
+
+    err = nvs_get_u8(handle, NVS_KEY_VOLUME, &val_u8);
+    if (err == ESP_OK) {
+        st->master_volume = val_u8;
+    }
+
+    int8_t val_s8;
+    err = nvs_get_i8(handle, NVS_KEY_OCTAVE, &val_s8);
+    if (err == ESP_OK) {
+        st->current_octave = val_s8;
+    }
+
+    uint8_t muted_u8;
+    err = nvs_get_u8(handle, NVS_KEY_MUTED, &muted_u8);
+    if (err == ESP_OK) {
+        st->muted = (muted_u8 != 0);
+    }
+
+    /* ── Per-preset effects ──────────────────────── */
+    for (int p = 0; p < 8; p++) {
+        char key[16];
+        uint8_t v;
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_REV, p);
+        if (nvs_get_u8(handle, key, &v) == ESP_OK) st->presets[p].effects.reverb = v;
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_CHO, p);
+        if (nvs_get_u8(handle, key, &v) == ESP_OK) st->presets[p].effects.chorus = v;
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_DLY, p);
+        if (nvs_get_u8(handle, key, &v) == ESP_OK) st->presets[p].effects.delay = v;
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_CUT, p);
+        if (nvs_get_u8(handle, key, &v) == ESP_OK) st->presets[p].effects.filter_cutoff = v;
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_RES, p);
+        if (nvs_get_u8(handle, key, &v) == ESP_OK) st->presets[p].effects.filter_resonance = v;
+    }
+
+    nvs_close(handle);
+
+    /* Apply loaded preset effects to sound engine */
+    synth_state_recall_preset(st, st->current_preset);
+
+    ESP_LOGI(TAG, "Presets loaded from NVS (preset=%d, vol=%d, oct=%d, muted=%d)",
+             st->current_preset, st->master_volume, st->current_octave, st->muted);
 }
 
 void synth_state_save_presets(const synth_state_t *st) {
-    /* TODO Phase 3: save to NVS */
-    (void)st;
-    ESP_LOGI(TAG, "Presets saved (stubbed)");
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to open NVS for writing: %s", esp_err_to_name(err));
+        return;
+    }
+
+    /* ── Global settings ────────────────────────── */
+    nvs_set_u8(handle, NVS_KEY_PRESET, st->current_preset);
+    nvs_set_u8(handle, NVS_KEY_VOLUME, st->master_volume);
+    nvs_set_i8(handle, NVS_KEY_OCTAVE, st->current_octave);
+    nvs_set_u8(handle, NVS_KEY_MUTED, st->muted ? 1 : 0);
+
+    /* ── Per-preset effects ──────────────────────── */
+    for (int p = 0; p < 8; p++) {
+        char key[16];
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_REV, p);
+        nvs_set_u8(handle, key, st->presets[p].effects.reverb);
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_CHO, p);
+        nvs_set_u8(handle, key, st->presets[p].effects.chorus);
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_DLY, p);
+        nvs_set_u8(handle, key, st->presets[p].effects.delay);
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_CUT, p);
+        nvs_set_u8(handle, key, st->presets[p].effects.filter_cutoff);
+
+        snprintf(key, sizeof(key), NVS_KEY_FMT_RES, p);
+        nvs_set_u8(handle, key, st->presets[p].effects.filter_resonance);
+    }
+
+    err = nvs_commit(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS commit failed: %s", esp_err_to_name(err));
+    }
+    nvs_close(handle);
+
+    ESP_LOGI(TAG, "Presets saved to NVS (preset=%d, vol=%d)",
+             st->current_preset, st->master_volume);
 }
 
 /* ── Keyboard input ────────────────────────────── */

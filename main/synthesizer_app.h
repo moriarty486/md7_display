@@ -7,12 +7,14 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* ── Page Enum ─────────────────────────────────── */
+/* ── Page Enum (LVGL screen containers) ────────── */
 typedef enum {
     PAGE_MAIN = 0,
     PAGE_EFFECTS,
@@ -21,9 +23,29 @@ typedef enum {
     PAGE_COUNT
 } synthesizer_page_t;
 
+/* ── Synth Operating Mode (performance modes) ──── */
+typedef enum {
+    SYNTH_MODE_FREE_PLAY = 0,
+    SYNTH_MODE_CHORD,
+    SYNTH_MODE_LOOPER,
+    SYNTH_MODE_BEAT,
+    SYNTH_MODE_SETTINGS,
+    SYNTH_MODE_COUNT
+} synth_mode_t;
+
+/* ── API ───────────────────────────────────────── */
 esp_err_t synthesizer_app_init(void);
 void synthesizer_app_run(void);
 void synthesizer_app_show_page(synthesizer_page_t page);
+
+/** Switch to a new operating mode (triggers UI + LED + motor changes). */
+void synthesizer_app_set_mode(synth_mode_t mode);
+
+/** Get the current operating mode. */
+synth_mode_t synthesizer_app_get_mode(void);
+
+/** Get a human-readable name for a mode. */
+const char *synthesizer_app_mode_name(synth_mode_t mode);
 
 #ifdef __cplusplus
 }

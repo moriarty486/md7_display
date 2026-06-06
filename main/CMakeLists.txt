@@ -24,4 +24,4 @@ idf_component_register(SRCS "screen_capture.c" "lvgl.c" "ui_synth_panel.c" "i2c_
                        INCLUDE_DIRS "."
                              "ui_src/include"
                              "ui_src/priv_include"
-                        PRIV_REQUIRES driver led_strip esp_timer esp_adc)
+                        PRIV_REQUIRES driver led_strip esp_timer esp_adc nvs_flash)

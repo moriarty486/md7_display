@@ -96,7 +96,7 @@ static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
                             "%02X ", frame[i]);
     }
     if (cmd != CMD_PING) {
-        ESP_LOGI(TAG, "SEND cmd=0x%02X frame[%d]: %s", cmd, (int)pos, hex_buf);
+        ESP_LOGD(TAG, "SEND cmd=0x%02X frame[%d]: %s", cmd, (int)pos, hex_buf);
     }
 
     /* Flush RX buffer to discard any stale bytes before sending */
@@ -207,7 +207,7 @@ static void sound_comm_rx_task(void *pvParameters)
                                         "%02X ", buf[i]);
                 }
                 if (cmd != CMD_PONG) {
-                    ESP_LOGI(TAG, "RX cmd=0x%02X  data[%d]: %s", cmd, data_idx, hex_buf);
+                    ESP_LOGD(TAG, "RX cmd=0x%02X  data[%d]: %s", cmd, data_idx, hex_buf);
                 }
 
                 if (cmd == CMD_ACK_KEYPRESS) {
@@ -238,7 +238,9 @@ static void sound_comm_rx_task(void *pvParameters)
                     extern synth_state_t s_synth_state;
                     uint8_t btn_id = buf[1];
                     bool    pressed = (buf[2] != 0);
-                    ESP_LOGI(TAG, "BTN_EVENT id=%d state=%d", btn_id, pressed);
+                    if (pressed) {
+                        ESP_LOGI(TAG, "BTN_EVENT id=%d PRESSED", btn_id);
+                    }
                     if (btn_id == 0) {
                         /* Capture octave only on rising edge (release→press),
                          * not on periodic re-sends. */

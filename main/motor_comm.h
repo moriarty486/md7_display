@@ -14,6 +14,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "i2c_protocol.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -57,6 +58,11 @@ esp_err_t motor_comm_set_torque(uint8_t motor_idx, int8_t torque_signed);
  * @param angle_deg 0‑360
  */
 esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t angle_deg);
+
+/**
+ * Set motor operating mode (DETENT, FREE_SPIN, SPRING_RETURN, END_STOP).
+ */
+esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode);
 
 /**
  * Request a single motor's current angle.
@@ -106,6 +112,24 @@ int8_t motor_comm_get_octave(void);
  * @return true if a new octave was received since last poll
  */
 bool motor_comm_poll_octave(int8_t *out_octave);
+
+/* ── Motor angle polling (Phase 1.2) ─────────────── */
+
+/**
+ * Request both motor angles from Board B (CMD_READ_BOTH_ANGLES).
+ * Response arrives asynchronously — poll with motor_comm_poll_angles().
+ */
+esp_err_t motor_comm_request_angles(void);
+
+/**
+ * Poll for new motor angle data from Board B.
+ * Clears the "new data" flag on return.
+ *
+ * @param m0_deg  [out] Motor 0 angle in degrees (0-360), NULL to ignore
+ * @param m1_deg  [out] Motor 1 angle in degrees (0-360), NULL to ignore
+ * @return true if new angle data was received since last poll
+ */
+bool motor_comm_poll_angles(float *m0_deg, float *m1_deg);
 
 #ifdef __cplusplus
 }
