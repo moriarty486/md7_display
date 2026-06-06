@@ -42,6 +42,9 @@ static bool   s_octave_updated = false;
 static float  s_m0_angle_deg = 0.0f;
 static float  s_m1_angle_deg = 0.0f;
 static bool   s_angles_updated = false;
+static uint8_t s_m0_notch = 0;
+static uint8_t s_m1_notch = 0;
+static bool    s_notches_updated = false;
 
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
@@ -84,8 +87,8 @@ static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
     }
     frame[pos++] = checksum;
 
-    /* Flush RX buffer to discard any stale bytes before sending */
-    uart_flush_input(UART_B_PORT);
+    /* NOTE: Do NOT flush RX — Board B sends status packets continuously.
+     * Flushing would discard angle data needed by the poll loop. */
 
     /* Transmit */
     int sent = uart_write_bytes(UART_B_PORT, (const char *)frame, pos);
@@ -152,19 +155,19 @@ static void motor_comm_rx_task(void *pvParameters)
                 cmd = buf[0];
                 if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
-                } else if (cmd == CMD_MOTOR_STATUS && data_idx >= 6) {
-                    /* Phase 1.2: unified periodic packet from Board B
-                     * [CMD, m0_hi, m0_lo, m1_hi, m1_lo, octave] */
+                } else if (cmd == CMD_MOTOR_STATUS && data_idx >= 8) {
                     uint16_t a0 = ((uint16_t)buf[1] << 8) | buf[2];
                     uint16_t a1 = ((uint16_t)buf[3] << 8) | buf[4];
                     int8_t   oct = (int8_t)buf[5];
                     s_m0_angle_deg = (float)a0 / 100.0f;
                     s_m1_angle_deg = (float)a1 / 100.0f;
+                    s_m0_notch      = buf[6];
+                    s_m1_notch      = buf[7];
                     s_angles_updated = true;
+                    s_notches_updated = true;
                     if (oct != s_current_octave) {
                         s_current_octave = oct;
                         s_octave_updated = true;
-                        ESP_LOGI(TAG, "← Board B octave → %d", oct);
                     }
                 }
             }
@@ -261,6 +264,12 @@ esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode)
     return motor_comm_send_frame(CMD_SET_MOTOR_MODE, data, sizeof(data));
 }
 
+esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint8_t count)
+{
+    uint8_t data[2] = { motor_idx, count };
+    return motor_comm_send_frame(CMD_SET_MOTOR_DETENTS, data, sizeof(data));
+}
+
 esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg)
 {
     /* Send READ_MOTOR_ANGLE command; response handled
@@ -336,6 +345,17 @@ bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)
         s_angles_updated = false;
         if (m0_deg) *m0_deg = s_m0_angle_deg;
         if (m1_deg) *m1_deg = s_m1_angle_deg;
+        return true;
+    }
+    return false;
+}
+
+bool motor_comm_poll_notches(uint8_t *m0_notch, uint8_t *m1_notch)
+{
+    if (s_notches_updated) {
+        s_notches_updated = false;
+        if (m0_notch) *m0_notch = s_m0_notch;
+        if (m1_notch) *m1_notch = s_m1_notch;
         return true;
     }
     return false;

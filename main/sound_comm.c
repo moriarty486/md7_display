@@ -417,9 +417,8 @@ esp_err_t sound_comm_set_sound_fx(uint8_t fx_id)
 
 esp_err_t sound_comm_set_mute(bool mute)
 {
-    (void)mute;
-    /* Stub — mute control via ES8388 codec not yet implemented */
-    return ESP_OK;
+    uint8_t data[1] = { mute ? 1 : 0 };
+    return sound_comm_send_frame(CMD_SET_MUTE, data, sizeof(data));
 }
 
 esp_err_t sound_comm_ping(void)

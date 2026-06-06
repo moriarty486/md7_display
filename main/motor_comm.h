@@ -65,6 +65,11 @@ esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t angle_deg);
 esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode);
 
 /**
+ * Set number of haptic detents for a motor knob.
+ */
+esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint8_t count);
+
+/**
  * Request a single motor's current angle.
  * Response arrives asynchronously (handled by the UART RX task, if needed).
  *
@@ -130,6 +135,14 @@ esp_err_t motor_comm_request_angles(void);
  * @return true if new angle data was received since last poll
  */
 bool motor_comm_poll_angles(float *m0_deg, float *m1_deg);
+
+/**
+ * Poll for notch positions from Board B (authoritative detent mapping).
+ * @param m0_notch  [out] Motor 0 notch index (0..detent_count-1)
+ * @param m1_notch  [out] Motor 1 notch index
+ * @return true if new notch data was received
+ */
+bool motor_comm_poll_notches(uint8_t *m0_notch, uint8_t *m1_notch);
 
 #ifdef __cplusplus
 }

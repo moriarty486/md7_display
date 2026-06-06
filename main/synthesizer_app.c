@@ -49,6 +49,7 @@
 
 /* WS2812 LED strip */
 #include "led_strip.h"
+#include <math.h>
 
 static const char *TAG = "SYNTH";
 
@@ -98,17 +99,20 @@ static uint32_t s_mode_switch_cooldown_ms = 0;
 /* ── Settings navigation state ─────────────────── */
 static int      s_settings_cursor = 0;
 static bool     s_settings_editing = false;  /* true = editing a value */
-#define SETTINGS_ITEM_COUNT  6
+#define SETTINGS_ITEM_COUNT  5
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "Bluetooth", "Brightness", "Volume", "MIDI Out",
-    "Cal: Zero Point", "Cal: Initial Point"
+    "Bluetooth", "Brightness", "Volume", "MIDI Out", "Calibration"
 };
 static lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT] = { NULL };
 static lv_obj_t *s_settings_title = NULL;
 
+/* ── Settings motor tracking ───────────────────── */
+static int s_last_m0_detent = -1;
+static int s_last_m1_detent = -1;
+
 /* ── Settings values (0-127 range for UART params) ── */
-static uint8_t s_setting_volume    = 100;  /* 0-127, synced from synth_state */
-static uint8_t s_setting_brightness = 80;  /* 0-127, local display brightness */
+static uint8_t s_setting_volume    = 100;  /* 0-100 direct percentage */
+static uint8_t s_setting_brightness = 80;  /* 0-100 direct percentage */
 
 /* ── Forward declarations ────────────────────────── */
 static void lcd_hw_reset(void);
@@ -735,7 +739,7 @@ static void create_ui(lv_display_t *disp) {
     {
         /* Title bar */
         s_settings_title = lv_label_create(s_page_objs[PAGE_SETTINGS]);
-        lv_label_set_text(s_settings_title, "SETTINGS    Fn:exit  C:select");
+        lv_label_set_text(s_settings_title, "DiskL:choose  DiskR:value  Fn:exit");
         lv_obj_set_style_text_color(s_settings_title, lv_color_hex(0x888888), 0);
         lv_obj_set_pos(s_settings_title, 4, 2);
 
@@ -810,6 +814,7 @@ int8_t s_btn_c_high_octave = 0;   /* octave locked at press time */
 void led_refresh(void)
 {
     if (s_led_strip == NULL) return;
+    if (s_current_mode == SYNTH_MODE_SETTINGS) return;  /* LEDs off in settings */
 
     /* Guard against concurrent RMT transmissions from kb_note_handler
      * (piano scan task) and sound_comm_rx_task (CMD_BTN_EVENT). */
@@ -861,19 +866,9 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     int idx = (int)note - 60;  /* C4=60 → index 0, B4=71 → index 11 */
     if (idx < 0 || idx >= NUM_KEYS) return;
 
-    /* ── Settings navigation: A/B keys (Board A) + C_HIGH (Board C) ── */
-    if (s_current_mode == SYNTH_MODE_SETTINGS && on) {
-        switch (idx) {
-        case 9:  /* A  → Up */
-            settings_nav_up();
-            return;
-        case 11: /* B  → Down */
-            settings_nav_down();
-            return;
-        default:
-            break;  /* other keys ignored in settings */
-        }
-        return;
+    /* ── Settings mode: keys muted, motors control menus ── */
+    if (s_current_mode == SYNTH_MODE_SETTINGS) {
+        return;  /* no sound in settings */
     }
 
     /* ── Normal note handling ──────────────────── */
@@ -891,21 +886,12 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 /* ── Fn key poll: called from octave poll task ──────── */
 static void fn_key_poll(void) {
     static bool s_prev_fn = false;
-    static bool s_prev_c_high = false;
     uint32_t now_ms = esp_timer_get_time() / 1000;
 
     /* Edge-triggered: press / release */
     if (s_btn_fn_pressed != s_prev_fn) {
         s_prev_fn = s_btn_fn_pressed;
         fn_key_state_update(s_btn_fn_pressed);
-    }
-
-    /* C_HIGH button (Board C): SELECT in settings mode */
-    if (s_btn_c_high_pressed != s_prev_c_high) {
-        s_prev_c_high = s_btn_c_high_pressed;
-        if (s_btn_c_high_pressed && s_current_mode == SYNTH_MODE_SETTINGS) {
-            settings_nav_select();
-        }
     }
 
     /* Level-triggered: fire long-press immediately when threshold
@@ -950,10 +936,19 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (mode == s_current_mode) return;
     if (mode >= SYNTH_MODE_COUNT) return;
 
-    /* Save settings on exit */
+    /* Save settings + unmute on exit */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
         s_settings_editing = false;
         synth_state_save_presets(&s_synth_state);
+        synth_state_set_mute(&s_synth_state, false);
+        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+        /* Restore motors: M0=5 detents, M1=10 detents */
+        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(0, 5);
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(1, 10);
+        led_refresh();  /* restore LED colours */
+        ESP_LOGI(TAG, "Settings exit: motors restored, LEDs on");
     }
 
     ESP_LOGI(TAG, "Mode switch: %s → %s",
@@ -982,7 +977,23 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     case SYNTH_MODE_SETTINGS:
         s_settings_cursor = 0;
         s_settings_editing = false;
-        s_setting_volume = s_synth_state.master_volume; /* sync from synth state */
+        s_setting_volume = s_synth_state.master_volume * 100 / 127;
+        s_last_m0_detent = -1;  /* prime: match current notch on first poll */
+        s_last_m1_detent = -1;
+        /* Mute + LEDs off */
+        piano_keyboard_set_bitmask_sender(NULL);
+        synth_state_set_mute(&s_synth_state, true);
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
+            led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+        }
+        led_strip_refresh(s_led_strip);
+        ets_delay_us(300);
+        /* Left motor: N notches = number of menu items. Right: 10 value steps */
+        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(0, SETTINGS_ITEM_COUNT);
+        motor_comm_set_detents(1, 5);  /* 5 notches for 0-100% */
+        ESP_LOGI(TAG, "Settings: M0=%d-notch M1=5-notch, LEDs off", SETTINGS_ITEM_COUNT);
         synthesizer_app_show_page(PAGE_SETTINGS);
         settings_refresh_ui();
         break;
@@ -1006,25 +1017,17 @@ static void settings_refresh_ui(void) {
         case 0: val_str = "---"; break;           /* Bluetooth */
         case 1: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness);
                 val_str = val_buf; break;          /* Brightness */
-        case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_volume * 100 / 127);
+        case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_volume);
                 val_str = val_buf; break;          /* Volume */
         case 3: val_str = "---"; break;           /* MIDI Out */
-        case 4: val_str = "Set"; break;           /* Cal Zero */
-        case 5: val_str = "Set"; break;           /* Cal Init */
+        case 4: val_str = "Set"; break;           /* Calibration */
         }
 
-        const char *edit_marker = "";
-        if (s_settings_editing && i == s_settings_cursor) {
-            edit_marker = " <EDIT>";
-        }
-
-        /* Use LVGL format helper to avoid GCC snprintf truncation warning */
+        /* Use LVGL format helper */
         lv_label_set_text_fmt(s_settings_labels[i],
-                 "%c%s: %s%s",
+                 "%c%s: %s",
                  (i == s_settings_cursor) ? '>' : ' ',
-                 s_settings_names[i],
-                 val_str,
-                 edit_marker);
+                 s_settings_names[i], val_str);
 
         /* Highlight selected */
         if (i == s_settings_cursor) {
@@ -1038,63 +1041,32 @@ static void settings_refresh_ui(void) {
     lvgl_port_unlock();
 }
 
-/* ── Settings navigation: A/B keys + C_HIGH (Board C) ── */
-static void settings_nav_up(void) {
+/* ── Settings: motor-driven navigation (Phase 1.1 revised) ── */
+
+static void settings_update_from_notches(uint8_t m0_notch, uint8_t m1_notch)
+{
     if (s_current_mode != SYNTH_MODE_SETTINGS) return;
 
-    if (s_settings_editing) {
-        /* Editing: A = increase value */
-        if (s_settings_cursor == 2) { /* Volume */
-            if (s_setting_volume < 127) s_setting_volume += 8;
-            if (s_setting_volume > 127) s_setting_volume = 127;
-            synth_state_set_master_volume(&s_synth_state, s_setting_volume);
-            ESP_LOGI(TAG, "Settings: Volume ↑ %d%%", s_setting_volume * 100 / 127);
-        }
-    } else {
-        /* Navigating */
-        if (s_settings_cursor > 0) s_settings_cursor--;
+    if (m0_notch != s_last_m0_detent) {
+        s_last_m0_detent = m0_notch;
+        s_settings_cursor = m0_notch;
+        settings_refresh_ui();
     }
-    settings_refresh_ui();
+    if (m1_notch != s_last_m1_detent) {
+        s_last_m1_detent = m1_notch;
+        uint8_t new_val = (uint8_t)(m1_notch * 25);
+        if (s_settings_cursor == 1) s_setting_brightness = new_val;
+        if (s_settings_cursor == 2) {
+            s_setting_volume = new_val;
+            synth_state_set_master_volume(&s_synth_state, new_val * 127 / 100);
+        }
+        settings_refresh_ui();
+    }
 }
 
-static void settings_nav_down(void) {
-    if (s_current_mode != SYNTH_MODE_SETTINGS) return;
-
-    if (s_settings_editing) {
-        /* Editing: B = decrease value */
-        if (s_settings_cursor == 2) { /* Volume */
-            if (s_setting_volume > 0) {
-                s_setting_volume = (s_setting_volume >= 8) ? s_setting_volume - 8 : 0;
-            }
-            synth_state_set_master_volume(&s_synth_state, s_setting_volume);
-            ESP_LOGI(TAG, "Settings: Volume ↓ %d%%", s_setting_volume * 100 / 127);
-        }
-    } else {
-        /* Navigating */
-        if (s_settings_cursor < SETTINGS_ITEM_COUNT - 1) s_settings_cursor++;
-    }
-    settings_refresh_ui();
-}
-
-static void settings_nav_select(void) {
-    if (s_current_mode != SYNTH_MODE_SETTINGS) return;
-
-    /* Toggle edit mode for Volume item */
-    if (s_settings_cursor == 2) {
-        s_settings_editing = !s_settings_editing;
-        if (!s_settings_editing) {
-            /* Save volume to NVS when exiting edit mode */
-            synth_state_save_presets(&s_synth_state);
-        }
-        ESP_LOGI(TAG, "Settings: Volume edit %s",
-                 s_settings_editing ? "ON" : "OFF (saved)");
-    } else {
-        /* Other items: log placeholder */
-        ESP_LOGI(TAG, "Settings: SELECT '%s' (not yet implemented)",
-                 s_settings_names[s_settings_cursor]);
-    }
-    settings_refresh_ui();
-}
+static void settings_nav_up(void)   {}
+static void settings_nav_down(void) {}
+static void settings_nav_select(void) {}
 
 /* ── Fn key state tracking ────────────────────────
  *  Called on press AND release edges by fn_key_poll().
@@ -1253,12 +1225,47 @@ static void synth_octave_poll_task(void *pvParameters)
     bool led_dirty = false;
 
     for (;;) {
-        bool oct_changed = synth_state_poll_octave(&s_synth_state);
+        /* In settings: pause octave tracking, keep LEDs off every cycle */
+        if (s_current_mode != SYNTH_MODE_SETTINGS) {
+            if (synth_state_poll_octave(&s_synth_state)) led_dirty = true;
+            if (led_dirty) { led_refresh(); led_dirty = false; }
+        } else {
+            /* Force LEDs off — throttle to every 200ms to reduce RMT load */
+            static uint32_t s_led_off_ms = 0;
+            uint32_t now = esp_timer_get_time() / 1000;
+            if ((now - s_led_off_ms) >= 200) {
+                s_led_off_ms = now;
+                if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+                    for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
+                        led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+                    }
+                    led_strip_refresh(s_led_strip);
+                    ets_delay_us(300);
+                    xSemaphoreGive(s_led_mutex);
+                }
+            }
+        }
         fn_key_poll();
-        if (oct_changed) led_dirty = true;
-        if (led_dirty) { led_refresh(); led_dirty = false; }
 
-        /* Poll for angle response from Board B (proactive CMD_MOTOR_STATUS every 80ms) */
+        /* Keep sending mode commands while in settings (robust delivery) */
+        static uint32_t s_last_mode_send_ms = 0;
+        uint32_t now_ms = esp_timer_get_time() / 1000;
+        if (s_current_mode == SYNTH_MODE_SETTINGS &&
+            (now_ms - s_last_mode_send_ms) >= 500) {
+            s_last_mode_send_ms = now_ms;
+            motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+            motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+            motor_comm_set_detents(0, SETTINGS_ITEM_COUNT);
+            motor_comm_set_detents(1, 5);
+        }
+
+        /* Poll for notch positions from Board B (authoritative) */
+        uint8_t m0_notch, m1_notch;
+        if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
+            settings_update_from_notches(m0_notch, m1_notch);
+        }
+
+        /* Still poll angles for freeplay_update */
         float m0_deg, m1_deg;
         if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
             freeplay_update(m0_deg, m1_deg, s_synth_state.current_octave);
