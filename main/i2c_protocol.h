@@ -24,7 +24,9 @@
 #define CMD_SET_MOTOR_DETENTS  0x14  /* + motor(1) + detents(1) */
 #define CMD_READ_BOTH_ANGLES   0x15  /* → m0_hi + m0_lo + m1_hi + m1_lo */
 #define CMD_OCTAVE_SHIFT       0x16  /* Board B→A: + octave(1) [signed int8] */
-#define CMD_MOTOR_STATUS       0x17  /* Board B→A periodic: [m0_hi, m0_lo, m1_hi, m1_lo, octave] */
+#define CMD_MOTOR_STATUS       0x17  /* Board B→A periodic: [m0_hi m0_lo m1_hi m1_lo octave m0_notch m1_notch] */
+#define CMD_CALIBRATE_ZERO      0x18  /* Board A→B: reset zero-point offset */
+#define CMD_SNAP_TO_ZERO        0x19  /* Board A→B: snap both motors to angle 0 (no cal) */
 #define CMD_PING               0xFF  /* heartbeat ping → Board B replies with CMD_PONG */
 #define CMD_PONG               0xFE  /* heartbeat pong → Board B → Board A reply */
 

@@ -101,7 +101,7 @@ static int      s_settings_cursor = 0;
 static bool     s_settings_editing = false;  /* true = editing a value */
 #define SETTINGS_ITEM_COUNT  5
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "Bluetooth", "Brightness", "Volume", "MIDI Out", "Calibration"
+    "Bluetooth", "LED Bright", "Speaker Vol", "HP Volume", "Calibration"
 };
 static lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT] = { NULL };
 static lv_obj_t *s_settings_title = NULL;
@@ -110,9 +110,12 @@ static lv_obj_t *s_settings_title = NULL;
 static int s_last_m0_detent = -1;
 static int s_last_m1_detent = -1;
 
-/* ── Settings values (0-127 range for UART params) ── */
-static uint8_t s_setting_volume    = 100;  /* 0-100 direct percentage */
-static uint8_t s_setting_brightness = 80;  /* 0-100 direct percentage */
+/* ── Settings values ────────────────────────────── */
+static uint8_t s_setting_speaker_vol = 80;  /* 0-100% */
+static uint8_t s_setting_hp_vol     = 60;  /* 0-100% */
+static uint8_t s_setting_brightness = 80;  /* 0-100% */
+static bool    s_calibration_active = false;  /* true = motors free, user positioning */
+static bool    s_calibration_saving = false;  /* true = confirming */
 
 /* ── Forward declarations ────────────────────────── */
 static void lcd_hw_reset(void);
@@ -752,6 +755,8 @@ static void create_ui(lv_display_t *disp) {
             lv_obj_set_style_text_color(s_settings_labels[i], lv_color_hex(0xAAAAAA), 0);
             lv_obj_set_pos(s_settings_labels[i], 4, 22 + i * 24);
         }
+        /* Enable recolor on calibration label for yellow "C" */
+        lv_label_set_recolor(s_settings_labels[4], true);
     }
 
     s_current_page = PAGE_MAIN;
@@ -814,7 +819,31 @@ int8_t s_btn_c_high_octave = 0;   /* octave locked at press time */
 void led_refresh(void)
 {
     if (s_led_strip == NULL) return;
-    if (s_current_mode == SYNTH_MODE_SETTINGS) return;  /* LEDs off in settings */
+
+    /* Settings mode: most LEDs off, but light C_HIGH yellow
+     * when calibration item is focused to prompt the user.
+     * Only refresh on state change to avoid blinking.        */
+    if (s_current_mode == SYNTH_MODE_SETTINGS) {
+        static bool s_last_cal_yellow = false;
+        bool want_yellow = (s_settings_cursor == 4 && !s_calibration_active);
+        if (want_yellow == s_last_cal_yellow && s_last_cal_yellow) {
+            
+            return;  /* already showing yellow, skip refresh */
+        }
+        s_last_cal_yellow = want_yellow;
+
+        if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
+            led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+        }
+        if (want_yellow) {
+            led_strip_set_pixel(s_led_strip, LED_BTN_C_HIGH, 255, 255, 0);  /* yellow */
+        }
+        led_strip_refresh(s_led_strip);
+        ets_delay_us(300);
+        if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+        return;
+    }
 
     /* Guard against concurrent RMT transmissions from kb_note_handler
      * (piano scan task) and sound_comm_rx_task (CMD_BTN_EVENT). */
@@ -911,6 +940,21 @@ static void fn_key_poll(void) {
             }
         }
     }
+
+    /* C_HIGH: start calibration in settings menu */
+    static bool s_prev_c_high = false;
+    if (s_btn_c_high_pressed != s_prev_c_high) {
+        s_prev_c_high = s_btn_c_high_pressed;
+        if (s_btn_c_high_pressed &&
+            s_current_mode == SYNTH_MODE_SETTINGS &&
+            s_settings_cursor == 4 && !s_calibration_active) {
+            s_calibration_active = true;
+            motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
+            motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+            ESP_LOGI(TAG, "Calibration: motors freed, set zero then Fn");
+            settings_refresh_ui();
+        }
+    }
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -977,8 +1021,9 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     case SYNTH_MODE_SETTINGS:
         s_settings_cursor = 0;
         s_settings_editing = false;
-        s_setting_volume = s_synth_state.master_volume * 100 / 127;
-        s_last_m0_detent = -1;  /* prime: match current notch on first poll */
+        s_setting_speaker_vol = s_synth_state.master_volume * 100 / 127;
+        s_calibration_active = false;
+        s_last_m0_detent = -1;
         s_last_m1_detent = -1;
         /* Mute + LEDs off */
         piano_keyboard_set_bitmask_sender(NULL);
@@ -989,11 +1034,14 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
         /* Left motor: N notches = number of menu items. Right: 10 value steps */
+        /* Snap both motors to zero, then enable knob mode */
+        motor_comm_snap_to_zero();
+        vTaskDelay(pdMS_TO_TICKS(1000));  /* wait for snap move */
         motor_comm_set_mode(0, MOTOR_MODE_DETENT);
         motor_comm_set_mode(1, MOTOR_MODE_DETENT);
         motor_comm_set_detents(0, SETTINGS_ITEM_COUNT);
-        motor_comm_set_detents(1, 5);  /* 5 notches for 0-100% */
-        ESP_LOGI(TAG, "Settings: M0=%d-notch M1=5-notch, LEDs off", SETTINGS_ITEM_COUNT);
+        motor_comm_set_detents(1, 5);
+        ESP_LOGI(TAG, "Settings: M0 to zero, then M0=%d-notch M1=5-notch", SETTINGS_ITEM_COUNT);
         synthesizer_app_show_page(PAGE_SETTINGS);
         settings_refresh_ui();
         break;
@@ -1014,13 +1062,11 @@ static void settings_refresh_ui(void) {
         const char *val_str = "";
 
         switch (i) {
-        case 0: val_str = "---"; break;           /* Bluetooth */
-        case 1: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness);
-                val_str = val_buf; break;          /* Brightness */
-        case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_volume);
-                val_str = val_buf; break;          /* Volume */
-        case 3: val_str = "---"; break;           /* MIDI Out */
-        case 4: val_str = "Set"; break;           /* Calibration */
+        case 0: val_str = "---"; break;
+        case 1: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness); val_str = val_buf; break;
+        case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_speaker_vol); val_str = val_buf; break;
+        case 3: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_hp_vol); val_str = val_buf; break;
+        case 4: val_str = s_calibration_active ? "Rotate Disks to Set Zero, Press Fn to Save" : "#FFD700 C# key to start"; break;
         }
 
         /* Use LVGL format helper */
@@ -1046,6 +1092,7 @@ static void settings_refresh_ui(void) {
 static void settings_update_from_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
     if (s_current_mode != SYNTH_MODE_SETTINGS) return;
+    if (s_calibration_active) return;  /* freeze UI during calibration */
 
     if (m0_notch != s_last_m0_detent) {
         s_last_m0_detent = m0_notch;
@@ -1055,10 +1102,16 @@ static void settings_update_from_notches(uint8_t m0_notch, uint8_t m1_notch)
     if (m1_notch != s_last_m1_detent) {
         s_last_m1_detent = m1_notch;
         uint8_t new_val = (uint8_t)(m1_notch * 25);
-        if (s_settings_cursor == 1) s_setting_brightness = new_val;
-        if (s_settings_cursor == 2) {
-            s_setting_volume = new_val;
-            synth_state_set_master_volume(&s_synth_state, new_val * 127 / 100);
+        switch (s_settings_cursor) {
+        case 1: s_setting_brightness = new_val; break;
+        case 2: s_setting_speaker_vol = new_val;
+                synth_state_set_master_volume(&s_synth_state, new_val * 127 / 100);
+                break;
+        case 3: s_setting_hp_vol = new_val;
+                sound_comm_set_param(PARAM_SOUND_C1, new_val * 127 / 100);
+                break;
+        /* case 4 (Calibration): motor 1 does nothing — C_HIGH key activates it */
+        default: break;
         }
         settings_refresh_ui();
     }
@@ -1096,15 +1149,29 @@ static void fn_key_state_update(bool pressed) {
             uint32_t held_ms = now_ms - s_fn_press_start_ms;
 
             if (held_ms < FN_LONG_PRESS_MS) {
-                /* Short press: cycle through play modes (skip Settings) */
-                synth_mode_t next = s_current_mode;
-                do {
-                    next = (synth_mode_t)((int)next + 1);
-                    if (next >= SYNTH_MODE_SETTINGS) next = SYNTH_MODE_FREE_PLAY;
-                } while (next == SYNTH_MODE_SETTINGS);
-                synthesizer_app_set_mode(next);
-                ESP_LOGI(TAG, "Fn SHORT press → cycle to %s",
-                         synthesizer_app_mode_name(s_current_mode));
+                /* Short press */
+                if (s_current_mode == SYNTH_MODE_SETTINGS && s_calibration_active) {
+                    /* Confirm calibration: save zero point */
+                    s_calibration_active = false;
+                    motor_comm_calibrate_zero();
+                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    /* Restore detent mode */
+                    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+                    motor_comm_set_detents(0, SETTINGS_ITEM_COUNT);
+                    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+                    motor_comm_set_detents(1, 5);
+                    ESP_LOGI(TAG, "Calibration: saved → restored knob mode");
+                    settings_refresh_ui();
+                } else {
+                    synth_mode_t next = s_current_mode;
+                    do {
+                        next = (synth_mode_t)((int)next + 1);
+                        if (next >= SYNTH_MODE_SETTINGS) next = SYNTH_MODE_FREE_PLAY;
+                    } while (next == SYNTH_MODE_SETTINGS);
+                    synthesizer_app_set_mode(next);
+                    ESP_LOGI(TAG, "Fn SHORT press → cycle to %s",
+                             synthesizer_app_mode_name(s_current_mode));
+                }
             }
             /* Long-press was already handled by the level-triggered
              * timer in fn_key_poll() — nothing to do here. */
@@ -1225,32 +1292,21 @@ static void synth_octave_poll_task(void *pvParameters)
     bool led_dirty = false;
 
     for (;;) {
-        /* In settings: pause octave tracking, keep LEDs off every cycle */
+        /* In settings: pause octave tracking, let led_refresh() manage LEDs */
         if (s_current_mode != SYNTH_MODE_SETTINGS) {
             if (synth_state_poll_octave(&s_synth_state)) led_dirty = true;
             if (led_dirty) { led_refresh(); led_dirty = false; }
         } else {
-            /* Force LEDs off — throttle to every 200ms to reduce RMT load */
-            static uint32_t s_led_off_ms = 0;
-            uint32_t now = esp_timer_get_time() / 1000;
-            if ((now - s_led_off_ms) >= 200) {
-                s_led_off_ms = now;
-                if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-                    for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
-                        led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
-                    }
-                    led_strip_refresh(s_led_strip);
-                    ets_delay_us(300);
-                    xSemaphoreGive(s_led_mutex);
-                }
-            }
+            led_refresh();  /* handles settings LED state (all-off + C_HIGH yellow) */
         }
         fn_key_poll();
 
-        /* Keep sending mode commands while in settings (robust delivery) */
+        /* Keep sending mode commands while in settings (robust delivery)
+         * Skip if calibration is active — user needs free-spin motors. */
         static uint32_t s_last_mode_send_ms = 0;
         uint32_t now_ms = esp_timer_get_time() / 1000;
         if (s_current_mode == SYNTH_MODE_SETTINGS &&
+            !s_calibration_active &&
             (now_ms - s_last_mode_send_ms) >= 500) {
             s_last_mode_send_ms = now_ms;
             motor_comm_set_mode(0, MOTOR_MODE_DETENT);
@@ -1265,10 +1321,15 @@ static void synth_octave_poll_task(void *pvParameters)
             settings_update_from_notches(m0_notch, m1_notch);
         }
 
-        /* Still poll angles for freeplay_update */
         float m0_deg, m1_deg;
         if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
-            freeplay_update(m0_deg, m1_deg, s_synth_state.current_octave);
+            /* Only Free Play modes update engine/display from angles */
+            if (s_current_mode == SYNTH_MODE_FREE_PLAY ||
+                s_current_mode == SYNTH_MODE_CHORD ||
+                s_current_mode == SYNTH_MODE_LOOPER ||
+                s_current_mode == SYNTH_MODE_BEAT) {
+                freeplay_update(m0_deg, m1_deg, s_synth_state.current_octave);
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(10));

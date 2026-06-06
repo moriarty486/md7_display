@@ -127,6 +127,18 @@ bool motor_comm_poll_octave(int8_t *out_octave);
 esp_err_t motor_comm_request_angles(void);
 
 /**
+ * Send calibration command to Board B — resets zero-point offset
+ * and moves motor 0 to the zero position.
+ */
+esp_err_t motor_comm_calibrate_zero(void);
+
+/**
+ * Snap both motors to angle 0 without changing calibration.
+ * Used when entering settings — positions knobs at centre.
+ */
+esp_err_t motor_comm_snap_to_zero(void);
+
+/**
  * Poll for new motor angle data from Board B.
  * Clears the "new data" flag on return.
  *

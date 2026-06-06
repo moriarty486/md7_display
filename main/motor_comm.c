@@ -335,8 +335,17 @@ bool motor_comm_poll_octave(int8_t *out_octave)
 
 esp_err_t motor_comm_request_angles(void)
 {
-    /* Send CMD_READ_BOTH_ANGLES (0x15) — no payload */
     return motor_comm_send_frame(CMD_READ_BOTH_ANGLES, NULL, 0);
+}
+
+esp_err_t motor_comm_calibrate_zero(void)
+{
+    return motor_comm_send_frame(CMD_CALIBRATE_ZERO, NULL, 0);
+}
+
+esp_err_t motor_comm_snap_to_zero(void)
+{
+    return motor_comm_send_frame(CMD_SNAP_TO_ZERO, NULL, 0);
 }
 
 bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)
