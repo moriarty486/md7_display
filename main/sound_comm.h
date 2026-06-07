@@ -54,6 +54,26 @@ esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun);
 /** Mute / unmute audio output. */
 esp_err_t sound_comm_set_mute(bool mute);
 
+/** Play a 3-note chord via individual Note-On commands.
+ *  root: 0=C, 1=C#, ..., 11=B
+ *  quality: 0=Maj, 1=Min, 2=Dim, 3=Aug
+ *  octave: octave shift applied to root (e.g. 0=C4, +1=C5)
+ *  velocity: MIDI velocity 0-127                         */
+esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
+                                int8_t octave, uint8_t velocity);
+
+/** Stop a 3-note chord via individual Note-Off commands.
+ *  Must match the last root/quality sent to play_chord.    */
+esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality);
+
+/** Set speaker output volume on Board C (ES8388 ROUT2/LOUT2).
+ *  pct: 0–100                                            */
+esp_err_t sound_comm_set_speaker_vol(uint8_t pct);
+
+/** Set headphone output volume on Board C (ES8388 ROUT1/LOUT1).
+ *  pct: 0–100                                            */
+esp_err_t sound_comm_set_hp_vol(uint8_t pct);
+
 /**
  * Send a heartbeat ping to Board C (CMD_PING, 0xFF).
  * Returns ESP_OK if UART link is up.

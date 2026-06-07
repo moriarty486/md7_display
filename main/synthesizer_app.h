@@ -16,7 +16,8 @@ extern "C" {
 
 /* ── Page Enum (LVGL screen containers) ────────── */
 typedef enum {
-    PAGE_MAIN = 0,
+    PAGE_BOOT = 0,
+    PAGE_MAIN,
     PAGE_EFFECTS,
     PAGE_MOTOR_ASSIGN,
     PAGE_SETTINGS,

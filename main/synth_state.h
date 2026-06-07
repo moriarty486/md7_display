@@ -40,12 +40,16 @@ typedef struct {
     bool             motor_estop;
     uint8_t          master_volume; /* 0–127 */
     int8_t           current_octave; /* -2 … +2, from Board B haptic knob */
+    uint8_t          led_brightness; /* 0–100, persisted to NVS */
+    uint8_t          speaker_vol;    /* 0–100, persisted to NVS */
+    uint8_t          hp_vol;         /* 0–100, persisted to NVS */
 } synth_state_t;
 
 /* ── Lifecycle ─────────────────────────────────── */
 void synth_state_init(synth_state_t *st);
 void synth_state_load_presets(synth_state_t *st);
 void synth_state_save_presets(const synth_state_t *st);
+void synth_state_save_hw_settings(const synth_state_t *st);
 
 /* ── Keyboard input ────────────────────────────── */
 void synth_state_note_on(synth_state_t *st, uint8_t note, uint8_t velocity);

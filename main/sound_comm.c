@@ -441,3 +441,57 @@ void sound_comm_get_cached_status(uint8_t *cpu_load_pct, uint8_t *underrun)
     if (cpu_load_pct) *cpu_load_pct = s_board_c_cpu_load;
     if (underrun) *underrun = s_board_c_underrun;
 }
+
+/* ── Chord helpers ───────────────────────────────── */
+
+static const int8_t s_chord_intervals[4][3] = {
+    {0, 4, 7},  /* Major: root, major 3rd, perfect 5th */
+    {0, 3, 7},  /* Minor: root, minor 3rd, perfect 5th */
+    {0, 3, 6},  /* Dim:   root, minor 3rd, dim 5th    */
+    {0, 4, 8},  /* Aug:   root, major 3rd, aug 5th    */
+};
+
+esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
+                                int8_t octave, uint8_t velocity)
+{
+    if (root > 11 || quality > 3) return ESP_ERR_INVALID_ARG;
+
+    int base = 60 + root + (octave * 12);  /* C4=60, shift by octave */
+    if (base < 0) base = 0;
+    if (base > 115) base = 115;  /* keep 5th within MIDI range */
+
+    for (int i = 0; i < 3; i++) {
+        uint8_t note = (uint8_t)(base + s_chord_intervals[quality][i]);
+        if (note > 127) note = 127;
+        esp_err_t err = sound_comm_note_on(note, velocity);
+        if (err != ESP_OK) return err;
+    }
+    return ESP_OK;
+}
+
+esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality)
+{
+    if (root > 11 || quality > 3) return ESP_ERR_INVALID_ARG;
+
+    uint8_t base = 60 + root;
+    for (int i = 0; i < 3; i++) {
+        uint8_t note = (uint8_t)(base + s_chord_intervals[quality][i]);
+        esp_err_t err = sound_comm_note_off(note, 0);
+        if (err != ESP_OK) return err;
+    }
+    return ESP_OK;
+}
+
+esp_err_t sound_comm_set_speaker_vol(uint8_t pct)
+{
+    ESP_LOGI(TAG, "SET_SPEAKER_VOL %u%%", pct);
+    uint8_t data[1] = { pct };
+    return sound_comm_send_frame(CMD_SET_SPEAKER_VOL, data, sizeof(data));
+}
+
+esp_err_t sound_comm_set_hp_vol(uint8_t pct)
+{
+    ESP_LOGI(TAG, "SET_HP_VOL %u%%", pct);
+    uint8_t data[1] = { pct };
+    return sound_comm_send_frame(CMD_SET_HP_VOL, data, sizeof(data));
+}

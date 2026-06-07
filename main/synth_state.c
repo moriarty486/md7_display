@@ -16,6 +16,9 @@ static const char *TAG = "SYNTH_STATE";
 #define NVS_KEY_VOLUME      "volume"
 #define NVS_KEY_OCTAVE      "octave"
 #define NVS_KEY_MUTED       "muted"
+#define NVS_KEY_LED_BRIGHT  "led_bright"
+#define NVS_KEY_SPEAKER_VOL "spk_vol"
+#define NVS_KEY_HP_VOL      "hp_vol"
 
 /* Per-preset effect keys: "p0_rev", "p0_cho", "p0_dly", "p0_cut", "p0_res" */
 #define NVS_KEY_FMT_REV     "p%u_rev"
@@ -62,6 +65,9 @@ void synth_state_init(synth_state_t *st) {
     st->muted          = false;
     st->motor_estop    = false;
     st->current_octave = 0;
+    st->led_brightness = 80;
+    st->speaker_vol    = 80;
+    st->hp_vol         = 60;
     ESP_LOGI(TAG, "Synth state initialised (8 presets, octave=0)");
 
     /* Load persisted presets from NVS (overwrites defaults if found) */
@@ -100,6 +106,16 @@ void synth_state_load_presets(synth_state_t *st) {
         st->muted = (muted_u8 != 0);
     }
 
+    /* ── Hardware settings (LED + audio volumes) ── */
+    err = nvs_get_u8(handle, NVS_KEY_LED_BRIGHT, &val_u8);
+    if (err == ESP_OK) st->led_brightness = val_u8;
+
+    err = nvs_get_u8(handle, NVS_KEY_SPEAKER_VOL, &val_u8);
+    if (err == ESP_OK) st->speaker_vol = val_u8;
+
+    err = nvs_get_u8(handle, NVS_KEY_HP_VOL, &val_u8);
+    if (err == ESP_OK) st->hp_vol = val_u8;
+
     /* ── Per-preset effects ──────────────────────── */
     for (int p = 0; p < 8; p++) {
         char key[16];
@@ -126,8 +142,9 @@ void synth_state_load_presets(synth_state_t *st) {
     /* Apply loaded preset effects to sound engine */
     synth_state_recall_preset(st, st->current_preset);
 
-    ESP_LOGI(TAG, "Presets loaded from NVS (preset=%d, vol=%d, oct=%d, muted=%d)",
-             st->current_preset, st->master_volume, st->current_octave, st->muted);
+    ESP_LOGI(TAG, "Presets loaded from NVS (preset=%d, vol=%d, oct=%d, muted=%d, led=%d%%, spk=%d%%, hp=%d%%)",
+             st->current_preset, st->master_volume, st->current_octave, st->muted,
+             st->led_brightness, st->speaker_vol, st->hp_vol);
 }
 
 void synth_state_save_presets(const synth_state_t *st) {
@@ -143,6 +160,11 @@ void synth_state_save_presets(const synth_state_t *st) {
     nvs_set_u8(handle, NVS_KEY_VOLUME, st->master_volume);
     nvs_set_i8(handle, NVS_KEY_OCTAVE, st->current_octave);
     nvs_set_u8(handle, NVS_KEY_MUTED, st->muted ? 1 : 0);
+
+    /* ── Hardware settings ──────────────────────── */
+    nvs_set_u8(handle, NVS_KEY_LED_BRIGHT, st->led_brightness);
+    nvs_set_u8(handle, NVS_KEY_SPEAKER_VOL, st->speaker_vol);
+    nvs_set_u8(handle, NVS_KEY_HP_VOL, st->hp_vol);
 
     /* ── Per-preset effects ──────────────────────── */
     for (int p = 0; p < 8; p++) {
@@ -172,6 +194,29 @@ void synth_state_save_presets(const synth_state_t *st) {
 
     ESP_LOGI(TAG, "Presets saved to NVS (preset=%d, vol=%d)",
              st->current_preset, st->master_volume);
+}
+
+/* ── Lightweight save: only hardware settings (LED + audio volumes) ── */
+void synth_state_save_hw_settings(const synth_state_t *st) {
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to open NVS for hw save: %s", esp_err_to_name(err));
+        return;
+    }
+
+    nvs_set_u8(handle, NVS_KEY_LED_BRIGHT, st->led_brightness);
+    nvs_set_u8(handle, NVS_KEY_SPEAKER_VOL, st->speaker_vol);
+    nvs_set_u8(handle, NVS_KEY_HP_VOL, st->hp_vol);
+
+    err = nvs_commit(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS hw commit failed: %s", esp_err_to_name(err));
+    }
+    nvs_close(handle);
+
+    ESP_LOGI(TAG, "HW settings saved: LED=%d%%, SPK=%d%%, HP=%d%%",
+             st->led_brightness, st->speaker_vol, st->hp_vol);
 }
 
 /* ── Keyboard input ────────────────────────────── */
