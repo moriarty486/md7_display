@@ -13,6 +13,7 @@
  * LCD / NV3007 code copied verbatim from lvgl.c — do not modify.
  */
 #include "synthesizer_app.h"
+#include "motor_table.h"
 #include "pin_config_a.h"
 #include "i2c_protocol.h"
 #include "i2c_master.h"
@@ -1114,6 +1115,47 @@ static void update_mode_label(void) {
     lvgl_port_unlock();
 }
 
+/* ── Apply motor config from the master table ─────
+ *  Called on every mode switch.  Reads s_motor_table
+ *  and sends the correct mode + detent count to Board B.
+ *  Returns the entry pointer for use by poll handlers.   */
+static const mode_motor_table_t *apply_motor_table(synth_mode_t mode)
+{
+    if (mode >= SYNTH_MODE_COUNT) return NULL;
+    const mode_motor_table_t *tbl = &s_motor_table[mode];
+
+    for (int i = 0; i < 2; i++) {
+        const motor_slot_t *slot = &tbl->m[i];
+        motor_mode_t b_mode;
+        uint8_t detents = slot->detents;
+
+        switch (slot->role) {
+        case MOTOR_ROLE_DETENT_SELECTOR:
+            b_mode = MOTOR_MODE_DETENT;
+            break;
+        case MOTOR_ROLE_SPRING_MOD:
+        case MOTOR_ROLE_SPLIT_FX_MOD:
+            b_mode = MOTOR_MODE_SPRING_RETURN;
+            break;
+        case MOTOR_ROLE_FREE_SPIN:
+            b_mode = MOTOR_MODE_FREE_SPIN;
+            break;
+        default:
+            b_mode = MOTOR_MODE_FREE_SPIN;
+            break;
+        }
+
+        motor_comm_set_mode((uint8_t)i, b_mode);
+        if (b_mode == MOTOR_MODE_DETENT) {
+            motor_comm_set_detents((uint8_t)i, detents);
+        }
+        ESP_LOGI(TAG, "Motor %d: %s → mode=%d det=%u snap=%d",
+                 i, slot->label, (int)b_mode, detents, slot->snap_on_enter);
+    }
+
+    return tbl;
+}
+
 void synthesizer_app_set_mode(synth_mode_t mode) {
     if (mode == s_current_mode) return;
     if (mode >= SYNTH_MODE_COUNT) return;
@@ -1124,11 +1166,6 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         synth_state_save_presets(&s_synth_state);
         synth_state_set_mute(&s_synth_state, false);
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
-        /* Restore motors: M0=5 detents, M1=10 detents */
-        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, 5);
-        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(1, 10);
         led_refresh();  /* restore LED colours */
         ESP_LOGI(TAG, "Settings exit: motors restored, LEDs on");
     }
@@ -1136,10 +1173,19 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     /* Stop any active chord when leaving chord mode */
     if (s_current_mode == SYNTH_MODE_CHORD) {
         chord_note_off();
-        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);  /* restore normal keys */
+        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
         if (s_chord_label) {
             lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
         }
+    }
+
+    /* Cleanup settings-specific state */
+    if (s_current_mode == SYNTH_MODE_SETTINGS) {
+        s_settings_editing = false;
+        synth_state_save_presets(&s_synth_state);
+        synth_state_set_mute(&s_synth_state, false);
+        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+        led_refresh();
     }
 
     ESP_LOGI(TAG, "Mode switch: %s → %s",
@@ -1150,30 +1196,41 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     s_current_mode = mode;
     s_mode_switch_cooldown_ms = esp_timer_get_time() / 1000;
 
+    /* ── Apply motor config from master table ──── */
+    const mode_motor_table_t *tbl = apply_motor_table(mode);
+
+    /* ── Mode-specific init ────────────────────── */
     switch (mode) {
     case SYNTH_MODE_FREE_PLAY:
         synthesizer_app_show_page(PAGE_MAIN);
-        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, 5);    /* octave knob */
-        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(1, 10);   /* engine select */
+        if (tbl && tbl->m[1].snap_on_enter) {
+            uint8_t snap_mask = 0;
+            if (tbl->m[0].snap_on_enter) snap_mask |= 0x01;
+            if (tbl->m[1].snap_on_enter) snap_mask |= 0x02;
+            motor_comm_snap_to_zero(snap_mask);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            apply_motor_table(mode);  /* re-apply after snap */
+        }
         break;
     case SYNTH_MODE_CHORD:
         synthesizer_app_show_page(PAGE_MAIN);
-        piano_keyboard_set_bitmask_sender(NULL);  /* keys trigger chords, not individual notes */
-        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, 12);   /* 12 root notes */
-        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(1, 4);    /* 4 chord qualities */
+        piano_keyboard_set_bitmask_sender(NULL);
         s_chord_active = false;
         if (s_chord_label) lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
-        ESP_LOGI(TAG, "Chord mode: M0=12 detents, M1=4 detents");
+        if (tbl && (tbl->m[0].snap_on_enter || tbl->m[1].snap_on_enter)) {
+            uint8_t snap_mask = 0;
+            if (tbl->m[0].snap_on_enter) snap_mask |= 0x01;
+            if (tbl->m[1].snap_on_enter) snap_mask |= 0x02;
+            motor_comm_snap_to_zero(snap_mask);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            apply_motor_table(mode);
+        }
+        ESP_LOGI(TAG, "Chord mode: M0=%u det, M1=%u det",
+                 tbl ? tbl->m[0].detents : 0, tbl ? tbl->m[1].detents : 0);
         break;
     case SYNTH_MODE_LOOPER:
-        synthesizer_app_show_page(PAGE_MAIN);  /* looper display is mode-dependent overlay */
-        break;
     case SYNTH_MODE_BEAT:
-        synthesizer_app_show_page(PAGE_MAIN);  /* beat grid is mode-dependent overlay */
+        synthesizer_app_show_page(PAGE_MAIN);
         break;
     case SYNTH_MODE_SETTINGS:
         s_settings_cursor = 0;
@@ -1182,7 +1239,6 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         s_calibration_active = false;
         s_last_m0_detent = -1;
         s_last_m1_detent = -1;
-        /* Mute + LEDs off */
         piano_keyboard_set_bitmask_sender(NULL);
         synth_state_set_mute(&s_synth_state, true);
         for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
@@ -1190,15 +1246,9 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         }
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
-        /* Snap both motors to zero, then enable knob mode */
-        ESP_LOGW(TAG, "→ Sending CMD_SNAP_TO_ZERO to Board B");
-        motor_comm_snap_to_zero();
-        vTaskDelay(pdMS_TO_TICKS(1000));  /* wait for snap move */
-        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, SETTINGS_ITEM_COUNT);
-        motor_comm_set_detents(1, 5);
-        ESP_LOGI(TAG, "Settings: M0 to zero, then M0=%d-notch M1=5-notch", SETTINGS_ITEM_COUNT);
+        motor_comm_snap_to_zero(0x03);  /* both motors */
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        apply_motor_table(mode);
         synthesizer_app_show_page(PAGE_SETTINGS);
         settings_refresh_ui();
         break;
@@ -1269,7 +1319,8 @@ static void settings_update_from_notches(uint8_t m0_notch, uint8_t m1_notch)
     }
     if (m1_notch != s_last_m1_detent) {
         s_last_m1_detent = m1_notch;
-        uint8_t new_val = (uint8_t)(m1_notch * 25);
+        uint8_t new_val = m1_notch;  /* 0-100 direct, 101 detents */
+        if (new_val > 100) new_val = 100;
         switch (s_settings_cursor) {
         case 1: s_setting_brightness = new_val;
                 s_led_brightness = new_val;
@@ -1336,11 +1387,8 @@ static void fn_key_state_update(bool pressed) {
                     s_calibration_active = false;
                     motor_comm_calibrate_zero();
                     vTaskDelay(pdMS_TO_TICKS(1000));
-                    /* Restore detent mode */
-                    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-                    motor_comm_set_detents(0, SETTINGS_ITEM_COUNT);
-                    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-                    motor_comm_set_detents(1, 5);
+                    /* Restore from table */
+                    apply_motor_table(SYNTH_MODE_SETTINGS);
                     ESP_LOGI(TAG, "Calibration: saved → restored knob mode");
                     settings_refresh_ui();
                 } else if (s_current_mode == SYNTH_MODE_SETTINGS) {
@@ -1377,9 +1425,158 @@ static const char *s_sound_fx_names[] = {
 
 static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 {
-    /* ── Disk 1 (Right): Sound engine swap ─────────
-     *  Each ~30° of rotation = next sound engine.
-     *  Map 0-360° → engine index 0-24.                */
+    const motor_slot_t *m1_slot = &s_motor_table[SYNTH_MODE_FREE_PLAY].m[1];
+    bool is_split = (m1_slot->role == MOTOR_ROLE_SPLIT_FX_MOD);
+
+    if (is_split) {
+        /* ── Stateful split-zone M1 ──────────────────────
+         *  States: IDLE (spring at zero), BROWSING (detent browsing),
+         *          MODDING (free-spin mod wheel), CONFIRMING (snapping back)
+         */
+        enum { FX_IDLE, FX_BROWSING, FX_MODDING, FX_CONFIRMING };
+        static int      s_fx_state        = FX_IDLE;
+        static float    s_last_m1_deg     = -1.0f;
+        static int      s_last_fx_engine  = -1;
+        static int64_t  s_m1_still_since_us = 0;
+        static bool     s_snap_sent       = false;  /* only send snap once */
+        int64_t now_us = esp_timer_get_time();
+        #define M1_BROWSE_TIMEOUT_US  5000000  /* 5 s stillness -> auto-confirm */
+        #define M1_MOD_TIMEOUT_US    10000000  /* 10 s stillness -> snap mod back */
+        #define M1_DEAD_ZONE_DEG      10.0f    /* ignore jitter near zero */
+
+        /* Detect which zone M1 is in */
+        bool in_fx_zone  = (m1_deg <= 180.0f && m1_deg > M1_DEAD_ZONE_DEG);
+        bool in_mod_zone = (m1_deg > 180.0f && m1_deg < (360.0f - M1_DEAD_ZONE_DEG));
+        bool at_rest     = (m1_deg <= M1_DEAD_ZONE_DEG || m1_deg >= (360.0f - M1_DEAD_ZONE_DEG));
+
+        /* Detect movement */
+        bool is_moving = (fabsf(m1_deg - s_last_m1_deg) > 1.5f);
+        if (is_moving) {
+            s_last_m1_deg = m1_deg;
+            s_m1_still_since_us = now_us;
+        }
+
+        /* ── State machine ─────────────────────────── */
+        switch (s_fx_state) {
+        case FX_IDLE:
+            if (in_fx_zone && is_moving) {
+                motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+                motor_comm_set_detents(1, m1_slot->detents);
+                s_fx_state = FX_BROWSING;
+                ESP_LOGI(TAG, "FreePlay M1: detent browsing (%u engines)", m1_slot->detents);
+            } else if (in_mod_zone) {
+                /* Mod zone: cancel spring, free-spin */
+                motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+                s_fx_state = FX_MODDING;
+                ESP_LOGI(TAG, "FreePlay M1: mod wheel (free-spin, 10s snap)");
+            }
+            break;
+
+        case FX_BROWSING:
+            if (at_rest) {
+                motor_comm_set_mode(1, MOTOR_MODE_SPRING_RETURN);
+                s_fx_state = FX_IDLE;
+                ESP_LOGI(TAG, "FreePlay M1: returned to zero, spring back on");
+            } else if (in_fx_zone) {
+                int engine_idx = (int)(m1_deg / (180.0f / (float)NUM_SOUND_FX));
+                if (engine_idx < 0) engine_idx = 0;
+                if (engine_idx >= NUM_SOUND_FX) engine_idx = NUM_SOUND_FX - 1;
+
+                if (engine_idx != s_last_fx_engine) {
+                    s_last_fx_engine = engine_idx;
+                    sound_comm_send(CMD_SET_SOUND_FX, (const uint8_t *)&engine_idx, 1);
+                    s_last_sound_fx = engine_idx;
+                }
+                /* Fast UI update — block until LVGL mutex available */
+                if (lvgl_port_lock(0)) {
+                    if (s_fp_engine_label)
+                        lv_label_set_text(s_fp_engine_label, s_sound_fx_names[engine_idx]);
+                    if (s_fp_pitch_label)
+                        lv_label_set_text(s_fp_pitch_label, "Mod: --");
+                    lvgl_port_unlock();
+                }
+
+                /* Auto-confirm after 5 s stillness */
+                if (s_m1_still_since_us > 0 &&
+                    (now_us - s_m1_still_since_us) > M1_BROWSE_TIMEOUT_US) {
+                    s_fx_state = FX_CONFIRMING;
+                    s_snap_sent = false;
+                    ESP_LOGI(TAG, "FreePlay FX: confirmed %s, snapping back...",
+                             s_sound_fx_names[s_last_fx_engine]);
+                }
+            } else if (in_mod_zone) {
+                motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+                s_fx_state = FX_MODDING;
+            }
+            break;
+
+        case FX_MODDING:
+            if (at_rest) {
+                motor_comm_set_mode(1, MOTOR_MODE_SPRING_RETURN);
+                s_fx_state = FX_IDLE;
+            } else if (in_mod_zone) {
+                float mod = (m1_deg - 180.0f) / 180.0f;
+                if (mod < 0.0f) mod = 0.0f;
+                if (mod > 1.0f) mod = 1.0f;
+                uint8_t mod_val = (uint8_t)(mod * 127.0f);
+                if (lvgl_port_lock(0)) {
+                    if (s_fp_pitch_label) {
+                        char pbuf[16];
+                        snprintf(pbuf, sizeof(pbuf), "Mod: %u", mod_val);
+                        lv_label_set_text(s_fp_pitch_label, pbuf);
+                    }
+                    lvgl_port_unlock();
+                }
+
+                /* Auto-snap after 10 s stillness */
+                if (s_m1_still_since_us > 0 &&
+                    (now_us - s_m1_still_since_us) > M1_MOD_TIMEOUT_US) {
+                    s_fx_state = FX_CONFIRMING;
+                    s_snap_sent = false;
+                    ESP_LOGI(TAG, "FreePlay mod: 10s idle, snapping back");
+                }
+            } else if (in_fx_zone && is_moving) {
+                motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+                motor_comm_set_detents(1, m1_slot->detents);
+                s_fx_state = FX_BROWSING;
+            }
+            break;
+
+        case FX_CONFIRMING:
+            if (!s_snap_sent) {
+                s_snap_sent = true;
+                motor_comm_snap_to_zero(0x02);  /* M1 only */
+                /* Snap takes ~800 ms on Board B — wait for it to finish
+                 * BEFORE applying SPRING_RETURN, otherwise the motor is
+                 * still far from zero and the spring torque causes a wild
+                 * swing that overshoots into the FX zone. */
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                apply_motor_table(SYNTH_MODE_FREE_PLAY);
+            }
+            /* Wait until motor actually settles at zero before idle */
+            if (at_rest) {
+                s_fx_state = FX_IDLE;
+                s_last_m1_deg = -1.0f;
+                s_m1_still_since_us = 0;
+                s_snap_sent = false;
+                ESP_LOGI(TAG, "FreePlay M1: settled at zero, idle");
+            }
+            break;
+        }
+
+        /* Octave display (M0 unchanged) — fast update */
+        if (lvgl_port_lock(0)) {
+            if (s_fp_octave_label) {
+                char obuf[16];
+                snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+                lv_label_set_text(s_fp_octave_label, obuf);
+            }
+            lvgl_port_unlock();
+        }
+        return;
+    }
+
+    /* ── Legacy: full-circle engine selector (M1, 360 deg) ── */
     int engine_idx = (int)(m1_deg / (360.0f / (float)NUM_SOUND_FX));
     if (engine_idx < 0) engine_idx = 0;
     if (engine_idx >= NUM_SOUND_FX) engine_idx = NUM_SOUND_FX - 1;
@@ -1387,7 +1584,7 @@ static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
     if (engine_idx != s_last_sound_fx) {
         s_last_sound_fx = engine_idx;
         sound_comm_send(CMD_SET_SOUND_FX, (const uint8_t *)&engine_idx, 1);
-        ESP_LOGI(TAG, "FreePlay: engine → %s (fx_id=%d)",
+        ESP_LOGI(TAG, "FreePlay: engine -> %s (fx_id=%d)",
                  s_sound_fx_names[engine_idx], engine_idx);
     }
 
@@ -1404,13 +1601,12 @@ static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
             lv_label_set_text(s_fp_octave_label, obuf);
         }
         if (s_fp_pitch_label) {
-            /* Pitch bend: deviation from region center, shortest path */
             float region_center = (float)(octave - 1) * 72.0f;
             if (region_center < 0.0f) region_center += 360.0f;
             float diff = m0_deg - region_center;
             if (diff > 180.0f) diff -= 360.0f;
             if (diff < -180.0f) diff += 360.0f;
-            int bend_cents = (int)(diff * 100.0f / 36.0f); /* ±100 cents at edge */
+            int bend_cents = (int)(diff * 100.0f / 36.0f);
             char pbuf[16];
             snprintf(pbuf, sizeof(pbuf), "Bend: %+d", bend_cents);
             lv_label_set_text(s_fp_pitch_label, pbuf);
@@ -1547,8 +1743,8 @@ static void synth_octave_poll_task(void *pvParameters)
             s_last_mode_send_ms = now_ms;
             motor_comm_set_mode(0, MOTOR_MODE_DETENT);
             motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-            motor_comm_set_detents(0, SETTINGS_ITEM_COUNT);
-            motor_comm_set_detents(1, 5);
+            motor_comm_set_detents(0, s_motor_table[SYNTH_MODE_SETTINGS].m[0].detents);
+            motor_comm_set_detents(1, s_motor_table[SYNTH_MODE_SETTINGS].m[1].detents);
         }
 
         /* Poll for notch positions from Board B (authoritative) */

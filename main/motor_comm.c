@@ -343,9 +343,10 @@ esp_err_t motor_comm_calibrate_zero(void)
     return motor_comm_send_frame(CMD_CALIBRATE_ZERO, NULL, 0);
 }
 
-esp_err_t motor_comm_snap_to_zero(void)
+esp_err_t motor_comm_snap_to_zero(uint8_t motor_mask)
 {
-    return motor_comm_send_frame(CMD_SNAP_TO_ZERO, NULL, 0);
+    uint8_t data[1] = { motor_mask };
+    return motor_comm_send_frame(CMD_SNAP_TO_ZERO, data, sizeof(data));
 }
 
 bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)

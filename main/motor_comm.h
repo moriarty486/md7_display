@@ -133,10 +133,10 @@ esp_err_t motor_comm_request_angles(void);
 esp_err_t motor_comm_calibrate_zero(void);
 
 /**
- * Snap both motors to angle 0 without changing calibration.
- * Used when entering settings — positions knobs at centre.
+ * Snap motor(s) to zero without changing calibration.
+ * @param motor_mask  0x01=M0, 0x02=M1, 0x03=both
  */
-esp_err_t motor_comm_snap_to_zero(void);
+esp_err_t motor_comm_snap_to_zero(uint8_t motor_mask);
 
 /**
  * Poll for new motor angle data from Board B.
