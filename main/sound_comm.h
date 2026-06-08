@@ -25,6 +25,9 @@ esp_err_t sound_comm_init(void);
  */
 esp_err_t sound_comm_send(uint8_t cmd, const uint8_t *data, size_t len);
 
+/** Fire-and-forget send — no flush, no wait, for high-frequency commands. */
+esp_err_t sound_comm_send_fast(uint8_t cmd, const uint8_t *data, size_t len);
+
 /** Send a MIDI Note-On to the sound engine.
  *  note: 0–127, velocity: 0–127. */
 esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity);
@@ -64,7 +67,7 @@ esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
 
 /** Stop a 3-note chord via individual Note-Off commands.
  *  Must match the last root/quality sent to play_chord.    */
-esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality);
+esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality, int8_t octave);
 
 /** Set speaker output volume on Board C (ES8388 ROUT2/LOUT2).
  *  pct: 0–100                                            */

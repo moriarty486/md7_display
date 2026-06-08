@@ -89,6 +89,7 @@ static lv_obj_t *s_mode_label = NULL;
 static lv_obj_t *s_chord_label = NULL;
 static uint8_t  s_chord_root    = 0;    /* last played root */
 static uint8_t  s_chord_quality = 0;    /* last played quality */
+static int8_t   s_chord_octave  = 0;    /* octave at play time */
 static bool     s_chord_active  = false; /* currently sounding */
 
 /* ── Boot logo label (for progress animation) ─── */
@@ -1112,6 +1113,7 @@ static void update_mode_label(void) {
     }
     lv_obj_set_style_text_color(s_mode_label, color, 0);
 
+    lv_timer_handler();
     lvgl_port_unlock();
 }
 
@@ -1174,8 +1176,11 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (s_current_mode == SYNTH_MODE_CHORD) {
         chord_note_off();
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
-        if (s_chord_label) {
-            lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+        if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
+            if (s_chord_label) {
+                lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+            }
+            lvgl_port_unlock();
         }
     }
 
@@ -1215,8 +1220,12 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     case SYNTH_MODE_CHORD:
         synthesizer_app_show_page(PAGE_MAIN);
         piano_keyboard_set_bitmask_sender(NULL);
+        sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
         s_chord_active = false;
-        if (s_chord_label) lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+        if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
+            if (s_chord_label) lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+            lvgl_port_unlock();
+        }
         if (tbl && (tbl->m[0].snap_on_enter || tbl->m[1].snap_on_enter)) {
             uint8_t snap_mask = 0;
             if (tbl->m[0].snap_on_enter) snap_mask |= 0x01;
@@ -1270,7 +1279,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
 /* ── Settings UI refresh ──────────────────────────── */
 static void settings_refresh_ui(void) {
     if (s_current_mode != SYNTH_MODE_SETTINGS) return;
-    if (!lvgl_port_lock(0)) return;
+    if (!lvgl_port_lock(pdMS_TO_TICKS(100))) return;
 
     for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
         if (s_settings_labels[i] == NULL) continue;
@@ -1301,6 +1310,7 @@ static void settings_refresh_ui(void) {
                 lv_color_hex(0xAAAAAA), 0);
         }
     }
+    lv_timer_handler();
     lvgl_port_unlock();
 }
 
@@ -1484,16 +1494,21 @@ static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 
                 if (engine_idx != s_last_fx_engine) {
                     s_last_fx_engine = engine_idx;
-                    sound_comm_send(CMD_SET_SOUND_FX, (const uint8_t *)&engine_idx, 1);
+                    /* Fire-and-forget — no uart_wait_tx_done delay */
+                    sound_comm_send_fast(CMD_SET_SOUND_FX,
+                        (const uint8_t *)&engine_idx, 1);
                     s_last_sound_fx = engine_idx;
-                }
-                /* Fast UI update — block until LVGL mutex available */
-                if (lvgl_port_lock(0)) {
-                    if (s_fp_engine_label)
-                        lv_label_set_text(s_fp_engine_label, s_sound_fx_names[engine_idx]);
-                    if (s_fp_pitch_label)
-                        lv_label_set_text(s_fp_pitch_label, "Mod: --");
-                    lvgl_port_unlock();
+
+                    /* Update label text — render now, SPI flush async */
+                    if (lvgl_port_lock(pdMS_TO_TICKS(5))) {
+                        if (s_fp_engine_label)
+                            lv_label_set_text(s_fp_engine_label, s_sound_fx_names[engine_idx]);
+                        if (s_fp_pitch_label)
+                            lv_label_set_text(s_fp_pitch_label, "Mod: --");
+                        lv_timer_handler();  /* process dirty labels now */
+                        lvgl_port_unlock();
+                    }
+                    s_m1_still_since_us = now_us;
                 }
 
                 /* Auto-confirm after 5 s stillness */
@@ -1519,13 +1534,18 @@ static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                 if (mod < 0.0f) mod = 0.0f;
                 if (mod > 1.0f) mod = 1.0f;
                 uint8_t mod_val = (uint8_t)(mod * 127.0f);
-                if (lvgl_port_lock(0)) {
-                    if (s_fp_pitch_label) {
-                        char pbuf[16];
-                        snprintf(pbuf, sizeof(pbuf), "Mod: %u", mod_val);
-                        lv_label_set_text(s_fp_pitch_label, pbuf);
+                static uint8_t s_last_mod_val = 255;
+                if (mod_val != s_last_mod_val) {
+                    s_last_mod_val = mod_val;
+                    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+                        if (s_fp_pitch_label) {
+                            char pbuf[16];
+                            snprintf(pbuf, sizeof(pbuf), "Mod: %u", mod_val);
+                            lv_label_set_text(s_fp_pitch_label, pbuf);
+                        }
+                        lv_timer_handler();
+                        lvgl_port_unlock();
                     }
-                    lvgl_port_unlock();
                 }
 
                 /* Auto-snap after 10 s stillness */
@@ -1564,14 +1584,19 @@ static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
             break;
         }
 
-        /* Octave display (M0 unchanged) — fast update */
-        if (lvgl_port_lock(0)) {
-            if (s_fp_octave_label) {
-                char obuf[16];
-                snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
-                lv_label_set_text(s_fp_octave_label, obuf);
+        /* Octave display — update on change only */
+        static int8_t s_last_disp_octave = -99;
+        if (octave != s_last_disp_octave) {
+            s_last_disp_octave = octave;
+            if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+                if (s_fp_octave_label) {
+                    char obuf[16];
+                    snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+                    lv_label_set_text(s_fp_octave_label, obuf);
+                }
+                lv_timer_handler();
+                lvgl_port_unlock();
             }
-            lvgl_port_unlock();
         }
         return;
     }
@@ -1624,17 +1649,26 @@ static const char *s_qual_names[4] = {"","m","dim","aug"};
 
 static void chord_update(float m0_deg, float m1_deg)
 {
-    /* Map motor angles to root (0-11) and quality (0-3) */
     int root    = (int)(m0_deg / (360.0f / 12.0f)) % 12;
     int quality = (int)(m1_deg / (360.0f / 4.0f)) % 4;
     if (root < 0) root += 12;
     if (quality < 0) quality += 4;
 
-    /* Only update display when selection changes */
     if (root == s_chord_root && quality == s_chord_quality) return;
+
+    /* If a chord is actively sounding, stop old one before changing */
+    if (s_chord_active) {
+        sound_comm_stop_chord(s_chord_root, s_chord_quality, s_chord_octave);
+    }
 
     s_chord_root    = (uint8_t)root;
     s_chord_quality = (uint8_t)quality;
+
+    /* Re-trigger with new selection if key is still held */
+    if (s_chord_active) {
+        sound_comm_play_chord(s_chord_root, s_chord_quality,
+                              s_chord_octave, 100);
+    }
 
     if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
         if (s_chord_label) {
@@ -1650,16 +1684,23 @@ static void chord_update(float m0_deg, float m1_deg)
 
 /* Called from kb_note_handler when a key is pressed in chord mode */
 static void chord_note_on(uint8_t note, uint8_t velocity) {
-    (void)note;  /* any key triggers the selected chord */
+    (void)note;
+    s_chord_octave = s_synth_state.current_octave;
+    ESP_LOGI(TAG, "Chord ON: root=%s qual=%s oct=%d",
+             s_root_names[s_chord_root], s_qual_names[s_chord_quality],
+             s_chord_octave);
     sound_comm_play_chord(s_chord_root, s_chord_quality,
-                          s_synth_state.current_octave, velocity);
+                          s_chord_octave, velocity);
     s_chord_active = true;
 }
 
 /* Called from kb_note_handler when a key is released in chord mode */
 static void chord_note_off(void) {
     if (s_chord_active) {
-        sound_comm_stop_chord(s_chord_root, s_chord_quality);
+        ESP_LOGI(TAG, "Chord OFF: root=%s qual=%s oct=%d",
+                 s_root_names[s_chord_root], s_qual_names[s_chord_quality],
+                 s_chord_octave);
+        sound_comm_stop_chord(s_chord_root, s_chord_quality, s_chord_octave);
         s_chord_active = false;
     }
 }
@@ -1784,7 +1825,7 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
     s_current_page = page;
 
     /* Hide all pages, show selected one */
-    if (lvgl_port_lock(0)) {
+    if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
         for (int i = 0; i < PAGE_COUNT; i++) {
             if (s_page_objs[i] != NULL) {
                 lv_obj_add_flag(s_page_objs[i], LV_OBJ_FLAG_HIDDEN);
@@ -1793,6 +1834,7 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
         if (s_page_objs[page] != NULL) {
             lv_obj_remove_flag(s_page_objs[page], LV_OBJ_FLAG_HIDDEN);
         }
+        lv_timer_handler();
         lvgl_port_unlock();
     }
 }

@@ -1,2 +1,5 @@
 # LVGL Snapshot support (required by screen_capture)
 CONFIG_LV_USE_SNAPSHOT=y
+
+# Main task stack — needs room for lv_refr_now() during boot
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

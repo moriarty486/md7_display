@@ -325,6 +325,11 @@ esp_err_t sound_comm_send(uint8_t cmd, const uint8_t *data, size_t len)
     return sound_comm_send_frame(cmd, data, len);
 }
 
+esp_err_t sound_comm_send_fast(uint8_t cmd, const uint8_t *data, size_t len)
+{
+    return sound_comm_send_frame_fast(cmd, data, len);
+}
+
 /* ── High‑level command wrappers ─────────────────── */
 
 /* ── Fire‑and‑forget keypress bitmask (maximises response time) ── */
@@ -332,6 +337,17 @@ esp_err_t sound_comm_send_keypress_bits(uint16_t mask)
 {
     uint8_t data[2] = { (uint8_t)(mask & 0xFF), (uint8_t)((mask >> 8) & 0xFF) };
     return sound_comm_send_frame_fast(CMD_KEYPRESS_BITS, data, sizeof(data));
+}
+
+/* ── Fire-and-forget note send (no ACK) ──────────── */
+static esp_err_t sound_comm_send_note_noack(uint8_t cmd,
+                                             uint8_t note,
+                                             uint8_t velocity)
+{
+    uint8_t data[2] = { note, velocity };
+    esp_err_t err = sound_comm_send_frame_fast(cmd, data, sizeof(data));
+    uart_wait_tx_done(UART_C_PORT, pdMS_TO_TICKS(5));  /* ensure frame is out */
+    return err;
 }
 
 /* ── Send a note event with ACK‑timeout retransmit ──────── */
@@ -458,26 +474,28 @@ esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
 
     int base = 60 + root + (octave * 12);  /* C4=60, shift by octave */
     if (base < 0) base = 0;
-    if (base > 115) base = 115;  /* keep 5th within MIDI range */
+    if (base > 115) base = 115;
 
     for (int i = 0; i < 3; i++) {
         uint8_t note = (uint8_t)(base + s_chord_intervals[quality][i]);
         if (note > 127) note = 127;
-        esp_err_t err = sound_comm_note_on(note, velocity);
-        if (err != ESP_OK) return err;
+        sound_comm_send_note_noack(CMD_NOTE_ON, note, velocity);
     }
     return ESP_OK;
 }
 
-esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality)
+esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality, int8_t octave)
 {
     if (root > 11 || quality > 3) return ESP_ERR_INVALID_ARG;
 
-    uint8_t base = 60 + root;
+    int base = 60 + root + (octave * 12);
+    if (base < 0) base = 0;
+    if (base > 115) base = 115;
+    ESP_LOGI(TAG, "STOP_CHORD root=%u qual=%u oct=%d base=%d",
+             root, quality, octave, base);
     for (int i = 0; i < 3; i++) {
         uint8_t note = (uint8_t)(base + s_chord_intervals[quality][i]);
-        esp_err_t err = sound_comm_note_off(note, 0);
-        if (err != ESP_OK) return err;
+        sound_comm_send_note_noack(CMD_NOTE_OFF, note, 0);
     }
     return ESP_OK;
 }
