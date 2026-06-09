@@ -13,6 +13,10 @@
  * LCD / NV3007 code copied verbatim from lvgl.c — do not modify.
  */
 #include "synthesizer_app.h"
+/* Per-mode handler forward decls (needed by motor_table.h callbacks) */
+static void mode_freeplay_angles(float m0, float m1, int8_t oct);
+static void mode_chord_notches(uint8_t m0n, uint8_t m1n);
+static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 #include "motor_table.h"
 #include "pin_config_a.h"
 #include "i2c_protocol.h"
@@ -87,10 +91,10 @@ static lv_obj_t *s_mode_label = NULL;
 
 /* ── Chord mode overlay (Phase 2) ──────────────── */
 static lv_obj_t *s_chord_label = NULL;
-static uint8_t  s_chord_root    = 0;    /* last played root */
-static uint8_t  s_chord_quality = 0;    /* last played quality */
-static int8_t   s_chord_octave  = 0;    /* octave at play time */
+static uint8_t  s_chord_quality = 0;    /* chord quality (0-7), from M0 */
+static int8_t   s_chord_octave  = 0;    /* octave shift, from M1 */
 static bool     s_chord_active  = false; /* currently sounding */
+static uint8_t  s_last_chord_root = 0;  /* root of last played chord (from key) */
 
 /* ── Boot logo label (for progress animation) ─── */
 static lv_obj_t *s_boot_logo = NULL;
@@ -1151,8 +1155,8 @@ static const mode_motor_table_t *apply_motor_table(synth_mode_t mode)
         if (b_mode == MOTOR_MODE_DETENT) {
             motor_comm_set_detents((uint8_t)i, detents);
         }
-        ESP_LOGI(TAG, "Motor %d: %s → mode=%d det=%u snap=%d",
-                 i, slot->label, (int)b_mode, detents, slot->snap_on_enter);
+        ESP_LOGI(TAG, "Motor %d (%s): role=%d → mode=%d det=%u snap=%d",
+                 i, slot->label, (int)slot->role, (int)b_mode, detents, slot->snap_on_enter);
     }
 
     return tbl;
@@ -1645,63 +1649,91 @@ static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 static const char *s_root_names[12] = {
     "C","C#","D","D#","E","F","F#","G","G#","A","A#","B"
 };
-static const char *s_qual_names[4] = {"","m","dim","aug"};
+static const char *s_qual_names[8] = {"Maj","Min","Dim","Aug","Dom7","Maj7","Min7","m7b5"};
 
-static void chord_update(float m0_deg, float m1_deg)
+static void chord_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
-    int root    = (int)(m0_deg / (360.0f / 12.0f)) % 12;
-    int quality = (int)(m1_deg / (360.0f / 4.0f)) % 4;
-    if (root < 0) root += 12;
-    if (quality < 0) quality += 4;
+    uint8_t quality = m0_notch % 8;
+    int8_t  octave  = (int8_t)(m1_notch % 5) - 2;  /* -2..+2 */
 
-    if (root == s_chord_root && quality == s_chord_quality) return;
+    if (quality == s_chord_quality && octave == s_chord_octave) return;
 
-    /* If a chord is actively sounding, stop old one before changing */
+    /* If chord is sounding, re-trigger with new quality/octave */
     if (s_chord_active) {
-        sound_comm_stop_chord(s_chord_root, s_chord_quality, s_chord_octave);
+        sound_comm_stop_chord(s_last_chord_root, s_chord_quality, s_chord_octave);
     }
 
-    s_chord_root    = (uint8_t)root;
-    s_chord_quality = (uint8_t)quality;
+    s_chord_quality = quality;
+    s_chord_octave  = octave;
 
-    /* Re-trigger with new selection if key is still held */
     if (s_chord_active) {
-        sound_comm_play_chord(s_chord_root, s_chord_quality,
+        sound_comm_play_chord(s_last_chord_root, s_chord_quality,
                               s_chord_octave, 100);
     }
 
     if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
         if (s_chord_label) {
             char buf[32];
-            snprintf(buf, sizeof(buf), "%s%s",
-                     s_root_names[root], s_qual_names[quality]);
+            if (s_chord_active) {
+                snprintf(buf, sizeof(buf), "%s%s  Oct:%+d",
+                         s_root_names[s_last_chord_root], s_qual_names[quality],
+                         octave);
+            } else {
+                snprintf(buf, sizeof(buf), "%s  Oct:%+d",
+                         s_qual_names[quality], octave);
+            }
             lv_label_set_text(s_chord_label, buf);
             lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_timer_handler();
+        lvgl_port_unlock();
+    }
+}
+
+/* Called from kb_note_handler when a key is pressed in chord mode.
+ * The pressed key determines the ROOT (C key → C chord, etc.);
+ * Motor 0 selects the QUALITY, Motor 1 selects the octave. */
+static void chord_note_on(uint8_t note, uint8_t velocity) {
+    uint8_t root = (note - 60) % 12;  /* map MIDI note to root 0-11 */
+    s_last_chord_root = root;
+    ESP_LOGI(TAG, "Chord ON: %s%s oct=%d",
+             s_root_names[root], s_qual_names[s_chord_quality],
+             s_chord_octave);
+    sound_comm_play_chord(root, s_chord_quality,
+                          s_chord_octave, velocity);
+    s_chord_active = true;
+
+    /* Update display to show root */
+    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (s_chord_label) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%s%s  Oct:%+d",
+                     s_root_names[root], s_qual_names[s_chord_quality],
+                     s_chord_octave);
+            lv_label_set_text(s_chord_label, buf);
         }
         lvgl_port_unlock();
     }
 }
 
-/* Called from kb_note_handler when a key is pressed in chord mode */
-static void chord_note_on(uint8_t note, uint8_t velocity) {
-    (void)note;
-    s_chord_octave = s_synth_state.current_octave;
-    ESP_LOGI(TAG, "Chord ON: root=%s qual=%s oct=%d",
-             s_root_names[s_chord_root], s_qual_names[s_chord_quality],
-             s_chord_octave);
-    sound_comm_play_chord(s_chord_root, s_chord_quality,
-                          s_chord_octave, velocity);
-    s_chord_active = true;
-}
-
 /* Called from kb_note_handler when a key is released in chord mode */
 static void chord_note_off(void) {
     if (s_chord_active) {
-        ESP_LOGI(TAG, "Chord OFF: root=%s qual=%s oct=%d",
-                 s_root_names[s_chord_root], s_qual_names[s_chord_quality],
+        ESP_LOGI(TAG, "Chord OFF: %s%s oct=%d",
+                 s_root_names[s_last_chord_root], s_qual_names[s_chord_quality],
                  s_chord_octave);
-        sound_comm_stop_chord(s_chord_root, s_chord_quality, s_chord_octave);
+        sound_comm_stop_chord(s_last_chord_root, s_chord_quality, s_chord_octave);
         s_chord_active = false;
+
+        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            if (s_chord_label) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%s  Oct:%+d",
+                         s_qual_names[s_chord_quality], s_chord_octave);
+                lv_label_set_text(s_chord_label, buf);
+            }
+            lvgl_port_unlock();
+        }
     }
 }
 
@@ -1750,6 +1782,19 @@ static void i2c_status_update_task(void *pvParameters) {
 /*  LEDs 12‑13: always show current octave (for new keys)           */
 /* ================================================================ */
 
+/* ═══════════════════════════════════════════════════════
+ *  Mode callback wrappers — match motor_table signatures
+ * ═══════════════════════════════════════════════════════ */
+static void mode_freeplay_angles(float m0, float m1, int8_t oct) {
+    freeplay_update(m0, m1, oct);
+}
+static void mode_chord_notches(uint8_t m0n, uint8_t m1n) {
+    chord_update_notches(m0n, m1n);
+}
+static void mode_settings_notches(uint8_t m0n, uint8_t m1n) {
+    settings_update_from_notches(m0n, m1n);
+}
+
 /* ================================================================ */
 /*  Octave poll task — watches for Board B knob changes             */
 /* ================================================================ */
@@ -1765,17 +1810,19 @@ static void synth_octave_poll_task(void *pvParameters)
     bool led_dirty = false;
 
     for (;;) {
-        /* In settings: pause octave tracking, let led_refresh() manage LEDs */
-        if (s_current_mode != SYNTH_MODE_SETTINGS) {
+        /* ── Read current mode table ────────────── */
+        const mode_motor_table_t *tbl = &s_motor_table[s_current_mode];
+
+        /* ── Octave tracking (only if mode uses it) ── */
+        if (tbl->track_octave) {
             if (synth_state_poll_octave(&s_synth_state)) led_dirty = true;
             if (led_dirty) { led_refresh(); led_dirty = false; }
         } else {
-            led_refresh();  /* handles settings LED state (all-off + C_HIGH yellow) */
+            led_refresh();  /* mode-specific LED handled inside */
         }
         fn_key_poll();
 
-        /* Keep sending mode commands while in settings (robust delivery)
-         * Skip if calibration is active — user needs free-spin motors. */
+        /* ── Settings mode: periodic motor re-send ── */
         static uint32_t s_last_mode_send_ms = 0;
         uint32_t now_ms = esp_timer_get_time() / 1000;
         if (s_current_mode == SYNTH_MODE_SETTINGS &&
@@ -1784,25 +1831,23 @@ static void synth_octave_poll_task(void *pvParameters)
             s_last_mode_send_ms = now_ms;
             motor_comm_set_mode(0, MOTOR_MODE_DETENT);
             motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-            motor_comm_set_detents(0, s_motor_table[SYNTH_MODE_SETTINGS].m[0].detents);
-            motor_comm_set_detents(1, s_motor_table[SYNTH_MODE_SETTINGS].m[1].detents);
+            motor_comm_set_detents(0, tbl->m[0].detents);
+            motor_comm_set_detents(1, tbl->m[1].detents);
         }
 
-        /* Poll for notch positions from Board B (authoritative) */
-        uint8_t m0_notch, m1_notch;
-        if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
-            settings_update_from_notches(m0_notch, m1_notch);
-        }
-
-        float m0_deg, m1_deg;
-        if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
-            /* Free Play: engine/octave/bend display */
-            if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
-                freeplay_update(m0_deg, m1_deg, s_synth_state.current_octave);
+        /* ── Dispatch notches via table callback ── */
+        if (tbl->on_notches) {
+            uint8_t m0_notch, m1_notch;
+            if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
+                tbl->on_notches(m0_notch, m1_notch);
             }
-            /* Chord: root + quality from motor positions */
-            if (s_current_mode == SYNTH_MODE_CHORD) {
-                chord_update(m0_deg, m1_deg);
+        }
+
+        /* ── Dispatch angles via table callback ── */
+        if (tbl->on_angles) {
+            float m0_deg, m1_deg;
+            if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
+                tbl->on_angles(m0_deg, m1_deg, s_synth_state.current_octave);
             }
         }
 
@@ -2054,6 +2099,15 @@ esp_err_t synthesizer_app_init(void) {
     }
     if (!b_ready) ESP_LOGW(TAG, "Board B did not respond in %d ms", MAX_WAIT_MS);
     if (!c_ready) ESP_LOGW(TAG, "Board C did not respond in %d ms", MAX_WAIT_MS);
+
+    /* Apply motor table for the restored mode — motors were configured
+     * with defaults before Board B was online, so the detent counts
+     * from the table were never sent. */
+    if (b_ready) {
+        apply_motor_table(s_current_mode);
+        ESP_LOGI(TAG, "Boot: applied motor table for mode %s",
+                 synthesizer_app_mode_name(s_current_mode));
+    }
 
     /* Fill bar to 100% and hold briefly so user sees completion */
     if (lvgl_port_lock(pdMS_TO_TICKS(500))) {

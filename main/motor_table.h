@@ -38,9 +38,16 @@ typedef struct {
 } motor_slot_t;
 
 /* ── Per-mode table entry ──────────────────────── */
+/* Forward-declare callback types */
+typedef void (*mode_angles_cb)(float m0_deg, float m1_deg, int8_t octave);
+typedef void (*mode_notches_cb)(uint8_t m0_notch, uint8_t m1_notch);
+
 typedef struct {
-    const char   *mode_name;
-    motor_slot_t  m[2];           /* index 0 = M0 (left knob), 1 = M1 (right disc) */
+    const char     *mode_name;
+    motor_slot_t    m[2];
+    bool            track_octave;    /* M0 controls octave in this mode? */
+    mode_angles_cb  on_angles;       /* called on motor angle update */
+    mode_notches_cb on_notches;      /* called on motor notch update */
 } mode_motor_table_t;
 
 /* ── The master table (indexed by synth_mode_t) ── */
@@ -48,6 +55,9 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
     /* ── Free Play ─────────────────────────────── */
     [SYNTH_MODE_FREE_PLAY] = {
         .mode_name = "Free Play",
+        .track_octave = true,
+        .on_angles = mode_freeplay_angles,
+        .on_notches = NULL,
         .m = {
             /* M0: octave knob */
             { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
@@ -60,18 +70,24 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
     /* ── Chord ─────────────────────────────────── */
     [SYNTH_MODE_CHORD] = {
         .mode_name = "Chord",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = mode_chord_notches,
         .m = {
-            /* M0: 12 root notes */
-            { .label="Root",     .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=12,       .snap_on_enter=true  },
-            /* M1: 4 chord qualities */
+            /* M0: chord quality (Maj, Min, Dim, Aug, Dom7, Maj7, Min7, Min7b5) */
             { .label="Quality",  .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=4,        .snap_on_enter=true  },
+              .detents=8,        .snap_on_enter=true  },
+            /* M1: octave shift */
+            { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=5,        .snap_on_enter=false },
         }
     },
     /* ── Looper ────────────────────────────────── */
     [SYNTH_MODE_LOOPER] = {
         .mode_name = "Looper",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = NULL,
         .m = {
             { .label="Track",    .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=4,        .snap_on_enter=false },
@@ -82,6 +98,9 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
     /* ── Beat ──────────────────────────────────── */
     [SYNTH_MODE_BEAT] = {
         .mode_name = "Beat",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = NULL,
         .m = {
             { .label="Pattern",  .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=8,        .snap_on_enter=false },
@@ -92,6 +111,9 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
     /* ── Settings ──────────────────────────────── */
     [SYNTH_MODE_SETTINGS] = {
         .mode_name = "Settings",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = mode_settings_notches,
         .m = {
             /* M0: menu cursor */
             { .label="Menu",     .role=MOTOR_ROLE_DETENT_SELECTOR,

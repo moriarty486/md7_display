@@ -459,25 +459,31 @@ void sound_comm_get_cached_status(uint8_t *cpu_load_pct, uint8_t *underrun)
 }
 
 /* ── Chord helpers ───────────────────────────────── */
-
-static const int8_t s_chord_intervals[4][3] = {
-    {0, 4, 7},  /* Major: root, major 3rd, perfect 5th */
-    {0, 3, 7},  /* Minor: root, minor 3rd, perfect 5th */
-    {0, 3, 6},  /* Dim:   root, minor 3rd, dim 5th    */
-    {0, 4, 8},  /* Aug:   root, major 3rd, aug 5th    */
+/* Interval table: 8 qualities × up to 4 notes (0 = no note for triads) */
+static const int8_t s_chord_intervals[8][4] = {
+    {0, 4, 7,  0},  /* Maj:   root, 3rd, 5th */
+    {0, 3, 7,  0},  /* Min:   root, b3rd, 5th */
+    {0, 3, 6,  0},  /* Dim:   root, b3rd, b5th */
+    {0, 4, 8,  0},  /* Aug:   root, 3rd, #5th */
+    {0, 4, 7, 10},   /* Dom7:  root, 3rd, 5th, b7th */
+    {0, 4, 7, 11},   /* Maj7:  root, 3rd, 5th, 7th */
+    {0, 3, 7, 10},   /* Min7:  root, b3rd, 5th, b7th */
+    {0, 3, 6, 10},   /* m7b5:  root, b3rd, b5th, b7th */
 };
 
 esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
                                 int8_t octave, uint8_t velocity)
 {
-    if (root > 11 || quality > 3) return ESP_ERR_INVALID_ARG;
+    if (root > 11 || quality > 7) return ESP_ERR_INVALID_ARG;
 
-    int base = 60 + root + (octave * 12);  /* C4=60, shift by octave */
+    int base = 60 + root + (octave * 12);
     if (base < 0) base = 0;
     if (base > 115) base = 115;
 
-    for (int i = 0; i < 3; i++) {
-        uint8_t note = (uint8_t)(base + s_chord_intervals[quality][i]);
+    for (int i = 0; i < 4; i++) {
+        int8_t interval = s_chord_intervals[quality][i];
+        if (interval == 0 && i > 0) continue;  /* triad: skip 4th note */
+        uint8_t note = (uint8_t)(base + interval);
         if (note > 127) note = 127;
         sound_comm_send_note_noack(CMD_NOTE_ON, note, velocity);
     }
@@ -486,15 +492,17 @@ esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
 
 esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality, int8_t octave)
 {
-    if (root > 11 || quality > 3) return ESP_ERR_INVALID_ARG;
+    if (root > 11 || quality > 7) return ESP_ERR_INVALID_ARG;
 
     int base = 60 + root + (octave * 12);
     if (base < 0) base = 0;
     if (base > 115) base = 115;
     ESP_LOGI(TAG, "STOP_CHORD root=%u qual=%u oct=%d base=%d",
              root, quality, octave, base);
-    for (int i = 0; i < 3; i++) {
-        uint8_t note = (uint8_t)(base + s_chord_intervals[quality][i]);
+    for (int i = 0; i < 4; i++) {
+        int8_t interval = s_chord_intervals[quality][i];
+        if (interval == 0 && i > 0) continue;
+        uint8_t note = (uint8_t)(base + interval);
         sound_comm_send_note_noack(CMD_NOTE_OFF, note, 0);
     }
     return ESP_OK;
