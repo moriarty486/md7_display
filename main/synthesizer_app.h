@@ -30,7 +30,8 @@ typedef enum {
     SYNTH_MODE_CHORD,
     SYNTH_MODE_LOOPER,
     SYNTH_MODE_BEAT,
-    SYNTH_MODE_SETTINGS,
+    SYNTH_MODE_SAMPLER,
+    SYNTH_MODE_SETTINGS,  /* always last for Fn-cycle wrap */
     SYNTH_MODE_COUNT
 } synth_mode_t;
 

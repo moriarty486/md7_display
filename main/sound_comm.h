@@ -100,6 +100,57 @@ bool sound_comm_is_alive(void);
  */
 void sound_comm_get_cached_status(uint8_t *cpu_load_pct, uint8_t *underrun);
 
+/* ── SD Card File Operations ─────────────────── */
+
+/** Maximum filename length for SD file listings */
+#define SD_FILENAME_MAX  64
+
+/** Maximum queued SD response entries */
+#define SD_RESP_QUEUE_MAX  48
+
+/** A single SD file entry */
+typedef struct {
+    char     name[SD_FILENAME_MAX];
+    uint8_t  flags;    /* bit0=wav, bit1=sf2, bit2=dir */
+    uint8_t  name_len;
+} sd_file_info_t;
+
+/**
+ * Request a directory listing from Board C's SD card.
+ * The response arrives asynchronously via CMD_SD_LIST_RESP frames.
+ * Call sound_comm_poll_sd_response() to collect entries.
+ *
+ * @return ESP_OK if the request was sent
+ */
+esp_err_t sound_comm_sd_request_list(void);
+
+/**
+ * Request Board C to load a sample file into a sampler bank.
+ *
+ * @param bank      Sampler bank index (0-3)
+ * @param filename  File name (e.g. "Piano.wav")
+ * @return ESP_OK if the request was sent
+ */
+esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename);
+
+/**
+ * Poll for pending SD response frames (CMD_SD_LIST_RESP and CMD_SD_LOAD_RESP).
+ * Called from the main loop.
+ *
+ * @param entries     Output array for file list entries (may be NULL)
+ * @param max_entries Max entries size
+ * @param out_count   Number of entries received
+ * @param out_loaded_bank  Bank that was loaded (0xFF = none)
+ * @param out_loaded_name  Name of loaded file (may be NULL)
+ * @param out_loaded_ok    True if load succeeded
+ * @return true if any SD response was processed this cycle
+ */
+bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
+                                  int *out_count,
+                                  uint8_t *out_loaded_bank,
+                                  char *out_loaded_name, int name_max,
+                                  bool *out_loaded_ok);
+
 #ifdef __cplusplus
 }
 #endif

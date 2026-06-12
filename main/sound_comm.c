@@ -46,6 +46,9 @@ static volatile uint8_t s_ack_note     = 0;
 #define KEYPRESS_ACK_TIMEOUT_MS  50
 #define KEYPRESS_MAX_RETRIES      1
 
+/* ── Forward: SD response handler (defined after API) ── */
+void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len);
+
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
                                        size_t data_len)
@@ -234,6 +237,7 @@ static void sound_comm_rx_task(void *pvParameters)
                      * state: 0=released, 1=pressed */
                     extern bool s_btn_fn_pressed;
                     extern bool s_btn_c_high_pressed;
+                    extern bool s_btn_aux1_pressed;
                     extern int8_t s_btn_c_high_octave;
                     extern synth_state_t s_synth_state;
                     uint8_t btn_id = buf[1];
@@ -250,9 +254,14 @@ static void sound_comm_rx_task(void *pvParameters)
                         s_btn_c_high_pressed = pressed;
                     }
                     else if (btn_id == 1) s_btn_fn_pressed     = pressed;
+                    else if (btn_id == 2) s_btn_aux1_pressed   = pressed;
                     /* Trigger LED refresh from synthesizer_app */
                     extern void led_refresh(void);
                     led_refresh();
+                }
+                else if (cmd == CMD_SD_LIST_RESP || cmd == CMD_SD_LOAD_RESP) {
+                    /* Forward SD response to the SD bridge handler */
+                    sound_comm_on_sd_response(cmd, buf, (uint8_t)data_idx);
                 }
             } else {
                 ESP_LOGW(TAG, "RX checksum mismatch: calc=0x%02X got=0x%02X", calc, b);
@@ -520,4 +529,133 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct)
     ESP_LOGI(TAG, "SET_HP_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_HP_VOL, data, sizeof(data));
+}
+
+/* ═══════════════════════════════════════════════
+ *  SD Card File Operations
+ * ═══════════════════════════════════════════════ */
+
+/* ── SD response ring buffer ─────────────────── */
+#define SD_RESP_QUEUE_MAX  48
+static sd_file_info_t s_sd_resp_entries[SD_RESP_QUEUE_MAX];
+static int            s_sd_resp_count       = 0;
+static uint8_t        s_sd_resp_total       = 0;  /* expected total from header */
+static bool           s_sd_resp_header_rcvd = false;
+
+static uint8_t        s_sd_loaded_bank      = 0xFF;
+static char           s_sd_loaded_name[SD_FILENAME_MAX] = {0};
+static bool           s_sd_loaded_ok        = false;
+static bool           s_sd_loaded_pending   = false;
+
+esp_err_t sound_comm_sd_request_list(void)
+{
+    ESP_LOGI(TAG, "SD_LIST request → Board C");
+    s_sd_resp_count       = 0;
+    s_sd_resp_total       = 0;
+    s_sd_resp_header_rcvd = false;
+    return sound_comm_send_frame(CMD_SD_LIST, NULL, 0);
+}
+
+esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename)
+{
+    if (bank > 3) return ESP_ERR_INVALID_ARG;
+    size_t fname_len = strlen(filename);
+    if (fname_len > SD_FILENAME_MAX - 1) fname_len = SD_FILENAME_MAX - 1;
+
+    uint8_t data[1 + SD_FILENAME_MAX];
+    data[0] = bank;
+    data[1] = (uint8_t)fname_len;
+    memcpy(&data[2], filename, fname_len);
+
+    ESP_LOGI(TAG, "SD_LOAD bank=%d file=%s", bank, filename);
+    s_sd_loaded_pending = false;
+    return sound_comm_send_frame(CMD_SD_LOAD, data, 2 + fname_len);
+}
+
+/* Called from the UART RX handler when a CMD_SD_LIST_RESP or
+ * CMD_SD_LOAD_RESP frame arrives.  Stores data for later poll. */
+void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len)
+{
+    /* NOTE: `data` points to the raw frame buffer where
+     * data[0] = CMD byte.  Payload starts at data[1]. */
+    if (cmd == CMD_SD_LIST_RESP) {
+        if (!s_sd_resp_header_rcvd && len >= 2) {
+            /* First response: header — data[1] = total count */
+            s_sd_resp_total = data[1];
+            s_sd_resp_header_rcvd = true;
+            s_sd_resp_count = 0;
+            ESP_LOGD(TAG, "SD_LIST header: %d files expected", s_sd_resp_total);
+        } else if (s_sd_resp_header_rcvd && len >= 3) {
+            /* Entry frame: data[1]=flags, data[2]=name_len, data[3..]=name */
+            if (s_sd_resp_count < SD_RESP_QUEUE_MAX) {
+                sd_file_info_t *e = &s_sd_resp_entries[s_sd_resp_count];
+                e->flags    = data[1];
+                e->name_len = data[2];
+                size_t copy = (e->name_len < SD_FILENAME_MAX - 1)
+                              ? e->name_len : SD_FILENAME_MAX - 1;
+                if (copy > 0 && len >= (int)(3 + copy)) {
+                    memcpy(e->name, &data[3], copy);
+                    e->name[copy] = '\0';
+                } else {
+                    e->name[0] = '\0';
+                }
+                s_sd_resp_count++;
+            }
+        }
+    } else if (cmd == CMD_SD_LOAD_RESP && len >= 4) {
+        /* data[1]=bank, data[2]=result, data[3]=name_len, data[4..]=name */
+        s_sd_loaded_bank = data[1];
+        s_sd_loaded_ok   = (data[2] == 0x00);
+        uint8_t name_len = data[3];
+        if (name_len > 0 && len >= (int)(4 + name_len)) {
+            size_t copy = (name_len < SD_FILENAME_MAX - 1)
+                          ? name_len : SD_FILENAME_MAX - 1;
+            memcpy(s_sd_loaded_name, &data[4], copy);
+            s_sd_loaded_name[copy] = '\0';
+        } else {
+            s_sd_loaded_name[0] = '\0';
+        }
+        s_sd_loaded_pending = true;
+        ESP_LOGI(TAG, "SD_LOAD_RESP: bank=%d ok=%d name=%s",
+                 s_sd_loaded_bank, s_sd_loaded_ok, s_sd_loaded_name);
+    }
+}
+
+bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
+                                  int *out_count,
+                                  uint8_t *out_loaded_bank,
+                                  char *out_loaded_name, int name_max,
+                                  bool *out_loaded_ok)
+{
+    bool had_data = false;
+
+    /* Copy file listing entries to caller — only when ALL entries
+     * have arrived (total count matches).  Otherwise wait. */
+    if (entries && out_count && s_sd_resp_header_rcvd
+        && s_sd_resp_count >= s_sd_resp_total && s_sd_resp_total > 0) {
+        int n = (s_sd_resp_count < max_entries) ? s_sd_resp_count : max_entries;
+        memcpy(entries, s_sd_resp_entries, (size_t)n * sizeof(sd_file_info_t));
+        *out_count = n;
+        had_data = true;
+        /* Reset for next request */
+        s_sd_resp_header_rcvd = false;
+        s_sd_resp_count = 0;
+        s_sd_resp_total = 0;
+    } else if (out_count) {
+        *out_count = 0;
+    }
+
+    /* Copy load response */
+    if (s_sd_loaded_pending) {
+        s_sd_loaded_pending = false;
+        if (out_loaded_bank)  *out_loaded_bank = s_sd_loaded_bank;
+        if (out_loaded_name && name_max > 0) {
+            strncpy(out_loaded_name, s_sd_loaded_name, name_max - 1);
+            out_loaded_name[name_max - 1] = '\0';
+        }
+        if (out_loaded_ok)    *out_loaded_ok   = s_sd_loaded_ok;
+        had_data = true;
+    }
+
+    return had_data;
 }

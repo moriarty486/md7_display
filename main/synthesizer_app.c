@@ -16,6 +16,7 @@
 /* Per-mode handler forward decls (needed by motor_table.h callbacks) */
 static void mode_freeplay_angles(float m0, float m1, int8_t oct);
 static void mode_chord_notches(uint8_t m0n, uint8_t m1n);
+static void mode_sampler_notches(uint8_t m0n, uint8_t m1n);
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 #include "motor_table.h"
 #include "pin_config_a.h"
@@ -95,6 +96,19 @@ static uint8_t  s_chord_quality = 0;    /* chord quality (0-7), from M0 */
 static int8_t   s_chord_octave  = 0;    /* octave shift, from M1 */
 static bool     s_chord_active  = false; /* currently sounding */
 static uint8_t  s_last_chord_root = 0;  /* root of last played chord (from key) */
+
+/* ── Sampler mode state ────────────────────────── */
+static uint8_t  s_sampler_bank   = 0;   /* 0-3 mapped to FX 31-34 */
+static int8_t   s_sampler_octave = 0;
+
+/* ── SD file explorer state ───────────────────── */
+static bool       s_file_explorer_active = false;
+static bool       s_file_list_loaded     = false;
+static sd_file_info_t s_file_entries[SD_RESP_QUEUE_MAX];
+static int        s_file_count           = 0;
+static int        s_file_cursor          = 0;
+static bool       s_file_load_pending    = false;
+static char       s_last_loaded_sample[SD_FILENAME_MAX] = {0};
 
 /* ── Boot logo label (for progress animation) ─── */
 static lv_obj_t *s_boot_logo = NULL;
@@ -894,6 +908,7 @@ static const int s_key_led_index[NUM_KEYS] = {
 /* Board C button state (updated by sound_comm RX task) */
 bool s_btn_fn_pressed     = false;
 bool s_btn_c_high_pressed = false;
+bool s_btn_aux1_pressed   = false;
 int8_t s_btn_c_high_octave = 0;   /* octave locked at press time */
 
 /* ── LED brightness control (0-100%) ───────────── */
@@ -1095,6 +1110,7 @@ const char *synthesizer_app_mode_name(synth_mode_t mode) {
     case SYNTH_MODE_CHORD:     return "Chord";
     case SYNTH_MODE_LOOPER:    return "Looper";
     case SYNTH_MODE_BEAT:      return "Beat";
+    case SYNTH_MODE_SAMPLER:   return "Sampler";
     case SYNTH_MODE_SETTINGS:  return "Settings";
     default:                   return "Unknown";
     }
@@ -1113,6 +1129,8 @@ static void update_mode_label(void) {
     case SYNTH_MODE_CHORD:     color = lv_color_hex(0x4488FF); break;  /* blue   */
     case SYNTH_MODE_LOOPER:    color = lv_color_hex(0xFF8800); break;  /* orange */
     case SYNTH_MODE_BEAT:      color = lv_color_hex(0xFF4444); break;  /* red    */
+    case SYNTH_MODE_SAMPLER:   color = lv_color_hex(0xFF44FF); break;  /* purple */
+    case SYNTH_MODE_SETTINGS:  color = lv_color_hex(0xCCCCCC); break;  /* grey   */
     default:                   color = lv_color_hex(0xAAAAAA); break;  /* grey   */
     }
     lv_obj_set_style_text_color(s_mode_label, color, 0);
@@ -1197,6 +1215,12 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         led_refresh();
     }
 
+    /* Close file explorer when leaving sampler mode */
+    if (s_current_mode == SYNTH_MODE_SAMPLER && mode != SYNTH_MODE_SAMPLER) {
+        s_file_explorer_active = false;
+        s_file_list_loaded = false;
+    }
+
     ESP_LOGI(TAG, "Mode switch: %s → %s",
              synthesizer_app_mode_name(s_current_mode),
              synthesizer_app_mode_name(mode));
@@ -1244,6 +1268,36 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     case SYNTH_MODE_LOOPER:
     case SYNTH_MODE_BEAT:
         synthesizer_app_show_page(PAGE_MAIN);
+        break;
+    case SYNTH_MODE_SAMPLER:
+        synthesizer_app_show_page(PAGE_MAIN);
+        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+        sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+        /* Set initial sampler bank FX */
+        sound_comm_set_sound_fx(31 + s_sampler_bank);
+        /* Show sampler label */
+        if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
+            if (s_chord_label) {
+                const char *bank_names[] = {"Piano","Drums","SFX","Custom"};
+                char buf[48];
+                snprintf(buf, sizeof(buf), "B:%s O:%+d  [Hold key to play]",
+                         bank_names[s_sampler_bank], s_sampler_octave);
+                lv_label_set_text(s_chord_label, buf);
+                lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+            }
+            lvgl_port_unlock();
+        }
+        /* Snap M0 (bank) to nearest detent */
+        if (tbl && tbl->m[0].snap_on_enter) {
+            uint8_t snap_mask = 0;
+            if (tbl->m[0].snap_on_enter) snap_mask |= 0x01;
+            if (tbl->m[1].snap_on_enter) snap_mask |= 0x02;
+            motor_comm_snap_to_zero(snap_mask);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            apply_motor_table(mode);
+        }
+        ESP_LOGI(TAG, "Sampler mode: M0=%u det, M1=%u det",
+                 tbl ? tbl->m[0].detents : 0, tbl ? tbl->m[1].detents : 0);
         break;
     case SYNTH_MODE_SETTINGS:
         s_settings_cursor = 0;
@@ -1429,13 +1483,22 @@ static void fn_key_state_update(bool pressed) {
 
 /* ── Sound engine names for display ────────────── */
 static const char *s_sound_fx_names[] = {
-    "Saw", "Sine", "Triangle", "Square", "E.Piano", "Bell",
-    "Piano", "Strings", "Juno Poly", "Flute", "Brass", "Ocean Pad",
-    "Clarinet", "Wurli", "Vox Ahh", "Vibraphone", "Acoustic",
-    "Harp", "Humming", "Robbo", "Shutter", "SawSquare",
-    "Organ Jazz", "Organ Full", "Organ Soft"
+    /* 0-4: MultiSawSynth */
+    "Saw", "Juno Poly", "Robbo", "SawSquare", "Shutter",
+    /* 5-12: EasySynth */
+    "Vibes", "Brass", "Clarinet", "Harp", "Strings",
+    "Lead", "Flute", "Organ",
+    /* 13-18: ML_EPiano */
+    "Piano", "Wurli", "StringsEns", "Vox Ahh", "OceanPad", "Acoustic",
+    /* 19-26: FmSynth */
+    "FM EPiano", "FM Bell", "FM Brass", "FM Bass", "FM Strings",
+    "FM Lead", "FM Organ", "FM Steel",
+    /* 27-30: Organ */
+    "Org Jazz", "Org Full", "Org Soft", "Org Perc",
+    /* 31-34: Sampler */
+    "Samp Piano", "Samp Drums", "Samp SFX", "Samp Custom",
 };
-#define NUM_SOUND_FX  25
+#define NUM_SOUND_FX  35
 
 static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 {
@@ -1783,6 +1846,189 @@ static void i2c_status_update_task(void *pvParameters) {
 /* ================================================================ */
 
 /* ═══════════════════════════════════════════════════════
+ *  Sampler mode — Motor notch handler
+ *
+ *  M0 selects the sample bank (0-3 → Sound FX IDs 31-34)
+ *  M1 controls octave shift (-2 to +2)
+ * ═══════════════════════════════════════════════════════ */
+
+/* ── File explorer state ─────────────────────── */
+static void sd_file_explorer_toggle(void);
+static void sd_file_explorer_poll(void);
+
+/* Called on AUX1 short press (edge-triggered in octave poll) */
+static void sd_file_explorer_toggle(void)
+{
+    if (s_current_mode != SYNTH_MODE_SAMPLER) {
+        ESP_LOGI(TAG, "AUX1: file explorer only available in Sampler mode");
+        return;
+    }
+
+    if (s_file_explorer_active) {
+        /* Exit file explorer — if a file was selected, load it */
+        if (s_file_count > 0 && s_file_cursor < s_file_count) {
+            sd_file_info_t *sel = &s_file_entries[s_file_cursor];
+            ESP_LOGI(TAG, "AUX1: loading file: %s", sel->name);
+            sound_comm_sd_load(s_sampler_bank, sel->name);
+            s_file_load_pending = true;
+        }
+        s_file_explorer_active = false;
+        ESP_LOGI(TAG, "AUX1: file explorer closed");
+    } else {
+        /* Enter file explorer — request SD listing */
+        s_file_explorer_active = true;
+        s_file_list_loaded = false;
+        s_file_count = 0;
+        s_file_cursor = 0;
+        sound_comm_sd_request_list();
+        ESP_LOGI(TAG, "AUX1: file explorer opened, requesting SD list…");
+    }
+}
+
+/* Poll SD responses and update file explorer UI */
+static void sd_file_explorer_poll(void)
+{
+    int count = 0;
+    uint8_t loaded_bank = 0xFF;
+    char loaded_name[SD_FILENAME_MAX] = {0};
+    bool loaded_ok = false;
+
+    bool had = sound_comm_poll_sd_response(s_file_entries, SD_RESP_QUEUE_MAX,
+                                            &count,
+                                            &loaded_bank, loaded_name,
+                                            SD_FILENAME_MAX, &loaded_ok);
+    if (!had) return;
+
+    /* File listing arrived — show all files */
+    if (count > 0) {
+        s_file_count = count;
+        s_file_list_loaded = true;
+        s_file_cursor = 0;
+        ESP_LOGI(TAG, "SD list: %d files received", count);
+
+        /* Build multi-line display of all files */
+        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            if (s_chord_label) {
+                char buf[512];
+                int off = 0;
+                for (int i = 0; i < count; i++) {
+                    const char *marker = (i == 0) ? ">" : " ";
+                    off += snprintf(buf + off, sizeof(buf) - off,
+                                    "%s%s\n", marker, s_file_entries[i].name);
+                    if (off >= (int)sizeof(buf) - 32) break; /* safety */
+                }
+                if (count == 0) {
+                    snprintf(buf, sizeof(buf), "(no audio files on SD)");
+                }
+                lv_label_set_text(s_chord_label, buf);
+                lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+            }
+            lv_timer_handler();
+            lvgl_port_unlock();
+        }
+    }
+
+    /* File loaded confirmation */
+    if (loaded_bank != 0xFF && loaded_name[0] != '\0') {
+        /* Actually the function always resets, so loaded_bank won't be 0xFF
+         * after the first poll. The flag s_sd_loaded_pending handles it.
+         * Use s_file_load_pending to know when to update */
+        if (s_file_load_pending) {
+            s_file_load_pending = false;
+            strncpy(s_last_loaded_sample, loaded_name, SD_FILENAME_MAX - 1);
+            s_last_loaded_sample[SD_FILENAME_MAX - 1] = '\0';
+            ESP_LOGI(TAG, "Sample loaded: %s (bank=%d, ok=%d)",
+                     loaded_name, loaded_bank, loaded_ok);
+
+            /* Update sampler display */
+            if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+                if (s_chord_label) {
+                    char buf[96];
+                    if (loaded_ok) {
+                        snprintf(buf, sizeof(buf), "Loaded: %s  O:%+d",
+                                 loaded_name, s_sampler_octave);
+                    } else {
+                        snprintf(buf, sizeof(buf), "FAIL: %s", loaded_name);
+                    }
+                    lv_label_set_text(s_chord_label, buf);
+                    lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+                }
+                lv_timer_handler();
+                lvgl_port_unlock();
+            }
+        }
+    }
+}
+
+static void sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
+{
+    /* ── File explorer mode: M0 navigates file list ── */
+    if (s_file_explorer_active && s_file_list_loaded && s_file_count > 0) {
+        uint8_t cursor = m0_notch % s_file_count;
+        int8_t  octave = (int8_t)(m1_notch % 5) - 2;
+
+        if (cursor != (uint8_t)s_file_cursor) {
+            s_file_cursor = (int)cursor;
+            if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+                if (s_chord_label) {
+                    /* Rebuild the full file list with new cursor position */
+                    char buf[512];
+                    int off = 0;
+                    for (int i = 0; i < s_file_count; i++) {
+                        const char *marker = (i == s_file_cursor) ? ">" : " ";
+                        off += snprintf(buf + off, sizeof(buf) - off,
+                                        "%s%s\n", marker, s_file_entries[i].name);
+                        if (off >= (int)sizeof(buf) - 32) break;
+                    }
+                    lv_label_set_text(s_chord_label, buf);
+                }
+                lv_timer_handler();
+                lvgl_port_unlock();
+            }
+        }
+        if (octave != s_sampler_octave) {
+            s_sampler_octave = octave;
+            sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&octave, 1);
+        }
+        return;
+    }
+
+    uint8_t bank  = m0_notch % 4;
+    int8_t  octave = (int8_t)(m1_notch % 5) - 2;
+
+    if (bank != s_sampler_bank) {
+        s_sampler_bank = bank;
+        uint8_t fx_id = 31 + bank;
+        sound_comm_set_sound_fx(fx_id);
+        ESP_LOGI(TAG, "Sampler bank: %d (FX %d)", bank, fx_id);
+    }
+
+    if (octave != s_sampler_octave) {
+        s_sampler_octave = octave;
+        sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&octave, 1);
+        ESP_LOGI(TAG, "Sampler octave: %+d", octave);
+    }
+
+    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (s_chord_label) {
+            char buf[96];
+            const char *bank_names[] = {"Piano","Drums","SFX","Custom"};
+            if (s_last_loaded_sample[0]) {
+                snprintf(buf, sizeof(buf), "B:%s [%s]  O:%+d",
+                         bank_names[bank], s_last_loaded_sample, octave);
+            } else {
+                snprintf(buf, sizeof(buf), "B:%s O:%+d  [AUX1:browse SD]",
+                         bank_names[bank], octave);
+            }
+            lv_label_set_text(s_chord_label, buf);
+            lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_timer_handler();
+        lvgl_port_unlock();
+    }
+}
+
+/* ═══════════════════════════════════════════════════════
  *  Mode callback wrappers — match motor_table signatures
  * ═══════════════════════════════════════════════════════ */
 static void mode_freeplay_angles(float m0, float m1, int8_t oct) {
@@ -1790,6 +2036,9 @@ static void mode_freeplay_angles(float m0, float m1, int8_t oct) {
 }
 static void mode_chord_notches(uint8_t m0n, uint8_t m1n) {
     chord_update_notches(m0n, m1n);
+}
+static void mode_sampler_notches(uint8_t m0n, uint8_t m1n) {
+    sampler_update_notches(m0n, m1n);
 }
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n) {
     settings_update_from_notches(m0n, m1n);
@@ -1850,6 +2099,18 @@ static void synth_octave_poll_task(void *pvParameters)
                 tbl->on_angles(m0_deg, m1_deg, s_synth_state.current_octave);
             }
         }
+
+        /* ── AUX1 button: toggle file explorer on press edge ── */
+        static bool s_prev_aux1 = false;
+        if (s_btn_aux1_pressed != s_prev_aux1) {
+            s_prev_aux1 = s_btn_aux1_pressed;
+            if (s_btn_aux1_pressed) {
+                sd_file_explorer_toggle();
+            }
+        }
+
+        /* ── Poll SD card responses (file list & load confirm) ── */
+        sd_file_explorer_poll();
 
         vTaskDelay(pdMS_TO_TICKS(10));
     }

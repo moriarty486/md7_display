@@ -48,6 +48,12 @@
 #define CMD_BTN_EVENT          0x3E  /* Board C→A: + btn_id(1) + state(1) */
 #define CMD_SET_SPEAKER_VOL     0x3F  /* + vol_pct(1): speaker volume 0-100 */
 #define CMD_SET_HP_VOL          0x40  /* + vol_pct(1): headphone volume 0-100 */
+
+/* ── SD Card / Sampler File Ops ───────────────── */
+#define CMD_SD_LIST             0x41  /* Board A→C: request file listing */
+#define CMD_SD_LOAD             0x42  /* Board A→C: + bank(1) + filename(N) load sample */
+#define CMD_SD_LIST_RESP        0x43  /* Board C→A: file listing entry (see sd_card_bridge.h) */
+#define CMD_SD_LOAD_RESP        0x44  /* Board C→A: + bank(1) + result(1) + name(N) loaded confirmation */
 #define CMD_ACK_KEYPRESS       0xFD  /* Board C → A: ack for note on/off, + note(1) (legacy, deprecated) */
 
 /* ── Enums ──────────────────────────────────────── */

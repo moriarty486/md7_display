@@ -64,7 +64,7 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=5,        .snap_on_enter=false },
             /* M1: split -- 0-180deg FX selector (25 engines), 180-360deg mod wheel */
             { .label="FX / Mod", .role=MOTOR_ROLE_SPLIT_FX_MOD,
-              .detents=25,       .snap_on_enter=true  },
+              .detents=31,       .snap_on_enter=true  },
         }
     },
     /* ── Chord ─────────────────────────────────── */
@@ -106,6 +106,21 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=8,        .snap_on_enter=false },
             { .label="Tempo",    .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=16,       .snap_on_enter=false },
+        }
+    },
+    /* ── Sampler ───────────────────────────────── */
+    [SYNTH_MODE_SAMPLER] = {
+        .mode_name = "Sampler",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = mode_sampler_notches,
+        .m = {
+            /* M0: sample bank selector (Piano, Drums, SFX, Custom) */
+            { .label="Bank",     .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=4,        .snap_on_enter=true  },
+            /* M1: octave shift */
+            { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=5,        .snap_on_enter=false },
         }
     },
     /* ── Settings ──────────────────────────────── */
