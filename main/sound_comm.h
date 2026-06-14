@@ -143,13 +143,17 @@ esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename);
  * @param out_loaded_bank  Bank that was loaded (0xFF = none)
  * @param out_loaded_name  Name of loaded file (may be NULL)
  * @param out_loaded_ok    True if load succeeded
+ * @param out_loaded_preset_count  Number of presets in loaded SF2 (0 for WAV)
+ * @param out_loaded_preset_names  Array of 4 preset name strings [4][21] (may be NULL)
  * @return true if any SD response was processed this cycle
  */
 bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
                                   int *out_count,
                                   uint8_t *out_loaded_bank,
                                   char *out_loaded_name, int name_max,
-                                  bool *out_loaded_ok);
+                                  bool *out_loaded_ok,
+                                  uint8_t *out_loaded_preset_count,
+                                  char (*out_loaded_preset_names)[21]);
 
 #ifdef __cplusplus
 }

@@ -100,6 +100,9 @@ static uint8_t  s_last_chord_root = 0;  /* root of last played chord (from key) 
 /* ── Sampler mode state ────────────────────────── */
 static uint8_t  s_sampler_bank   = 0;   /* 0-3 mapped to FX 31-34 */
 static int8_t   s_sampler_octave = 0;
+static char     s_bank_loaded_name[4][SD_FILENAME_MAX] = {{0}};
+static uint8_t  s_bank_preset_count[4] = {0};  /* presets in SF2 per bank */
+static char     s_bank_preset_names[4][4][21] = {{{0}}}; /* [bank][slot]=name */
 
 /* ── SD file explorer state ───────────────────── */
 static bool       s_file_explorer_active = false;
@@ -108,7 +111,6 @@ static sd_file_info_t s_file_entries[SD_RESP_QUEUE_MAX];
 static int        s_file_count           = 0;
 static int        s_file_cursor          = 0;
 static bool       s_file_load_pending    = false;
-static char       s_last_loaded_sample[SD_FILENAME_MAX] = {0};
 
 /* ── Boot logo label (for progress animation) ─── */
 static lv_obj_t *s_boot_logo = NULL;
@@ -1892,11 +1894,14 @@ static void sd_file_explorer_poll(void)
     uint8_t loaded_bank = 0xFF;
     char loaded_name[SD_FILENAME_MAX] = {0};
     bool loaded_ok = false;
+    uint8_t preset_count = 0;
+    char preset_names[4][21] = {{0}};
 
     bool had = sound_comm_poll_sd_response(s_file_entries, SD_RESP_QUEUE_MAX,
                                             &count,
                                             &loaded_bank, loaded_name,
-                                            SD_FILENAME_MAX, &loaded_ok);
+                                            SD_FILENAME_MAX, &loaded_ok,
+                                            &preset_count, preset_names);
     if (!had) return;
 
     /* File listing arrived — show all files */
@@ -1930,25 +1935,38 @@ static void sd_file_explorer_poll(void)
 
     /* File loaded confirmation */
     if (loaded_bank != 0xFF && loaded_name[0] != '\0') {
-        /* Actually the function always resets, so loaded_bank won't be 0xFF
-         * after the first poll. The flag s_sd_loaded_pending handles it.
-         * Use s_file_load_pending to know when to update */
         if (s_file_load_pending) {
             s_file_load_pending = false;
-            strncpy(s_last_loaded_sample, loaded_name, SD_FILENAME_MAX - 1);
-            s_last_loaded_sample[SD_FILENAME_MAX - 1] = '\0';
+            if (loaded_bank < 4) {
+                strncpy(s_bank_loaded_name[loaded_bank], loaded_name,
+                        SD_FILENAME_MAX - 1);
+                s_bank_loaded_name[loaded_bank][SD_FILENAME_MAX - 1] = '\0';
+                s_bank_preset_count[loaded_bank] = preset_count;
+                for (int p = 0; p < 4; p++) {
+                    strncpy(s_bank_preset_names[loaded_bank][p],
+                            preset_names[p], 20);
+                    s_bank_preset_names[loaded_bank][p][20] = '\0';
+                }
+            }
             ESP_LOGI(TAG, "Sample loaded: %s (bank=%d, ok=%d)",
                      loaded_name, loaded_bank, loaded_ok);
 
             /* Update sampler display */
             if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
                 if (s_chord_label) {
-                    char buf[96];
+                    char buf[128];
                     if (loaded_ok) {
-                        snprintf(buf, sizeof(buf), "Loaded: %s  O:%+d",
-                                 loaded_name, s_sampler_octave);
+                        if (preset_count > 0) {
+                            snprintf(buf, sizeof(buf),
+                                     "Bank %d: %s (%d presets)",
+                                     loaded_bank, loaded_name, preset_count);
+                        } else {
+                            snprintf(buf, sizeof(buf), "Bank %d loaded: %s",
+                                     loaded_bank, loaded_name);
+                        }
                     } else {
-                        snprintf(buf, sizeof(buf), "FAIL: %s", loaded_name);
+                        snprintf(buf, sizeof(buf), "Bank %d FAIL: %s",
+                                 loaded_bank, loaded_name);
                     }
                     lv_label_set_text(s_chord_label, buf);
                     lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
@@ -2011,15 +2029,33 @@ static void sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 
     if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
         if (s_chord_label) {
-            char buf[96];
-            const char *bank_names[] = {"Piano","Drums","SFX","Custom"};
-            if (s_last_loaded_sample[0]) {
-                snprintf(buf, sizeof(buf), "B:%s [%s]  O:%+d",
-                         bank_names[bank], s_last_loaded_sample, octave);
-            } else {
-                snprintf(buf, sizeof(buf), "B:%s O:%+d  [AUX1:browse SD]",
-                         bank_names[bank], octave);
+            char buf[256];
+            const char *bank_names[] = {"0:Piano","1:Drums","2:SFX","3:Custom"};
+            int off = 0;
+            for (int b = 0; b < 4; b++) {
+                const char *marker = (b == (int)bank) ? ">" : " ";
+                const char *prog_name = s_bank_preset_names[0][b];
+                /* Use SF2 preset name if available, else fall back to bank label */
+                const char *label;
+                if (prog_name[0]) {
+                    label = prog_name;
+                } else {
+                    const char *bank_names[] = {"Piano","Drums","SFX","Custom"};
+                    label = bank_names[b];
+                }
+                const char *name;
+                if (s_bank_loaded_name[b][0]) {
+                    name = s_bank_loaded_name[b];
+                } else if (b == 0 && !s_bank_loaded_name[0][0]) {
+                    name = "[empty]";
+                } else {
+                    name = "[empty]";
+                }
+                off += snprintf(buf + off, sizeof(buf) - off,
+                                "%s%d:%s: %s\n", marker, b, label, name);
             }
+            off += snprintf(buf + off, sizeof(buf) - off,
+                            "Oct:%+d  [AUX1:browse]", octave);
             lv_label_set_text(s_chord_label, buf);
             lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
         }

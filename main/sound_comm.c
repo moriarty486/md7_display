@@ -546,6 +546,8 @@ static uint8_t        s_sd_loaded_bank      = 0xFF;
 static char           s_sd_loaded_name[SD_FILENAME_MAX] = {0};
 static bool           s_sd_loaded_ok        = false;
 static bool           s_sd_loaded_pending   = false;
+static uint8_t        s_sd_loaded_preset_count = 0;
+static char           s_sd_loaded_preset_names[4][21] = {{0}};
 
 esp_err_t sound_comm_sd_request_list(void)
 {
@@ -602,22 +604,43 @@ void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len)
                 s_sd_resp_count++;
             }
         }
-    } else if (cmd == CMD_SD_LOAD_RESP && len >= 4) {
-        /* data[1]=bank, data[2]=result, data[3]=name_len, data[4..]=name */
+    } else if (cmd == CMD_SD_LOAD_RESP && len >= 5) {
+        /* data[1]=bank, data[2]=result, data[3]=preset_count,
+         * data[4]=name_len, data[5..]=name,
+         * then [p0_len][p0_name]...[pN_len][pN_name] */
         s_sd_loaded_bank = data[1];
         s_sd_loaded_ok   = (data[2] == 0x00);
-        uint8_t name_len = data[3];
-        if (name_len > 0 && len >= (int)(4 + name_len)) {
+        s_sd_loaded_preset_count = data[3];
+        uint8_t name_len = data[4];
+        uint8_t data_idx = 5;
+        if (name_len > 0 && (int)(data_idx + name_len) <= len) {
             size_t copy = (name_len < SD_FILENAME_MAX - 1)
                           ? name_len : SD_FILENAME_MAX - 1;
-            memcpy(s_sd_loaded_name, &data[4], copy);
+            memcpy(s_sd_loaded_name, &data[data_idx], copy);
             s_sd_loaded_name[copy] = '\0';
+            data_idx += name_len;
         } else {
             s_sd_loaded_name[0] = '\0';
         }
+        /* Parse trailing preset names */
+        for (uint8_t p = 0; p < 4; p++) {
+            s_sd_loaded_preset_names[p][0] = '\0';
+        }
+        uint8_t pc = s_sd_loaded_preset_count;
+        if (pc > 4) pc = 4;
+        for (uint8_t p = 0; p < pc && (int)(data_idx + 1) <= len; p++) {
+            uint8_t pl = data[data_idx++];
+            if (pl > 20) pl = 20;
+            if (pl > 0 && (int)(data_idx + pl) <= len) {
+                memcpy(s_sd_loaded_preset_names[p], &data[data_idx], pl);
+                s_sd_loaded_preset_names[p][pl] = '\0';
+                data_idx += pl;
+            }
+        }
         s_sd_loaded_pending = true;
-        ESP_LOGI(TAG, "SD_LOAD_RESP: bank=%d ok=%d name=%s",
-                 s_sd_loaded_bank, s_sd_loaded_ok, s_sd_loaded_name);
+        ESP_LOGI(TAG, "SD_LOAD_RESP: bank=%d ok=%d presets=%d name=%s",
+                 s_sd_loaded_bank, s_sd_loaded_ok,
+                 s_sd_loaded_preset_count, s_sd_loaded_name);
     }
 }
 
@@ -625,7 +648,9 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
                                   int *out_count,
                                   uint8_t *out_loaded_bank,
                                   char *out_loaded_name, int name_max,
-                                  bool *out_loaded_ok)
+                                  bool *out_loaded_ok,
+                                  uint8_t *out_loaded_preset_count,
+                                  char (*out_loaded_preset_names)[21])
 {
     bool had_data = false;
 
@@ -648,12 +673,20 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
     /* Copy load response */
     if (s_sd_loaded_pending) {
         s_sd_loaded_pending = false;
-        if (out_loaded_bank)  *out_loaded_bank = s_sd_loaded_bank;
+        if (out_loaded_bank)          *out_loaded_bank = s_sd_loaded_bank;
         if (out_loaded_name && name_max > 0) {
             strncpy(out_loaded_name, s_sd_loaded_name, name_max - 1);
             out_loaded_name[name_max - 1] = '\0';
         }
-        if (out_loaded_ok)    *out_loaded_ok   = s_sd_loaded_ok;
+        if (out_loaded_ok)            *out_loaded_ok   = s_sd_loaded_ok;
+        if (out_loaded_preset_count)  *out_loaded_preset_count = s_sd_loaded_preset_count;
+        if (out_loaded_preset_names) {
+            for (int p = 0; p < 4; p++) {
+                strncpy(out_loaded_preset_names[p],
+                        s_sd_loaded_preset_names[p], 20);
+                out_loaded_preset_names[p][20] = '\0';
+            }
+        }
         had_data = true;
     }
 
