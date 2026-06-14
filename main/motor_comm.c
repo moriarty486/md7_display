@@ -272,12 +272,13 @@ esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint8_t count)
 
 esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg)
 {
-    /* Send READ_MOTOR_ANGLE command; response handled
-     * asynchronously by Board B — stub returns 0 for now.       */
-    uint8_t data[1] = { motor_idx };
-    esp_err_t err = motor_comm_send_frame(CMD_READ_MOTOR_ANGLE, data, 1);
-    if (angle_deg) *angle_deg = 0;   /* stub */
-    return err;
+    /* Return the cached angle from the most recent motor status
+     * update (arrives every ~20ms from Board B).  No request needed. */
+    if (!angle_deg) return ESP_ERR_INVALID_ARG;
+    if (motor_idx == 0)      *angle_deg = (uint16_t)s_m0_angle_deg;
+    else if (motor_idx == 1) *angle_deg = (uint16_t)s_m1_angle_deg;
+    else return ESP_ERR_INVALID_ARG;
+    return ESP_OK;
 }
 
 esp_err_t motor_comm_get_torque(uint8_t motor_idx, uint8_t *torque_pct)

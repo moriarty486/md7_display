@@ -127,11 +127,21 @@ esp_err_t sound_comm_sd_request_list(void);
 /**
  * Request Board C to load a sample file into a sampler bank.
  *
- * @param bank      Sampler bank index (0-3)
- * @param filename  File name (e.g. "Piano.wav")
+ * @param bank        Sampler bank index (0-3)
+ * @param filename    File name (e.g. "Piano.sf2")
+ * @param preset_idx  For SF2: file-order phdr index to load (0 for WAV)
  * @return ESP_OK if the request was sent
  */
-esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename);
+esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_idx);
+
+/**
+ * Request Board C to list presets in an SF2 file.
+ * Response arrives via CMD_SD_LIST_PRESETS_RESP.
+ *
+ * @param filename  SF2 file name
+ * @return ESP_OK if request sent
+ */
+esp_err_t sound_comm_sd_list_presets(const char *filename);
 
 /**
  * Poll for pending SD response frames (CMD_SD_LIST_RESP and CMD_SD_LOAD_RESP).
@@ -145,6 +155,9 @@ esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename);
  * @param out_loaded_ok    True if load succeeded
  * @param out_loaded_preset_count  Number of presets in loaded SF2 (0 for WAV)
  * @param out_loaded_preset_names  Array of 4 preset name strings [4][21] (may be NULL)
+ * @param out_preset_count  Number of presets from CMD_SD_LIST_PRESETS_RESP
+ * @param out_preset_idx    File-order indices for each sorted preset [4]
+ * @param out_preset_names  Sorted preset names [4][21] from CMD_SD_LIST_PRESETS_RESP
  * @return true if any SD response was processed this cycle
  */
 bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
@@ -153,7 +166,10 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
                                   char *out_loaded_name, int name_max,
                                   bool *out_loaded_ok,
                                   uint8_t *out_loaded_preset_count,
-                                  char (*out_loaded_preset_names)[21]);
+                                  char (*out_loaded_preset_names)[21],
+                                  uint8_t *out_preset_count,
+                                  uint8_t *out_preset_idx,
+                                  char (*out_preset_names)[21]);
 
 #ifdef __cplusplus
 }

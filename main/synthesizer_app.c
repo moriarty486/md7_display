@@ -98,11 +98,19 @@ static bool     s_chord_active  = false; /* currently sounding */
 static uint8_t  s_last_chord_root = 0;  /* root of last played chord (from key) */
 
 /* ── Sampler mode state ────────────────────────── */
-static uint8_t  s_sampler_bank   = 0;   /* 0-3 mapped to FX 31-34 */
+static uint8_t  s_sampler_bank   = 0;   /* current slot (0-3) for legacy compat */
 static int8_t   s_sampler_octave = 0;
-static char     s_bank_loaded_name[4][SD_FILENAME_MAX] = {{0}};
-static uint8_t  s_bank_preset_count[4] = {0};  /* presets in SF2 per bank */
-static char     s_bank_preset_names[4][4][21] = {{{0}}}; /* [bank][slot]=name */
+static char     s_sampler_file[SD_FILENAME_MAX] = {0};   /* loaded SF2/WAV filename */
+static char     s_sampler_preset_name[21] = {0};         /* loaded preset name */
+
+/* Sampler UI flow: browse → pick preset → loading → play */
+typedef enum { SAMPLER_UI_BROWSE, SAMPLER_UI_PICK_PRESET,
+               SAMPLER_UI_LOADING, SAMPLER_UI_PLAY } sampler_ui_t;
+static sampler_ui_t s_sampler_ui = SAMPLER_UI_BROWSE;
+static uint8_t  s_sampler_preset_count = 0;
+static uint8_t  s_sampler_preset_idx[4] = {0};
+static char     s_sampler_preset_names[4][21] = {{0}};
+static int      s_sampler_preset_cursor = 0;
 
 /* ── SD file explorer state ───────────────────── */
 static bool       s_file_explorer_active = false;
@@ -111,6 +119,13 @@ static sd_file_info_t s_file_entries[SD_RESP_QUEUE_MAX];
 static int        s_file_count           = 0;
 static int        s_file_cursor          = 0;
 static bool       s_file_load_pending    = false;
+
+/* ── Retry state for preset list / load requests ── */
+static int64_t    s_sampler_req_time     = 0;    /* esp_timer_get_time() when sent */
+static int        s_sampler_req_retries  = 0;
+static uint8_t    s_sampler_load_idx     = 0;    /* file_idx for load retry */
+#define SAMPLER_REQ_TIMEOUT_MS  800
+#define SAMPLER_REQ_MAX_RETRIES 3
 
 /* ── Boot logo label (for progress animation) ─── */
 static lv_obj_t *s_boot_logo = NULL;
@@ -1275,31 +1290,20 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         synthesizer_app_show_page(PAGE_MAIN);
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
         sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
-        /* Set initial sampler bank FX */
-        sound_comm_set_sound_fx(31 + s_sampler_bank);
-        /* Show sampler label */
+        sound_comm_set_sound_fx(31);  /* switch to sampler engine */
+        s_sampler_ui = SAMPLER_UI_BROWSE;
+        s_file_explorer_active = true;
+        s_file_list_loaded = false;
+        s_file_count = 0;
+        s_file_cursor = 0;
+        sound_comm_sd_request_list();  /* start browsing */
         if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
             if (s_chord_label) {
-                const char *bank_names[] = {"Piano","Drums","SFX","Custom"};
-                char buf[48];
-                snprintf(buf, sizeof(buf), "B:%s O:%+d  [Hold key to play]",
-                         bank_names[s_sampler_bank], s_sampler_octave);
-                lv_label_set_text(s_chord_label, buf);
+                lv_label_set_text(s_chord_label, "Sampler\n[AUX1] Browse SD card");
                 lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
             }
             lvgl_port_unlock();
         }
-        /* Snap M0 (bank) to nearest detent */
-        if (tbl && tbl->m[0].snap_on_enter) {
-            uint8_t snap_mask = 0;
-            if (tbl->m[0].snap_on_enter) snap_mask |= 0x01;
-            if (tbl->m[1].snap_on_enter) snap_mask |= 0x02;
-            motor_comm_snap_to_zero(snap_mask);
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            apply_motor_table(mode);
-        }
-        ESP_LOGI(TAG, "Sampler mode: M0=%u det, M1=%u det",
-                 tbl ? tbl->m[0].detents : 0, tbl ? tbl->m[1].detents : 0);
         break;
     case SYNTH_MODE_SETTINGS:
         s_settings_cursor = 0;
@@ -1858,149 +1862,282 @@ static void i2c_status_update_task(void *pvParameters) {
 static void sd_file_explorer_toggle(void);
 static void sd_file_explorer_poll(void);
 
-/* Called on AUX1 short press (edge-triggered in octave poll) */
+/* Called on AUX1 short press */
 static void sd_file_explorer_toggle(void)
 {
-    if (s_current_mode != SYNTH_MODE_SAMPLER) {
-        ESP_LOGI(TAG, "AUX1: file explorer only available in Sampler mode");
+    if (s_current_mode != SYNTH_MODE_SAMPLER) return;
+
+    /* ── PICK_PRESET: load the selected preset ── */
+    if (s_sampler_ui == SAMPLER_UI_PICK_PRESET && s_sampler_preset_count > 0) {
+        uint8_t n = (s_sampler_preset_count < 4) ? s_sampler_preset_count : 4;
+        if (s_sampler_preset_cursor < n) {
+            uint8_t file_idx = s_sampler_preset_idx[s_sampler_preset_cursor];
+            ESP_LOGI(TAG, "AUX1: loading preset %d (file_idx=%d): %s",
+                     s_sampler_preset_cursor, file_idx,
+                     s_sampler_preset_names[s_sampler_preset_cursor]);
+            strncpy(s_sampler_preset_name, s_sampler_preset_names[s_sampler_preset_cursor], 20);
+            sound_comm_sd_load(s_sampler_bank, s_sampler_file, file_idx);
+            s_file_load_pending = true;
+            s_sampler_ui = SAMPLER_UI_LOADING;
+            s_sampler_req_time = esp_timer_get_time();
+            s_sampler_req_retries = 0;
+            s_sampler_load_idx = file_idx;
+            if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
+                if (s_chord_label) lv_label_set_text(s_chord_label, "Loading...");
+                lvgl_port_unlock();
+            }
+        }
         return;
     }
 
-    if (s_file_explorer_active) {
-        /* Exit file explorer — if a file was selected, load it */
-        if (s_file_count > 0 && s_file_cursor < s_file_count) {
-            sd_file_info_t *sel = &s_file_entries[s_file_cursor];
-            ESP_LOGI(TAG, "AUX1: loading file: %s", sel->name);
-            sound_comm_sd_load(s_sampler_bank, sel->name);
-            s_file_load_pending = true;
-        }
-        s_file_explorer_active = false;
-        ESP_LOGI(TAG, "AUX1: file explorer closed");
-    } else {
-        /* Enter file explorer — request SD listing */
-        s_file_explorer_active = true;
+    /* ── PLAY: go back to browse ── */
+    if (s_sampler_ui == SAMPLER_UI_PLAY) {
+        s_sampler_ui = SAMPLER_UI_BROWSE;
         s_file_list_loaded = false;
         s_file_count = 0;
-        s_file_cursor = 0;
         sound_comm_sd_request_list();
+        if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
+            if (s_chord_label) lv_label_set_text(s_chord_label, "Sampler\n[AUX1] Browse SD card");
+            lvgl_port_unlock();
+        }
+        return;
+    }
+
+    /* ── BROWSE: toggle file explorer ── */
+    if (s_file_explorer_active) {
+        /* Exit file explorer — if a file was selected */
+        if (s_file_count > 0 && s_file_cursor < s_file_count) {
+            sd_file_info_t *sel = &s_file_entries[s_file_cursor];
+            if (sel->flags & 0x02) {
+                /* SF2: request preset list first */
+                ESP_LOGI(TAG, "AUX1: SF2 selected, requesting presets: %s", sel->name);
+                strncpy(s_sampler_file, sel->name, SD_FILENAME_MAX - 1);
+                s_sampler_file[SD_FILENAME_MAX - 1] = '\0';
+                sound_comm_sd_list_presets(sel->name);
+                s_sampler_ui = SAMPLER_UI_LOADING;
+                s_sampler_preset_count = 0;
+                s_sampler_req_time = esp_timer_get_time();
+                s_sampler_req_retries = 0;
+                if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
+                    if (s_chord_label) {
+                        lv_label_set_text(s_chord_label, "Loading presets...");
+                    }
+                    lvgl_port_unlock();
+                }
+            } else if (sel->flags & 0x01) {
+                /* WAV: load directly */
+                ESP_LOGI(TAG, "AUX1: loading WAV: %s", sel->name);
+                sound_comm_sd_load(s_sampler_bank, sel->name, 0);
+                s_file_load_pending = true;
+                s_sampler_ui = SAMPLER_UI_LOADING;
+                s_sampler_req_time = esp_timer_get_time();
+                s_sampler_req_retries = 0;
+                s_sampler_load_idx = 0;
+                if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
+                    if (s_chord_label) {
+                        lv_label_set_text(s_chord_label, "Loading...");
+                    }
+                    lvgl_port_unlock();
+                }
+            }
+        }
+        s_file_explorer_active = false;
+    } else {
+        /* Enter file explorer */
+        s_file_explorer_active = true;
+        if (!s_file_list_loaded) {
+            s_file_count = 0;
+            s_file_cursor = 0;
+            sound_comm_sd_request_list();
+        }
         ESP_LOGI(TAG, "AUX1: file explorer opened, requesting SD list…");
     }
 }
 
-/* Poll SD responses and update file explorer UI */
+/* Poll SD responses and update sampler UI */
 static void sd_file_explorer_poll(void)
 {
     int count = 0;
     uint8_t loaded_bank = 0xFF;
     char loaded_name[SD_FILENAME_MAX] = {0};
     bool loaded_ok = false;
-    uint8_t preset_count = 0;
-    char preset_names[4][21] = {{0}};
+    uint8_t loaded_preset_count = 0;
+    char loaded_preset_names[4][21] = {{0}};
+    uint8_t list_preset_count = 0;
+    uint8_t list_preset_idx[4] = {0};
+    char list_preset_names[4][21] = {{0}};
 
     bool had = sound_comm_poll_sd_response(s_file_entries, SD_RESP_QUEUE_MAX,
                                             &count,
                                             &loaded_bank, loaded_name,
                                             SD_FILENAME_MAX, &loaded_ok,
-                                            &preset_count, preset_names);
+                                            &loaded_preset_count, loaded_preset_names,
+                                            &list_preset_count, list_preset_idx,
+                                            list_preset_names);
+
+    /* ── Retry timeout: if stuck in LOADING for too long, resend ── */
+    if (!had && s_sampler_ui == SAMPLER_UI_LOADING && s_sampler_req_time != 0) {
+        int64_t elapsed_ms = (esp_timer_get_time() - s_sampler_req_time) / 1000;
+        if (elapsed_ms > SAMPLER_REQ_TIMEOUT_MS) {
+            if (s_sampler_req_retries < SAMPLER_REQ_MAX_RETRIES) {
+                s_sampler_req_retries++;
+                s_sampler_req_time = esp_timer_get_time();
+                if (s_file_load_pending) {
+                    /* Retry SF2 load */
+                    ESP_LOGW(TAG, "Load timeout, retry %d/%d", s_sampler_req_retries,
+                             SAMPLER_REQ_MAX_RETRIES);
+                    sound_comm_sd_load(s_sampler_bank, s_sampler_file,
+                                       s_sampler_load_idx);
+                } else {
+                    /* Retry preset list request */
+                    ESP_LOGW(TAG, "Preset list timeout, retry %d/%d",
+                             s_sampler_req_retries, SAMPLER_REQ_MAX_RETRIES);
+                    sound_comm_sd_list_presets(s_sampler_file);
+                }
+            } else {
+                /* Exhausted retries — go back to browse */
+                ESP_LOGE(TAG, "Request failed after %d retries, back to browse",
+                         SAMPLER_REQ_MAX_RETRIES);
+                s_sampler_ui = SAMPLER_UI_BROWSE;
+                s_file_load_pending = false;
+                s_sampler_preset_count = 0;
+                s_sampler_req_time = 0;
+                if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
+                    if (s_chord_label) {
+                        lv_label_set_text(s_chord_label,
+                                          "Request failed\n[AUX1] back");
+                    }
+                    lvgl_port_unlock();
+                }
+            }
+        }
+    }
     if (!had) return;
 
-    /* File listing arrived — show all files */
+    /* ── File listing arrived ── */
     if (count > 0) {
         s_file_count = count;
         s_file_list_loaded = true;
         s_file_cursor = 0;
-        ESP_LOGI(TAG, "SD list: %d files received", count);
-
-        /* Build multi-line display of all files */
         if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
             if (s_chord_label) {
-                char buf[512];
-                int off = 0;
+                char buf[512]; int off = 0;
                 for (int i = 0; i < count; i++) {
                     const char *marker = (i == 0) ? ">" : " ";
+                    const char *tag = (s_file_entries[i].flags & 0x02) ? "[SF2]" :
+                                      (s_file_entries[i].flags & 0x01) ? "[WAV]" : "";
                     off += snprintf(buf + off, sizeof(buf) - off,
-                                    "%s%s\n", marker, s_file_entries[i].name);
-                    if (off >= (int)sizeof(buf) - 32) break; /* safety */
+                                    "%s%s %s\n", marker, tag, s_file_entries[i].name);
+                    if (off >= (int)sizeof(buf) - 32) break;
                 }
-                if (count == 0) {
-                    snprintf(buf, sizeof(buf), "(no audio files on SD)");
-                }
+                if (count == 0) snprintf(buf, sizeof(buf), "(no audio files on SD)");
                 lv_label_set_text(s_chord_label, buf);
                 lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
             }
-            lv_timer_handler();
             lvgl_port_unlock();
         }
     }
 
-    /* File loaded confirmation */
-    if (loaded_bank != 0xFF && loaded_name[0] != '\0') {
-        if (s_file_load_pending) {
-            s_file_load_pending = false;
-            if (loaded_bank < 4) {
-                strncpy(s_bank_loaded_name[loaded_bank], loaded_name,
-                        SD_FILENAME_MAX - 1);
-                s_bank_loaded_name[loaded_bank][SD_FILENAME_MAX - 1] = '\0';
-                s_bank_preset_count[loaded_bank] = preset_count;
-                for (int p = 0; p < 4; p++) {
-                    strncpy(s_bank_preset_names[loaded_bank][p],
-                            preset_names[p], 20);
-                    s_bank_preset_names[loaded_bank][p][20] = '\0';
+    /* ── Preset list arrived (CMD_SD_LIST_PRESETS_RESP) ── */
+    if (list_preset_count > 0) {
+        s_sampler_req_time = 0;   /* reset retry timer */
+        s_sampler_preset_count = list_preset_count;
+        memcpy(s_sampler_preset_idx, list_preset_idx, sizeof(list_preset_idx));
+        memcpy(s_sampler_preset_names, list_preset_names, sizeof(list_preset_names));
+        s_sampler_preset_cursor = 0;
+        s_sampler_ui = SAMPLER_UI_PICK_PRESET;
+        ESP_LOGI(TAG, "Preset list: %d presets", list_preset_count);
+        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            if (s_chord_label) {
+                char buf[256]; int off = 0;
+                off += snprintf(buf + off, sizeof(buf) - off,
+                                "Pick preset for %s:\n", s_sampler_file);
+                uint8_t n = (list_preset_count < 4) ? list_preset_count : 4;
+                for (uint8_t p = 0; p < n; p++) {
+                    const char *m = (p == 0) ? ">" : " ";
+                    off += snprintf(buf + off, sizeof(buf) - off,
+                                    "%s%d: %s\n", m, p, list_preset_names[p]);
                 }
+                off += snprintf(buf + off, sizeof(buf) - off,
+                                "[AUX1] load  [AUX2] back");
+                lv_label_set_text(s_chord_label, buf);
+                lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
             }
-            ESP_LOGI(TAG, "Sample loaded: %s (bank=%d, ok=%d)",
-                     loaded_name, loaded_bank, loaded_ok);
+            lvgl_port_unlock();
+        }
+    }
 
-            /* Update sampler display */
-            if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
-                if (s_chord_label) {
-                    char buf[128];
-                    if (loaded_ok) {
-                        if (preset_count > 0) {
-                            snprintf(buf, sizeof(buf),
-                                     "Bank %d: %s (%d presets)",
-                                     loaded_bank, loaded_name, preset_count);
-                        } else {
-                            snprintf(buf, sizeof(buf), "Bank %d loaded: %s",
-                                     loaded_bank, loaded_name);
-                        }
-                    } else {
-                        snprintf(buf, sizeof(buf), "Bank %d FAIL: %s",
-                                 loaded_bank, loaded_name);
-                    }
-                    lv_label_set_text(s_chord_label, buf);
-                    lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
-                }
-                lv_timer_handler();
+    /* ── Load confirmation ── */
+    if (loaded_bank != 0xFF && loaded_name[0] != '\0') {
+        s_sampler_req_time = 0;   /* reset retry timer */
+        printf("[POLL_DBG] Load confirm: bank=%d name=\"%s\" ok=%d\n",
+               loaded_bank, loaded_name, loaded_ok);
+        s_file_load_pending = false;
+        strncpy(s_sampler_file, loaded_name, SD_FILENAME_MAX - 1);
+        s_sampler_file[SD_FILENAME_MAX - 1] = '\0';
+        if (loaded_ok) {
+            s_sampler_ui = SAMPLER_UI_PLAY;
+            sound_comm_set_sound_fx(31);  /* switch to sampler engine */
+            printf("[POLL_DBG] Loaded OK, switching to sampler engine\n");
+            if (s_sampler_preset_name[0] == '\0') {
+                strncpy(s_sampler_preset_name, loaded_name, 20);
+                s_sampler_preset_name[20] = '\0';
+            }
+            /* Set corner label AFTER sound FX switch so it takes priority */
+            if (s_fp_engine_label && lvgl_port_lock(pdMS_TO_TICKS(20))) {
+                lv_label_set_text(s_fp_engine_label, s_sampler_preset_name);
                 lvgl_port_unlock();
             }
+            ESP_LOGI(TAG, "Loaded: %s → engine=Sampler", s_sampler_preset_name);
+        }
+        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            /* Brief confirmation in center, then hide */
+            if (s_chord_label) {
+                lv_label_set_text(s_chord_label, loaded_ok ? "Loaded OK" : "Load FAIL");
+                lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+            }
+            lvgl_port_unlock();
         }
     }
 }
 
 static void sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
-    /* ── File explorer mode: M0 navigates file list ── */
+    static bool dbg_once = true;
+    if (dbg_once) {
+        dbg_once = false;
+        printf("[SAMPLER_DBG] active=%d loaded=%d count=%d ui=%d\n",
+               s_file_explorer_active, s_file_list_loaded,
+               s_file_count, (int)s_sampler_ui);
+    }
+    /* ── File explorer mode: M0 angle navigates file list ── */
     if (s_file_explorer_active && s_file_list_loaded && s_file_count > 0) {
-        uint8_t cursor = m0_notch % s_file_count;
-        int8_t  octave = (int8_t)(m1_notch % 5) - 2;
-
-        if (cursor != (uint8_t)s_file_cursor) {
-            s_file_cursor = (int)cursor;
+        uint16_t m0_angle = 0;
+        motor_comm_get_angle(0, &m0_angle);
+        int cursor = (int)(((uint32_t)m0_angle * (uint32_t)s_file_count) / 360U);
+        if (cursor >= s_file_count) cursor = s_file_count - 1;
+        int8_t octave = (int8_t)(m1_notch % 5) - 2;
+        static int last_cursor = -1;
+        if (cursor != last_cursor) {
+            last_cursor = cursor;
+            printf("[SCROLL] angle=%u count=%d cursor=%d\n",
+                   m0_angle, s_file_count, cursor);
+        }
+        if (cursor != s_file_cursor) {
+            s_file_cursor = cursor;
             if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
                 if (s_chord_label) {
-                    /* Rebuild the full file list with new cursor position */
-                    char buf[512];
-                    int off = 0;
+                    char buf[512]; int off = 0;
                     for (int i = 0; i < s_file_count; i++) {
                         const char *marker = (i == s_file_cursor) ? ">" : " ";
+                        const char *tag = (s_file_entries[i].flags & 0x02) ? "[SF2]" :
+                                          (s_file_entries[i].flags & 0x01) ? "[WAV]" : "";
                         off += snprintf(buf + off, sizeof(buf) - off,
-                                        "%s%s\n", marker, s_file_entries[i].name);
+                                        "%s%s %s\n", marker, tag, s_file_entries[i].name);
                         if (off >= (int)sizeof(buf) - 32) break;
                     }
                     lv_label_set_text(s_chord_label, buf);
                 }
-                lv_timer_handler();
                 lvgl_port_unlock();
             }
         }
@@ -2011,55 +2148,56 @@ static void sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         return;
     }
 
-    uint8_t bank  = m0_notch % 4;
-    int8_t  octave = (int8_t)(m1_notch % 5) - 2;
-
-    if (bank != s_sampler_bank) {
-        s_sampler_bank = bank;
-        uint8_t fx_id = 31 + bank;
-        sound_comm_set_sound_fx(fx_id);
-        ESP_LOGI(TAG, "Sampler bank: %d (FX %d)", bank, fx_id);
+    /* ── Preset picker mode ── */
+    if (s_sampler_ui == SAMPLER_UI_PICK_PRESET && s_sampler_preset_count > 0) {
+        uint8_t n = (s_sampler_preset_count < 4) ? s_sampler_preset_count : 4;
+        uint8_t cursor = m0_notch % n;
+        if (cursor != (uint8_t)s_sampler_preset_cursor) {
+            s_sampler_preset_cursor = cursor;
+            if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+                if (s_chord_label) {
+                    char buf[256]; int off = 0;
+                    off += snprintf(buf + off, sizeof(buf) - off,
+                                    "Pick preset for %s:\n", s_sampler_file);
+                    for (uint8_t p = 0; p < n; p++) {
+                        const char *m = (p == cursor) ? ">" : " ";
+                        off += snprintf(buf + off, sizeof(buf) - off,
+                                        "%s%d: %s\n", m, p, s_sampler_preset_names[p]);
+                    }
+                    off += snprintf(buf + off, sizeof(buf) - off,
+                                    "[AUX1] load  [AUX2] back");
+                    lv_label_set_text(s_chord_label, buf);
+                }
+                lvgl_port_unlock();
+            }
+        }
+        int8_t octave = (int8_t)(m1_notch % 5) - 2;
+        if (octave != s_sampler_octave) {
+            s_sampler_octave = octave;
+            sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&octave, 1);
+        }
+        return;
     }
 
+    /* ── Play mode: just octave ── */
+    int8_t octave = (int8_t)(m1_notch % 5) - 2;
     if (octave != s_sampler_octave) {
         s_sampler_octave = octave;
         sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&octave, 1);
-        ESP_LOGI(TAG, "Sampler octave: %+d", octave);
-    }
-
-    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
-        if (s_chord_label) {
-            char buf[256];
-            const char *bank_names[] = {"0:Piano","1:Drums","2:SFX","3:Custom"};
-            int off = 0;
-            for (int b = 0; b < 4; b++) {
-                const char *marker = (b == (int)bank) ? ">" : " ";
-                const char *prog_name = s_bank_preset_names[0][b];
-                /* Use SF2 preset name if available, else fall back to bank label */
-                const char *label;
-                if (prog_name[0]) {
-                    label = prog_name;
-                } else {
-                    const char *bank_names[] = {"Piano","Drums","SFX","Custom"};
-                    label = bank_names[b];
-                }
-                const char *name;
-                if (s_bank_loaded_name[b][0]) {
-                    name = s_bank_loaded_name[b];
-                } else if (b == 0 && !s_bank_loaded_name[0][0]) {
-                    name = "[empty]";
-                } else {
-                    name = "[empty]";
-                }
-                off += snprintf(buf + off, sizeof(buf) - off,
-                                "%s%d:%s: %s\n", marker, b, label, name);
-            }
-            off += snprintf(buf + off, sizeof(buf) - off,
-                            "Oct:%+d  [AUX1:browse]", octave);
-            lv_label_set_text(s_chord_label, buf);
-            lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+        if (s_fp_octave_label && lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            char obuf[16];
+            snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+            lv_label_set_text(s_fp_octave_label, obuf);
+            lvgl_port_unlock();
         }
-        lv_timer_handler();
+    }
+    if (s_sampler_ui == SAMPLER_UI_PLAY && lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (s_chord_label) lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+        if (s_fp_octave_label) {
+            char obuf[16];
+            snprintf(obuf, sizeof(obuf), "Oct: %+d", s_sampler_octave);
+            lv_label_set_text(s_fp_octave_label, obuf);
+        }
         lvgl_port_unlock();
     }
 }

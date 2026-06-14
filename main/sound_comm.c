@@ -259,8 +259,8 @@ static void sound_comm_rx_task(void *pvParameters)
                     extern void led_refresh(void);
                     led_refresh();
                 }
-                else if (cmd == CMD_SD_LIST_RESP || cmd == CMD_SD_LOAD_RESP) {
-                    /* Forward SD response to the SD bridge handler */
+                else if (cmd == CMD_SD_LIST_RESP || cmd == CMD_SD_LOAD_RESP
+                         || cmd == CMD_SD_LIST_PRESETS_RESP) {
                     sound_comm_on_sd_response(cmd, buf, (uint8_t)data_idx);
                 }
             } else {
@@ -549,6 +549,12 @@ static bool           s_sd_loaded_pending   = false;
 static uint8_t        s_sd_loaded_preset_count = 0;
 static char           s_sd_loaded_preset_names[4][21] = {{0}};
 
+/* ── Preset list response state ──────────────── */
+static uint8_t        s_sd_preset_count = 0;
+static uint8_t        s_sd_preset_idx[4] = {0};
+static char           s_sd_preset_names[4][21] = {{0}};
+static bool           s_sd_preset_pending = false;
+
 esp_err_t sound_comm_sd_request_list(void)
 {
     ESP_LOGI(TAG, "SD_LIST request → Board C");
@@ -558,26 +564,42 @@ esp_err_t sound_comm_sd_request_list(void)
     return sound_comm_send_frame(CMD_SD_LIST, NULL, 0);
 }
 
-esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename)
+esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_idx)
 {
     if (bank > 3) return ESP_ERR_INVALID_ARG;
     size_t fname_len = strlen(filename);
     if (fname_len > SD_FILENAME_MAX - 1) fname_len = SD_FILENAME_MAX - 1;
 
-    uint8_t data[1 + SD_FILENAME_MAX];
+    uint8_t data[2 + SD_FILENAME_MAX];
     data[0] = bank;
-    data[1] = (uint8_t)fname_len;
-    memcpy(&data[2], filename, fname_len);
+    data[1] = preset_idx;
+    data[2] = (uint8_t)fname_len;
+    memcpy(&data[3], filename, fname_len);
 
-    ESP_LOGI(TAG, "SD_LOAD bank=%d file=%s", bank, filename);
+    ESP_LOGI(TAG, "SD_LOAD bank=%d preset=%d file=%s", bank, preset_idx, filename);
     s_sd_loaded_pending = false;
-    return sound_comm_send_frame(CMD_SD_LOAD, data, 2 + fname_len);
+    return sound_comm_send_frame(CMD_SD_LOAD, data, 3 + fname_len);
+}
+
+esp_err_t sound_comm_sd_list_presets(const char *filename)
+{
+    size_t fname_len = strlen(filename);
+    if (fname_len > SD_FILENAME_MAX - 1) fname_len = SD_FILENAME_MAX - 1;
+
+    uint8_t data[1 + SD_FILENAME_MAX];
+    data[0] = (uint8_t)fname_len;
+    memcpy(&data[1], filename, fname_len);
+
+    ESP_LOGI(TAG, "SD_LIST_PRESETS file=%s", filename);
+    s_sd_preset_pending = false;
+    return sound_comm_send_frame(CMD_SD_LIST_PRESETS, data, 1 + fname_len);
 }
 
 /* Called from the UART RX handler when a CMD_SD_LIST_RESP or
  * CMD_SD_LOAD_RESP frame arrives.  Stores data for later poll. */
 void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len)
 {
+    printf("[SD_ON_RESP] cmd=0x%02X len=%d\n", cmd, len);
     /* NOTE: `data` points to the raw frame buffer where
      * data[0] = CMD byte.  Payload starts at data[1]. */
     if (cmd == CMD_SD_LIST_RESP) {
@@ -641,6 +663,25 @@ void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len)
         ESP_LOGI(TAG, "SD_LOAD_RESP: bank=%d ok=%d presets=%d name=%s",
                  s_sd_loaded_bank, s_sd_loaded_ok,
                  s_sd_loaded_preset_count, s_sd_loaded_name);
+    } else if (cmd == CMD_SD_LIST_PRESETS_RESP && len >= 2) {
+        /* data[1]=total, then [file_idx(1)+name_len(1)+name(N)]... */
+        s_sd_preset_count = data[1];
+        uint8_t data_idx = 2;
+        uint8_t pc = (s_sd_preset_count < 4) ? s_sd_preset_count : 4;
+        for (uint8_t p = 0; p < pc && (int)(data_idx + 2) <= len; p++) {
+            s_sd_preset_idx[p] = data[data_idx++];
+            uint8_t nl = data[data_idx++];
+            if (nl > 20) nl = 20;
+            if (nl > 0 && (int)(data_idx + nl) <= len) {
+                memcpy(s_sd_preset_names[p], &data[data_idx], nl);
+                s_sd_preset_names[p][nl] = '\0';
+                data_idx += nl;
+            } else {
+                s_sd_preset_names[p][0] = '\0';
+            }
+        }
+        s_sd_preset_pending = true;
+        ESP_LOGI(TAG, "SD_LIST_PRESETS_RESP: %d presets", s_sd_preset_count);
     }
 }
 
@@ -650,7 +691,10 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
                                   char *out_loaded_name, int name_max,
                                   bool *out_loaded_ok,
                                   uint8_t *out_loaded_preset_count,
-                                  char (*out_loaded_preset_names)[21])
+                                  char (*out_loaded_preset_names)[21],
+                                  uint8_t *out_preset_count,
+                                  uint8_t *out_preset_idx,
+                                  char (*out_preset_names)[21])
 {
     bool had_data = false;
 
@@ -685,6 +729,22 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
                 strncpy(out_loaded_preset_names[p],
                         s_sd_loaded_preset_names[p], 20);
                 out_loaded_preset_names[p][20] = '\0';
+            }
+        }
+        had_data = true;
+    }
+
+    /* Copy preset list response */
+    if (s_sd_preset_pending) {
+        s_sd_preset_pending = false;
+        if (out_preset_count)  *out_preset_count = s_sd_preset_count;
+        if (out_preset_idx) {
+            memcpy(out_preset_idx, s_sd_preset_idx, 4 * sizeof(uint8_t));
+        }
+        if (out_preset_names) {
+            for (int p = 0; p < 4; p++) {
+                strncpy(out_preset_names[p], s_sd_preset_names[p], 20);
+                out_preset_names[p][20] = '\0';
             }
         }
         had_data = true;
