@@ -2069,16 +2069,13 @@ static void sd_file_explorer_poll(void)
 
     /* ── Load confirmation ── */
     if (loaded_bank != 0xFF && loaded_name[0] != '\0') {
-        s_sampler_req_time = 0;   /* reset retry timer */
-        printf("[POLL_DBG] Load confirm: bank=%d name=\"%s\" ok=%d\n",
-               loaded_bank, loaded_name, loaded_ok);
+        s_sampler_req_time = 0;
         s_file_load_pending = false;
         strncpy(s_sampler_file, loaded_name, SD_FILENAME_MAX - 1);
         s_sampler_file[SD_FILENAME_MAX - 1] = '\0';
         if (loaded_ok) {
             s_sampler_ui = SAMPLER_UI_PLAY;
-            sound_comm_set_sound_fx(31);  /* switch to sampler engine */
-            printf("[POLL_DBG] Loaded OK, switching to sampler engine\n");
+            sound_comm_set_sound_fx(31);
             if (s_sampler_preset_name[0] == '\0') {
                 strncpy(s_sampler_preset_name, loaded_name, 20);
                 s_sampler_preset_name[20] = '\0';
@@ -2103,13 +2100,6 @@ static void sd_file_explorer_poll(void)
 
 static void sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
-    static bool dbg_once = true;
-    if (dbg_once) {
-        dbg_once = false;
-        printf("[SAMPLER_DBG] active=%d loaded=%d count=%d ui=%d\n",
-               s_file_explorer_active, s_file_list_loaded,
-               s_file_count, (int)s_sampler_ui);
-    }
     /* ── File explorer mode: M0 angle navigates file list ── */
     if (s_file_explorer_active && s_file_list_loaded && s_file_count > 0) {
         uint16_t m0_angle = 0;
@@ -2117,12 +2107,6 @@ static void sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         int cursor = (int)(((uint32_t)m0_angle * (uint32_t)s_file_count) / 360U);
         if (cursor >= s_file_count) cursor = s_file_count - 1;
         int8_t octave = (int8_t)(m1_notch % 5) - 2;
-        static int last_cursor = -1;
-        if (cursor != last_cursor) {
-            last_cursor = cursor;
-            printf("[SCROLL] angle=%u count=%d cursor=%d\n",
-                   m0_angle, s_file_count, cursor);
-        }
         if (cursor != s_file_cursor) {
             s_file_cursor = cursor;
             if (lvgl_port_lock(pdMS_TO_TICKS(20))) {

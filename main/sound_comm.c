@@ -599,7 +599,6 @@ esp_err_t sound_comm_sd_list_presets(const char *filename)
  * CMD_SD_LOAD_RESP frame arrives.  Stores data for later poll. */
 void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len)
 {
-    printf("[SD_ON_RESP] cmd=0x%02X len=%d\n", cmd, len);
     /* NOTE: `data` points to the raw frame buffer where
      * data[0] = CMD byte.  Payload starts at data[1]. */
     if (cmd == CMD_SD_LIST_RESP) {
