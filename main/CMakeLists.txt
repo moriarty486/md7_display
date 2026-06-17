@@ -8,6 +8,7 @@ idf_component_register(SRCS "screen_capture.c" "lvgl.c" "ui_synth_panel.c" "i2c_
                              "ui_components.c"
                              "ui_styles.c"
                              "synthesizer_app.c"
+                             "fonts/md7_boot.c"
                              "battery_monitor.c"
                              "piano_keyboard.c"
                              "i2c_master.c"

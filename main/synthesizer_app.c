@@ -18,6 +18,7 @@ static void mode_freeplay_angles(float m0, float m1, int8_t oct);
 static void mode_chord_notches(uint8_t m0n, uint8_t m1n);
 static void mode_sampler_notches(uint8_t m0n, uint8_t m1n);
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
+static void sampler_mode_enter(void);
 #include "motor_table.h"
 #include "pin_config_a.h"
 #include "i2c_protocol.h"
@@ -32,6 +33,9 @@ static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 #include "ui_main_screen.h"
 #include "ui_src/include/ui_main_big_screen.h"
 #include "screen_capture.h"
+
+/* Custom fonts */
+LV_FONT_DECLARE(md7_boot);
 
 /* ESP-IDF */
 #include "driver/gpio.h"
@@ -758,6 +762,8 @@ static void create_ui(lv_display_t *disp) {
     {
         s_boot_logo = lv_label_create(s_page_objs[PAGE_BOOT]);
         lv_label_set_text(s_boot_logo, "MD-7");
+        lv_obj_set_style_text_font(s_boot_logo, &md7_boot, 0);
+        lv_obj_set_style_text_letter_space(s_boot_logo, 1, 0);
         lv_obj_set_style_text_color(s_boot_logo, lv_color_hex(0x00FFCC), 0);
         lv_obj_align(s_boot_logo, LV_ALIGN_CENTER, 0, -20);
 
@@ -797,7 +803,7 @@ static void create_ui(lv_display_t *disp) {
     s_fp_pitch_label = lv_label_create(s_page_objs[PAGE_MAIN]);
     lv_label_set_text(s_fp_pitch_label, "Bend: --");
     lv_obj_set_style_text_color(s_fp_pitch_label, lv_color_hex(0xFFAA00), 0);
-    lv_obj_set_pos(s_fp_pitch_label, LCD_H_RES - 120, LCD_V_RES - 18);
+    lv_obj_set_pos(s_fp_pitch_label, LCD_H_RES - 100, LCD_V_RES - 18);
 
     /* Mode indicator — top-right corner of main screen */
     s_mode_label = lv_label_create(s_page_objs[PAGE_MAIN]);
@@ -1236,6 +1242,12 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (s_current_mode == SYNTH_MODE_SAMPLER && mode != SYNTH_MODE_SAMPLER) {
         s_file_explorer_active = false;
         s_file_list_loaded = false;
+        /* Hide the chord label — sampler uses it for file/preset UI,
+         * other modes use it for their own purposes. */
+        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            if (s_chord_label) lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+            lvgl_port_unlock();
+        }
     }
 
     ESP_LOGI(TAG, "Mode switch: %s → %s",
@@ -1288,22 +1300,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         break;
     case SYNTH_MODE_SAMPLER:
         synthesizer_app_show_page(PAGE_MAIN);
-        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
-        sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
-        sound_comm_set_sound_fx(31);  /* switch to sampler engine */
-        s_sampler_ui = SAMPLER_UI_BROWSE;
-        s_file_explorer_active = true;
-        s_file_list_loaded = false;
-        s_file_count = 0;
-        s_file_cursor = 0;
-        sound_comm_sd_request_list();  /* start browsing */
-        if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
-            if (s_chord_label) {
-                lv_label_set_text(s_chord_label, "Sampler\n[AUX1] Browse SD card");
-                lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
-            }
-            lvgl_port_unlock();
-        }
+        sampler_mode_enter();
         break;
     case SYNTH_MODE_SETTINGS:
         s_settings_cursor = 0;
@@ -1862,6 +1859,26 @@ static void i2c_status_update_task(void *pvParameters) {
 static void sd_file_explorer_toggle(void);
 static void sd_file_explorer_poll(void);
 
+/* Shared sampler-mode init — called on mode switch AND on boot restore */
+static void sampler_mode_enter(void)
+{
+    piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+    sound_comm_set_sound_fx(31);  /* switch to sampler engine */
+    s_sampler_ui = SAMPLER_UI_BROWSE;
+    s_file_explorer_active = false;
+    s_file_list_loaded = false;
+    s_file_count = 0;
+    s_file_cursor = 0;
+    if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
+        if (s_chord_label) {
+            lv_label_set_text(s_chord_label, "[AUX1] Browse SD card");
+            lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
+        }
+        lvgl_port_unlock();
+    }
+}
+
 /* Called on AUX1 short press */
 static void sd_file_explorer_toggle(void)
 {
@@ -1893,20 +1910,21 @@ static void sd_file_explorer_toggle(void)
     /* ── PLAY: go back to browse ── */
     if (s_sampler_ui == SAMPLER_UI_PLAY) {
         s_sampler_ui = SAMPLER_UI_BROWSE;
+        s_file_explorer_active = true;
         s_file_list_loaded = false;
         s_file_count = 0;
         sound_comm_sd_request_list();
         if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
-            if (s_chord_label) lv_label_set_text(s_chord_label, "Sampler\n[AUX1] Browse SD card");
+            if (s_chord_label) lv_label_set_text(s_chord_label, "[AUX1] Browse SD card");
             lvgl_port_unlock();
         }
         return;
     }
 
     /* ── BROWSE: toggle file explorer ── */
-    if (s_file_explorer_active) {
+    if (s_file_explorer_active && s_file_count > 0) {
         /* Exit file explorer — if a file was selected */
-        if (s_file_count > 0 && s_file_cursor < s_file_count) {
+        if (s_file_cursor < s_file_count) {
             sd_file_info_t *sel = &s_file_entries[s_file_cursor];
             if (sel->flags & 0x02) {
                 /* SF2: request preset list first */
@@ -1943,13 +1961,12 @@ static void sd_file_explorer_toggle(void)
         }
         s_file_explorer_active = false;
     } else {
-        /* Enter file explorer */
+        /* Enter file explorer (or re-request if open but empty) */
         s_file_explorer_active = true;
-        if (!s_file_list_loaded) {
-            s_file_count = 0;
-            s_file_cursor = 0;
-            sound_comm_sd_request_list();
-        }
+        s_file_list_loaded = false;
+        s_file_count = 0;
+        s_file_cursor = 0;
+        sound_comm_sd_request_list();
         ESP_LOGI(TAG, "AUX1: file explorer opened, requesting SD list…");
     }
 }
@@ -2538,6 +2555,15 @@ esp_err_t synthesizer_app_init(void) {
 
     /* All subsystems ready — switch from boot logo to main UI */
     synthesizer_app_show_page(PAGE_MAIN);
+
+    /* Run mode-specific init that normally happens in
+     * synthesizer_app_set_mode() — needed when the mode
+     * is restored from NVS and no mode switch occurs.
+     * Must run AFTER show_page(PAGE_MAIN) so sampler doesn't
+     * steal the boot-bar animation. */
+    if (b_ready && s_current_mode == SYNTH_MODE_SAMPLER) {
+        sampler_mode_enter();
+    }
 
     /* Enable LED strip now that init is complete */
     s_boot_done = true;

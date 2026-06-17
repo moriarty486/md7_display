@@ -446,6 +446,12 @@ esp_err_t sound_comm_set_mute(bool mute)
     return sound_comm_send_frame(CMD_SET_MUTE, data, sizeof(data));
 }
 
+esp_err_t sound_comm_set_sustain(bool on)
+{
+    uint8_t data[1] = { on ? 1 : 0 };
+    return sound_comm_send_frame(CMD_SET_SUSTAIN, data, sizeof(data));
+}
+
 esp_err_t sound_comm_ping(void)
 {
     /* PING is CMD_PING (0xFF) with no payload */

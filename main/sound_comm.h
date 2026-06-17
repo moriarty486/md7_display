@@ -57,6 +57,12 @@ esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun);
 /** Mute / unmute audio output. */
 esp_err_t sound_comm_set_mute(bool mute);
 
+/**
+ * Send sustain pedal state (MIDI CC64).
+ * @param on  true = pedal down, false = pedal up
+ */
+esp_err_t sound_comm_set_sustain(bool on);
+
 /** Play a 3-note chord via individual Note-On commands.
  *  root: 0=C, 1=C#, ..., 11=B
  *  quality: 0=Maj, 1=Min, 2=Dim, 3=Aug
