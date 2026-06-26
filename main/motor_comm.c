@@ -155,6 +155,12 @@ static void motor_comm_rx_task(void *pvParameters)
                 cmd = buf[0];
                 if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
+                } else if (cmd == CMD_MANUAL_OVERRIDE && data_idx >= 2) {
+                    uint8_t motor = buf[1];
+                    ESP_LOGI(TAG, "MANUAL_OVERRIDE motor=%u", motor);
+                    /* Notify synthesizer_app via extern */
+                    extern bool s_m0_manual_override;
+                    if (motor == 0) s_m0_manual_override = true;
                 } else if (cmd == CMD_MOTOR_STATUS && data_idx >= 8) {
                     uint16_t a0 = ((uint16_t)buf[1] << 8) | buf[2];
                     uint16_t a1 = ((uint16_t)buf[3] << 8) | buf[4];
@@ -248,12 +254,12 @@ esp_err_t motor_comm_set_torque(uint8_t motor_idx, int8_t torque_signed)
     return motor_comm_send_frame(CMD_SET_MOTOR_TORQUE, data, sizeof(data));
 }
 
-esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t angle_deg)
+esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t centideg)
 {
     uint8_t data[3] = {
         motor_idx,
-        (uint8_t)(angle_deg >> 8),
-        (uint8_t)(angle_deg & 0xFF)
+        (uint8_t)(centideg >> 8),
+        (uint8_t)(centideg & 0xFF)
     };
     return motor_comm_send_frame(CMD_SET_MOTOR_ANGLE, data, sizeof(data));
 }

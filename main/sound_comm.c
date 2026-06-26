@@ -238,6 +238,8 @@ static void sound_comm_rx_task(void *pvParameters)
                     extern bool s_btn_fn_pressed;
                     extern bool s_btn_c_high_pressed;
                     extern bool s_btn_aux1_pressed;
+                    extern bool s_btn_aux2_pressed;
+                    extern bool s_btn_aux3_pressed;
                     extern int8_t s_btn_c_high_octave;
                     extern synth_state_t s_synth_state;
                     uint8_t btn_id = buf[1];
@@ -255,6 +257,8 @@ static void sound_comm_rx_task(void *pvParameters)
                     }
                     else if (btn_id == 1) s_btn_fn_pressed     = pressed;
                     else if (btn_id == 2) s_btn_aux1_pressed   = pressed;
+                    else if (btn_id == 3) s_btn_aux2_pressed   = pressed;
+                    else if (btn_id == 4) s_btn_aux3_pressed   = pressed;
                     /* Trigger LED refresh from synthesizer_app */
                     extern void led_refresh(void);
                     led_refresh();
@@ -433,9 +437,9 @@ esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun)
     return err;
 }
 
-esp_err_t sound_comm_set_sound_fx(uint8_t fx_id)
+esp_err_t sound_comm_set_sound_fx(uint16_t fx_id)
 {
-    uint8_t data[1] = { fx_id };
+    uint8_t data[2] = { (uint8_t)(fx_id & 0xFF), (uint8_t)((fx_id >> 8) & 0xFF) };
     ESP_LOGI(TAG, "SET_SOUND_FX  id=%d", fx_id);
     return sound_comm_send_frame(CMD_SET_SOUND_FX, data, sizeof(data));
 }

@@ -48,8 +48,9 @@ esp_err_t sound_comm_send_keypress_bits(uint16_t mask);
 /** Set a synthesis parameter (register-based). */
 esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value);
 
-/** Select a sound effect preset on Board C (see sound_fx_t enum). */
-esp_err_t sound_comm_set_sound_fx(uint8_t fx_id);
+/** Select a sound effect preset on Board C (0-257, maps to AMY patches).
+ *  Sends CMD_SET_SOUND_FX with 2-byte little-endian ID. */
+esp_err_t sound_comm_set_sound_fx(uint16_t fx_id);
 
 /** Request the current CPU load / underrun flag from Board C. */
 esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun);

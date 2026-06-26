@@ -52,12 +52,13 @@ esp_err_t motor_comm_send(uint8_t cmd, const uint8_t *data, size_t len);
 esp_err_t motor_comm_set_torque(uint8_t motor_idx, int8_t torque_signed);
 
 /**
- * Set motor target angle in degrees (0‑360).
+ * Set motor target angle in centi-degrees (0.01° resolution, 0–36000).
+ * Board B interprets this as 0.00°–360.00°.
  *
- * @param motor_idx 0 or 1
- * @param angle_deg 0‑360
+ * @param motor_idx  0 or 1
+ * @param centideg   angle in 0.01° units (e.g. 18000 = 180.00°)
  */
-esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t angle_deg);
+esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t centideg);
 
 /**
  * Set motor operating mode (DETENT, FREE_SPIN, SPRING_RETURN, END_STOP).

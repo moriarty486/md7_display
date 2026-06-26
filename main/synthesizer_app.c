@@ -89,7 +89,31 @@ static lv_obj_t *s_battery_label = NULL;
 static lv_obj_t *s_fp_engine_label = NULL;
 static lv_obj_t *s_fp_octave_label = NULL;
 static lv_obj_t *s_fp_pitch_label  = NULL;
-static int8_t   s_last_sound_fx    = -1;   /* for engine change detection */
+/* ── AMY stock patch names (auto-generated from patches.h) ── */
+#include "patch_names.h"
+#define NUM_PATCHES  258
+
+/* Current patch index (0-257) browsed via buttons */
+static uint16_t s_current_patch = 0;     /* 0-257 */
+static int16_t  s_last_sound_fx  = -1;   /* for engine change detection */
+
+/* ── M0 auto-positioning state (note-tracking) ── */
+static bool     s_m0_auto_active     = false;  /* Board B is auto-positioning */
+bool            s_m0_manual_override = false;  /* user grabbed knob (extern in motor_comm.c) */
+static int      s_held_note_count    = 0;
+static uint8_t  s_held_midi_notes[12] = {0};   /* MIDI notes currently held (0=empty) */
+static int64_t  s_last_key_activity_us = 0;
+static int64_t  s_m0_cycle_dwell_us    = 1500000;  /* 1.5s per position */
+static int      s_m0_cycle_idx         = 0;
+#define M0_IDLE_TIMEOUT_US  3000000  /* 3s idle → reset auto-positioning */
+
+/* ── M1 expression role state ── */
+typedef enum { M1_BEND=0, M1_MOD, M1_FILTER, M1_RES, M1_ROLE_COUNT } m1_role_t;
+static m1_role_t s_m1_role = M1_BEND;
+static const char *s_m1_role_names[M1_ROLE_COUNT] = {
+    "BEND", "MOD", "FILTER", "RES"
+};
+static uint8_t s_m1_value = 0;  /* 0-127, for display bar */
 
 /* ── Mode display label (on main screen) ───────── */
 static lv_obj_t *s_mode_label = NULL;
@@ -214,6 +238,16 @@ static void fn_key_poll(void);
 static void chord_update(float m0_deg, float m1_deg);
 static void chord_note_on(uint8_t note, uint8_t velocity);
 static void chord_note_off(void);
+
+/* Freeplay patch browsing */
+static void freeplay_patch_next(void);
+static void freeplay_patch_prev(void);
+
+/* M0/M1 helpers */
+static void m0_update_position(uint8_t midi_note);
+static void m0_update_cycling(void);
+static void m1_cycle_role(void);
+static uint16_t midi_note_to_centideg(uint8_t midi_note);
 
 /* ================================================================ */
 /*  Power supply pin initialization  (from lvgl.c)                  */
@@ -932,6 +966,8 @@ static const int s_key_led_index[NUM_KEYS] = {
 bool s_btn_fn_pressed     = false;
 bool s_btn_c_high_pressed = false;
 bool s_btn_aux1_pressed   = false;
+bool s_btn_aux2_pressed   = false;
+bool s_btn_aux3_pressed   = false;
 int8_t s_btn_c_high_octave = 0;   /* octave locked at press time */
 
 /* ── LED brightness control (0-100%) ───────────── */
@@ -1064,12 +1100,51 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 
     /* ── Normal note handling (Free Play / Looper / Beat) ── */
     if (on) {
-        s_key_octave[idx] = s_synth_state.current_octave;
-        ESP_LOGI(TAG, "Note ON:  %d  vel %d  oct=%d", note, velocity,
-                 s_synth_state.current_octave);
+        int8_t oct = s_synth_state.current_octave;  /* read once, atomic */
+        s_key_octave[idx] = oct;
+
+        /* ── M0 note-tracking ── */
+        int midi_note = (int)note + (int)oct * 12;
+        if (midi_note < 0) midi_note = 0;
+        if (midi_note > 127) midi_note = 127;
+
+        ESP_LOGI(TAG, "Note ON: %d vel %d oct=%d midi=%d ang=%.1f°",
+                 note, velocity, oct, midi_note,
+                 (double)(midi_note_to_centideg((uint8_t)midi_note) / 100.0));
+
+        /* Add to held notes list — use raw key index (0-11), not octave-shifted.
+         * This ensures note-off always finds the match regardless of
+         * octave knob changes between press and release. */
+        for (int i = 0; i < 12; i++) {
+            if (s_held_midi_notes[i] == 0) {
+                s_held_midi_notes[i] = (uint8_t)(idx + 1);  /* 1-12, 0=empty */
+                break;
+            }
+        }
+        s_held_note_count++;
+        s_last_key_activity_us = esp_timer_get_time();
+        s_m0_cycle_idx = 0;  /* restart cycling */
+
+        /* First key press after idle → M0 snaps to that note */
+        if (s_held_note_count == 1 && !s_m0_manual_override) {
+            m0_update_position((uint8_t)midi_note);
+        }
+
     } else {
+        int8_t oct = s_synth_state.current_octave;  /* read once */
         s_key_octave[idx] = -99;  /* off */
         ESP_LOGI(TAG, "Note OFF: %d", note);
+
+        /* Remove from held notes by raw key index (1-12) */
+        uint8_t raw = (uint8_t)(idx + 1);
+        for (int i = 0; i < 12; i++) {
+            if (s_held_midi_notes[i] == raw) {
+                s_held_midi_notes[i] = 0;
+                if (s_held_note_count > 0) s_held_note_count--;
+                break;
+            }
+        }
+        s_last_key_activity_us = esp_timer_get_time();
     }
     led_refresh();
 }
@@ -1115,6 +1190,25 @@ static void fn_key_poll(void) {
             motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
             ESP_LOGI(TAG, "Calibration: motors freed, set zero then Fn");
             settings_refresh_ui();
+        }
+    }
+
+    /* ── AUX2/AUX3: patch navigation in Free Play mode ── */
+    if (s_current_mode == SYNTH_MODE_FREE_PLAY && !s_file_explorer_active) {
+        static bool s_prev_aux2 = false, s_prev_aux3 = false;
+        if (s_btn_aux2_pressed != s_prev_aux2) {
+            s_prev_aux2 = s_btn_aux2_pressed;
+            if (s_btn_aux2_pressed) {
+                freeplay_patch_next();
+                ESP_LOGI(TAG, "AUX2 → next patch: %d %s",
+                         s_current_patch, s_patch_names[s_current_patch]);
+            }
+        }
+        if (s_btn_aux3_pressed != s_prev_aux3) {
+            s_prev_aux3 = s_btn_aux3_pressed;
+            if (s_btn_aux3_pressed) {
+                m1_cycle_role();
+            }
         }
     }
 }
@@ -1265,6 +1359,8 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     switch (mode) {
     case SYNTH_MODE_FREE_PLAY:
         synthesizer_app_show_page(PAGE_MAIN);
+        /* Send current patch immediately — don't wait for motor angle poll */
+        s_last_sound_fx = -1;  /* force re-send */
         if (tbl && tbl->m[1].snap_on_enter) {
             uint8_t snap_mask = 0;
             if (tbl->m[0].snap_on_enter) snap_mask |= 0x01;
@@ -1484,229 +1580,200 @@ static void fn_key_state_update(bool pressed) {
     }
 }
 
-/* ── Sound engine names for display ────────────── */
-static const char *s_sound_fx_names[] = {
-    /* 0-4: MultiSawSynth */
-    "Saw", "Juno Poly", "Robbo", "SawSquare", "Shutter",
-    /* 5-12: EasySynth */
-    "Vibes", "Brass", "Clarinet", "Harp", "Strings",
-    "Lead", "Flute", "Organ",
-    /* 13-18: ML_EPiano */
-    "Piano", "Wurli", "StringsEns", "Vox Ahh", "OceanPad", "Acoustic",
-    /* 19-26: FmSynth */
-    "FM EPiano", "FM Bell", "FM Brass", "FM Bass", "FM Strings",
-    "FM Lead", "FM Organ", "FM Steel",
-    /* 27-30: Organ */
-    "Org Jazz", "Org Full", "Org Soft", "Org Perc",
-    /* 31-34: Sampler */
-    "Samp Piano", "Samp Drums", "Samp SFX", "Samp Custom",
-};
-#define NUM_SOUND_FX  35
+/* ── Freeplay state: patch browsing via buttons ── */
+static void freeplay_patch_next(void) {
+    if (s_current_patch < NUM_PATCHES - 1) s_current_patch++;
+    else s_current_patch = 0;
+    s_last_sound_fx = -1;  /* force re-send */
+}
 
-static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
+static void freeplay_patch_prev(void) {
+    if (s_current_patch > 0) s_current_patch--;
+    else s_current_patch = NUM_PATCHES - 1;
+    s_last_sound_fx = -1;  /* force re-send */
+}
+
+/* ── M0 note-to-angle conversion ────────────────
+ *  Maps MIDI notes 36-95 (C2-B6, 5 octaves) to 0-360°
+ *  at 6° per semitone, expressed in centidegrees (0.01°). */
+static uint16_t midi_note_to_centideg(uint8_t midi_note)
 {
-    const motor_slot_t *m1_slot = &s_motor_table[SYNTH_MODE_FREE_PLAY].m[1];
-    bool is_split = (m1_slot->role == MOTOR_ROLE_SPLIT_FX_MOD);
+    if (midi_note < 36) midi_note = 36;
+    if (midi_note > 95) midi_note = 95;
+    /* Center of each 6° notch: (note - 36 + 0.5) * 6° */
+    return (uint16_t)((midi_note - 36) * 600 + 300);  /* +300 = half-step center */
+}
 
-    if (is_split) {
-        /* ── Stateful split-zone M1 ──────────────────────
-         *  States: IDLE (spring at zero), BROWSING (detent browsing),
-         *          MODDING (free-spin mod wheel), CONFIRMING (snapping back)
-         */
-        enum { FX_IDLE, FX_BROWSING, FX_MODDING, FX_CONFIRMING };
-        static int      s_fx_state        = FX_IDLE;
-        static float    s_last_m1_deg     = -1.0f;
-        static int      s_last_fx_engine  = -1;
-        static int64_t  s_m1_still_since_us = 0;
-        static bool     s_snap_sent       = false;  /* only send snap once */
-        int64_t now_us = esp_timer_get_time();
-        #define M1_BROWSE_TIMEOUT_US  5000000  /* 5 s stillness -> auto-confirm */
-        #define M1_MOD_TIMEOUT_US    10000000  /* 10 s stillness -> snap mod back */
-        #define M1_DEAD_ZONE_DEG      10.0f    /* ignore jitter near zero */
+/* ── M0 position update — send target angle to Board B ── */
+static void m0_update_position(uint8_t midi_note)
+{
+    if (s_m0_manual_override) return;
+    uint16_t cd = midi_note_to_centideg(midi_note);
+    motor_comm_set_angle(0, cd);
+    s_m0_auto_active = true;
+}
 
-        /* Detect which zone M1 is in */
-        bool in_fx_zone  = (m1_deg <= 180.0f && m1_deg > M1_DEAD_ZONE_DEG);
-        bool in_mod_zone = (m1_deg > 180.0f && m1_deg < (360.0f - M1_DEAD_ZONE_DEG));
-        bool at_rest     = (m1_deg <= M1_DEAD_ZONE_DEG || m1_deg >= (360.0f - M1_DEAD_ZONE_DEG));
+/* ── M0 cycling update — find unique held notes and cycle ── */
+static void m0_update_cycling(void)
+{
+    if (s_m0_manual_override || s_held_note_count == 0) return;
 
-        /* Detect movement */
-        bool is_moving = (fabsf(m1_deg - s_last_m1_deg) > 1.5f);
-        if (is_moving) {
-            s_last_m1_deg = m1_deg;
-            s_m1_still_since_us = now_us;
+    /* Collect unique held keys (raw indices 1-12), convert to MIDI notes */
+    uint8_t unique[12];
+    int count = 0;
+    for (int i = 0; i < 12; i++) {
+        uint8_t raw = s_held_midi_notes[i];
+        if (raw == 0) continue;
+        /* Convert raw key index (1-12) → MIDI note (60-71) + octave shift */
+        int midi = 59 + (int)raw + (int)s_synth_state.current_octave * 12;
+        if (midi < 0) midi = 0;
+        if (midi > 127) midi = 127;
+        /* Check if already in unique list */
+        bool dup = false;
+        for (int j = 0; j < count; j++) {
+            if (unique[j] == (uint8_t)midi) { dup = true; break; }
         }
+        if (!dup) unique[count++] = (uint8_t)midi;
+    }
 
-        /* ── State machine ─────────────────────────── */
-        switch (s_fx_state) {
-        case FX_IDLE:
-            if (in_fx_zone && is_moving) {
-                motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-                motor_comm_set_detents(1, m1_slot->detents);
-                s_fx_state = FX_BROWSING;
-                ESP_LOGI(TAG, "FreePlay M1: detent browsing (%u engines)", m1_slot->detents);
-            } else if (in_mod_zone) {
-                /* Mod zone: cancel spring, free-spin */
-                motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
-                s_fx_state = FX_MODDING;
-                ESP_LOGI(TAG, "FreePlay M1: mod wheel (free-spin, 10s snap)");
-            }
-            break;
-
-        case FX_BROWSING:
-            if (at_rest) {
-                motor_comm_set_mode(1, MOTOR_MODE_SPRING_RETURN);
-                s_fx_state = FX_IDLE;
-                ESP_LOGI(TAG, "FreePlay M1: returned to zero, spring back on");
-            } else if (in_fx_zone) {
-                int engine_idx = (int)(m1_deg / (180.0f / (float)NUM_SOUND_FX));
-                if (engine_idx < 0) engine_idx = 0;
-                if (engine_idx >= NUM_SOUND_FX) engine_idx = NUM_SOUND_FX - 1;
-
-                if (engine_idx != s_last_fx_engine) {
-                    s_last_fx_engine = engine_idx;
-                    /* Fire-and-forget — no uart_wait_tx_done delay */
-                    sound_comm_send_fast(CMD_SET_SOUND_FX,
-                        (const uint8_t *)&engine_idx, 1);
-                    s_last_sound_fx = engine_idx;
-
-                    /* Update label text — render now, SPI flush async */
-                    if (lvgl_port_lock(pdMS_TO_TICKS(5))) {
-                        if (s_fp_engine_label)
-                            lv_label_set_text(s_fp_engine_label, s_sound_fx_names[engine_idx]);
-                        if (s_fp_pitch_label)
-                            lv_label_set_text(s_fp_pitch_label, "Mod: --");
-                        lv_timer_handler();  /* process dirty labels now */
-                        lvgl_port_unlock();
-                    }
-                    s_m1_still_since_us = now_us;
-                }
-
-                /* Auto-confirm after 5 s stillness */
-                if (s_m1_still_since_us > 0 &&
-                    (now_us - s_m1_still_since_us) > M1_BROWSE_TIMEOUT_US) {
-                    s_fx_state = FX_CONFIRMING;
-                    s_snap_sent = false;
-                    ESP_LOGI(TAG, "FreePlay FX: confirmed %s, snapping back...",
-                             s_sound_fx_names[s_last_fx_engine]);
-                }
-            } else if (in_mod_zone) {
-                motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
-                s_fx_state = FX_MODDING;
-            }
-            break;
-
-        case FX_MODDING:
-            if (at_rest) {
-                motor_comm_set_mode(1, MOTOR_MODE_SPRING_RETURN);
-                s_fx_state = FX_IDLE;
-            } else if (in_mod_zone) {
-                float mod = (m1_deg - 180.0f) / 180.0f;
-                if (mod < 0.0f) mod = 0.0f;
-                if (mod > 1.0f) mod = 1.0f;
-                uint8_t mod_val = (uint8_t)(mod * 127.0f);
-                static uint8_t s_last_mod_val = 255;
-                if (mod_val != s_last_mod_val) {
-                    s_last_mod_val = mod_val;
-                    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
-                        if (s_fp_pitch_label) {
-                            char pbuf[16];
-                            snprintf(pbuf, sizeof(pbuf), "Mod: %u", mod_val);
-                            lv_label_set_text(s_fp_pitch_label, pbuf);
-                        }
-                        lv_timer_handler();
-                        lvgl_port_unlock();
-                    }
-                }
-
-                /* Auto-snap after 10 s stillness */
-                if (s_m1_still_since_us > 0 &&
-                    (now_us - s_m1_still_since_us) > M1_MOD_TIMEOUT_US) {
-                    s_fx_state = FX_CONFIRMING;
-                    s_snap_sent = false;
-                    ESP_LOGI(TAG, "FreePlay mod: 10s idle, snapping back");
-                }
-            } else if (in_fx_zone && is_moving) {
-                motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-                motor_comm_set_detents(1, m1_slot->detents);
-                s_fx_state = FX_BROWSING;
-            }
-            break;
-
-        case FX_CONFIRMING:
-            if (!s_snap_sent) {
-                s_snap_sent = true;
-                motor_comm_snap_to_zero(0x02);  /* M1 only */
-                /* Snap takes ~800 ms on Board B — wait for it to finish
-                 * BEFORE applying SPRING_RETURN, otherwise the motor is
-                 * still far from zero and the spring torque causes a wild
-                 * swing that overshoots into the FX zone. */
-                vTaskDelay(pdMS_TO_TICKS(1000));
-                apply_motor_table(SYNTH_MODE_FREE_PLAY);
-            }
-            /* Wait until motor actually settles at zero before idle */
-            if (at_rest) {
-                s_fx_state = FX_IDLE;
-                s_last_m1_deg = -1.0f;
-                s_m1_still_since_us = 0;
-                s_snap_sent = false;
-                ESP_LOGI(TAG, "FreePlay M1: settled at zero, idle");
-            }
-            break;
-        }
-
-        /* Octave display — update on change only */
-        static int8_t s_last_disp_octave = -99;
-        if (octave != s_last_disp_octave) {
-            s_last_disp_octave = octave;
-            if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
-                if (s_fp_octave_label) {
-                    char obuf[16];
-                    snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
-                    lv_label_set_text(s_fp_octave_label, obuf);
-                }
-                lv_timer_handler();
-                lvgl_port_unlock();
-            }
-        }
+    if (count == 0) return;
+    if (count == 1) {
+        m0_update_position(unique[0]);
         return;
     }
 
-    /* ── Legacy: full-circle engine selector (M1, 360 deg) ── */
-    int engine_idx = (int)(m1_deg / (360.0f / (float)NUM_SOUND_FX));
-    if (engine_idx < 0) engine_idx = 0;
-    if (engine_idx >= NUM_SOUND_FX) engine_idx = NUM_SOUND_FX - 1;
+    /* Cycle: advance to next unique note */
+    if (s_m0_cycle_idx >= count) s_m0_cycle_idx = 0;
+    m0_update_position(unique[s_m0_cycle_idx]);
+    s_m0_cycle_idx = (s_m0_cycle_idx + 1) % count;
+}
 
-    if (engine_idx != s_last_sound_fx) {
-        s_last_sound_fx = engine_idx;
-        sound_comm_send(CMD_SET_SOUND_FX, (const uint8_t *)&engine_idx, 1);
-        ESP_LOGI(TAG, "FreePlay: engine -> %s (fx_id=%d)",
-                 s_sound_fx_names[engine_idx], engine_idx);
+/* ── M1 role cycling ──────────────────────────── */
+static void m1_cycle_role(void)
+{
+    s_m1_role = (m1_role_t)(((int)s_m1_role + 1) % M1_ROLE_COUNT);
+    /* Set FOC mode on Board B */
+    motor_mode_t foc = (s_m1_role <= M1_MOD) ? MOTOR_MODE_SPRING_RETURN
+                                              : MOTOR_MODE_FREE_SPIN;
+    motor_comm_set_mode(1, foc);
+    s_m1_value = 0;
+    ESP_LOGI(TAG, "M1 role → %s (FOC=%s)", s_m1_role_names[s_m1_role],
+             (foc == MOTOR_MODE_SPRING_RETURN) ? "spring" : "free");
+}
+
+static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
+{
+    int64_t now_us = esp_timer_get_time();
+
+    /* ── Send current patch to Board C if changed ── */
+    if ((int16_t)s_current_patch != s_last_sound_fx) {
+        s_last_sound_fx = (int16_t)s_current_patch;
+        uint16_t fx = s_current_patch;
+        sound_comm_set_sound_fx(fx);
+        ESP_LOGI(TAG, "FreePlay: patch %d → %s", fx,
+                 (fx < NUM_PATCHES) ? s_patch_names[fx] : "?");
+        /* Update engine label */
+        if (lvgl_port_lock(pdMS_TO_TICKS(5))) {
+            if (s_fp_engine_label) {
+                const char *name = (fx < NUM_PATCHES) ? s_patch_names[fx] : "?";
+                lv_label_set_text(s_fp_engine_label, name);
+            }
+            lv_timer_handler();
+            lvgl_port_unlock();
+        }
     }
 
-    /* ── Update display ──────────────────────────── */
-    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
-        if (s_fp_engine_label) {
-            char ebuf[32];
-            snprintf(ebuf, sizeof(ebuf), "%s", s_sound_fx_names[engine_idx]);
-            lv_label_set_text(s_fp_engine_label, ebuf);
+    /* ── M1: map angle to active role parameter ── */
+    {
+        float norm = m1_deg / 360.0f;
+        if (norm < 0.0f) norm = 0.0f;
+        if (norm > 1.0f) norm = 1.0f;
+        if (s_m1_role <= M1_MOD) {
+            /* Spring-return: use 0-180° range, center at 0 */
+            norm = m1_deg / 180.0f;
+            if (norm < 0.0f) norm = 0.0f;
+            if (norm > 1.0f) norm = 1.0f;
         }
-        if (s_fp_octave_label) {
-            char obuf[16];
-            snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
-            lv_label_set_text(s_fp_octave_label, obuf);
+        s_m1_value = (uint8_t)(norm * 127.0f);
+
+        /* Forward to Board C based on role */
+        static uint8_t s_last_m1_val = 255;
+        if (s_m1_value != s_last_m1_val) {
+            s_last_m1_val = s_m1_value;
+            uint8_t param_id;
+            switch (s_m1_role) {
+                case M1_BEND: {
+                    /* Pitch bend: 0-127 → -2 to +2 semitones */
+                    int16_t bend = (int16_t)((norm - 0.5f) * 2.0f * 8192.0f);
+                    if (bend < -8192) bend = -8192;
+                    if (bend > 8191) bend = 8191;
+                    uint8_t pb[2] = { (uint8_t)(bend & 0x7F),
+                                      (uint8_t)((bend >> 7) & 0x7F) };
+                    sound_comm_send(CMD_SET_PARAM, pb, 2);
+                    break;
+                }
+                case M1_MOD:   param_id = PARAM_FX_TYPE;  goto send_param;
+                case M1_FILTER: param_id = PARAM_FILTER_CUTOFF; goto send_param;
+                case M1_RES:  param_id = PARAM_FILTER_RES; goto send_param;
+                default: break;
+                send_param:
+                    sound_comm_set_param(param_id, s_m1_value);
+                    break;
+            }
         }
-        if (s_fp_pitch_label) {
-            float region_center = (float)(octave - 1) * 72.0f;
-            if (region_center < 0.0f) region_center += 360.0f;
-            float diff = m0_deg - region_center;
-            if (diff > 180.0f) diff -= 360.0f;
-            if (diff < -180.0f) diff += 360.0f;
-            int bend_cents = (int)(diff * 100.0f / 36.0f);
-            char pbuf[16];
-            snprintf(pbuf, sizeof(pbuf), "Bend: %+d", bend_cents);
-            lv_label_set_text(s_fp_pitch_label, pbuf);
+
+        /* Update display bar */
+        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            if (s_fp_pitch_label) {
+                char pbuf[24];
+                int bar = (s_m1_value * 10) / 128;  /* 0-10 bar segments */
+                snprintf(pbuf, sizeof(pbuf), "%s ", s_m1_role_names[s_m1_role]);
+                for (int i = 0; i < 10; i++)
+                    pbuf[5+i] = (i < bar) ? '█' : '░';
+                pbuf[15] = '\0';
+                lv_label_set_text(s_fp_pitch_label, pbuf);
+            }
+            lv_timer_handler();
+            lvgl_port_unlock();
         }
-        lvgl_port_unlock();
+    }
+
+    /* ── M0 cycling timer ── */
+    static int64_t s_last_cycle_us = 0;
+    if (s_held_note_count >= 2 && !s_m0_manual_override &&
+        (now_us - s_last_cycle_us) >= s_m0_cycle_dwell_us) {
+        s_last_cycle_us = now_us;
+        m0_update_cycling();
+    }
+
+    /* ── M0 idle timeout ── */
+    if (s_held_note_count == 0 && s_m0_auto_active &&
+        (now_us - s_last_key_activity_us) > M0_IDLE_TIMEOUT_US) {
+        s_m0_auto_active = false;
+        s_m0_cycle_idx = 0;
+        s_m0_manual_override = false;
+        /* M0 stays in angle-control PID hold — no mode change needed */
+        ESP_LOGI(TAG, "M0 idle timeout — PID holds last position");
+    }
+
+    /* ── Octave display ── */
+    static int8_t s_last_disp_octave = -99;
+    if (octave != s_last_disp_octave) {
+        s_last_disp_octave = octave;
+        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+            if (s_fp_octave_label) {
+                char obuf[24];
+                if (s_m0_manual_override)
+                    snprintf(obuf, sizeof(obuf), "Manual: Oct %+d", octave);
+                else if (s_held_note_count >= 2)
+                    snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+                else
+                    snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+                lv_label_set_text(s_fp_octave_label, obuf);
+            }
+            lv_timer_handler();
+            lvgl_port_unlock();
+        }
     }
 }
 

@@ -27,6 +27,7 @@
 #define CMD_MOTOR_STATUS       0x17  /* Board B→A periodic: [m0_hi m0_lo m1_hi m1_lo octave m0_notch m1_notch] */
 #define CMD_CALIBRATE_ZERO      0x18  /* Board A→B: reset zero-point offset */
 #define CMD_SNAP_TO_ZERO        0x19  /* + motor_mask(1): 0x01=M0, 0x02=M1, 0x03=both */
+#define CMD_MANUAL_OVERRIDE     0x1A  /* B→A: + motor(1) — user grabbed knob, auto-positioning stopped */
 #define CMD_PING               0xFF  /* heartbeat ping → Board B replies with CMD_PONG */
 #define CMD_PONG               0xFE  /* heartbeat pong → Board B → Board A reply */
 
@@ -43,7 +44,7 @@
 #define CMD_SET_DRUM_PATTERN   0x39  /* + pattern(1) */
 #define CMD_ALL_NOTES_OFF      0x3A  /* panic */
 #define CMD_SET_MUTE            0x3B  /* + mute(1): 0=unmute, 1=mute local notes */
-#define CMD_SET_SOUND_FX       0x3C  /* + sound_fx_id(1) — select sound effect engine */
+#define CMD_SET_SOUND_FX       0x3C  /* + sound_fx_lo(1) + sound_fx_hi(1) — select sound effect (0-257) */
 #define CMD_KEYPRESS_BITS      0x3D  /* + bitmask_lo(1) + bitmask_hi(1) — 12-key bitmask (fire-and-forget) */
 #define CMD_BTN_EVENT          0x3E  /* Board C→A: + btn_id(1) + state(1) */
 #define CMD_SET_SPEAKER_VOL     0x3F  /* + vol_pct(1): speaker volume 0-100 */

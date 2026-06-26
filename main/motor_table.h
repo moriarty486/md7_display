@@ -59,12 +59,13 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .on_angles = mode_freeplay_angles,
         .on_notches = NULL,
         .m = {
-            /* M0: octave knob */
+            /* M0: octave knob (5 positions = 5 octaves) */
             { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=5,        .snap_on_enter=false },
-            /* M1: split -- 0-180deg FX selector (25 engines), 180-360deg mod wheel */
-            { .label="FX / Mod", .role=MOTOR_ROLE_SPLIT_FX_MOD,
-              .detents=31,       .snap_on_enter=true  },
+            /* M1: spring-return mod wheel (pitch bend / modulation)
+             *     Detents removed — 258 patches is too many for one revolution. */
+            { .label="Mod",      .role=MOTOR_ROLE_SPRING_MOD,
+              .detents=0,        .snap_on_enter=false },
         }
     },
     /* ── Chord ─────────────────────────────────── */
