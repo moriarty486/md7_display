@@ -103,8 +103,9 @@ bool            s_m0_manual_override = false;  /* user grabbed knob (extern in m
 static int      s_held_note_count    = 0;
 static uint8_t  s_held_midi_notes[12] = {0};   /* MIDI notes currently held (0=empty) */
 static int64_t  s_last_key_activity_us = 0;
-static int64_t  s_m0_cycle_dwell_us    = 1500000;  /* 1.5s per position */
+static int64_t  s_m0_cycle_dwell_us    = 300000;   /* 0.3s per position — enough for motor transit */
 static int      s_m0_cycle_idx         = 0;
+static int64_t  s_last_cycle_us        = -1;       /* timestamp of last cycle advance */
 #define M0_IDLE_TIMEOUT_US  3000000  /* 3s idle → reset auto-positioning */
 
 /* ── M1 expression role state ── */
@@ -244,10 +245,10 @@ static void freeplay_patch_next(void);
 static void freeplay_patch_prev(void);
 
 /* M0/M1 helpers */
-static void m0_update_position(uint8_t midi_note);
+static void m0_update_position(uint8_t note, int8_t octave);
 static void m0_update_cycling(void);
 static void m1_cycle_role(void);
-static uint16_t midi_note_to_centideg(uint8_t midi_note);
+static uint16_t key_octave_to_centideg(uint8_t note, int8_t octave);
 
 /* ================================================================ */
 /*  Power supply pin initialization  (from lvgl.c)                  */
@@ -1110,7 +1111,7 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 
         ESP_LOGI(TAG, "Note ON: %d vel %d oct=%d midi=%d ang=%.1f°",
                  note, velocity, oct, midi_note,
-                 (double)(midi_note_to_centideg((uint8_t)midi_note) / 100.0));
+                 (double)(key_octave_to_centideg(note, oct) / 100.0));
 
         /* Add to held notes list — use raw key index (0-11), not octave-shifted.
          * This ensures note-off always finds the match regardless of
@@ -1123,12 +1124,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         }
         s_held_note_count++;
         s_last_key_activity_us = esp_timer_get_time();
-        s_m0_cycle_idx = 0;  /* restart cycling */
+        /* Only reset cycle on first note of a new session, not on each add */
+        if (s_held_note_count == 1) s_m0_cycle_idx = 0;
 
-        /* First key press after idle → M0 snaps to that note */
-        if (s_held_note_count == 1 && !s_m0_manual_override) {
-            m0_update_position((uint8_t)midi_note);
-        }
+        /* Key press clears any prior manual override — user wants
+         * M0 to track notes again.  Always send immediate snap. */
+        s_m0_manual_override = false;
+        m0_update_position(note, oct);
 
     } else {
         int8_t oct = s_synth_state.current_octave;  /* read once */
@@ -1178,18 +1180,45 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* C_HIGH: start calibration in settings menu */
+    /* C_HIGH: start calibration in settings menu, or trigger M0 in free play */
     static bool s_prev_c_high = false;
     if (s_btn_c_high_pressed != s_prev_c_high) {
         s_prev_c_high = s_btn_c_high_pressed;
-        if (s_btn_c_high_pressed &&
-            s_current_mode == SYNTH_MODE_SETTINGS &&
-            s_settings_cursor == 4 && !s_calibration_active) {
-            s_calibration_active = true;
-            motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
-            motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
-            ESP_LOGI(TAG, "Calibration: motors freed, set zero then Fn");
-            settings_refresh_ui();
+        if (s_btn_c_high_pressed) {
+            if (s_current_mode == SYNTH_MODE_SETTINGS &&
+                s_settings_cursor == 4 && !s_calibration_active) {
+                s_calibration_active = true;
+                motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
+                motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+                ESP_LOGI(TAG, "Calibration: motors freed, set zero then Fn");
+                settings_refresh_ui();
+            } else if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+                /* C_HIGH as virtual key — add to held notes for cycling */
+                m0_update_position(72, s_synth_state.current_octave);  /* C5 */
+                /* Track in held notes using key index 12 (virtual 13th key) */
+                for (int i = 0; i < 12; i++) {
+                    if (s_held_midi_notes[i] == 0) {
+                        s_held_midi_notes[i] = 13;  /* marker for C_HIGH */
+                        break;
+                    }
+                }
+                s_held_note_count++;
+                s_last_key_activity_us = esp_timer_get_time();
+                /* Only reset cycle on first note */
+                if (s_held_note_count == 1) s_m0_cycle_idx = 0;
+            }
+        } else {
+            /* C_HIGH released — remove from held notes */
+            if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+                for (int i = 0; i < 12; i++) {
+                    if (s_held_midi_notes[i] == 13) {
+                        s_held_midi_notes[i] = 0;
+                        if (s_held_note_count > 0) s_held_note_count--;
+                        break;
+                    }
+                }
+                s_last_key_activity_us = esp_timer_get_time();
+            }
         }
     }
 
@@ -1596,56 +1625,54 @@ static void freeplay_patch_prev(void) {
 /* ── M0 note-to-angle conversion ────────────────
  *  Maps MIDI notes 36-95 (C2-B6, 5 octaves) to 0-360°
  *  at 6° per semitone, expressed in centidegrees (0.01°). */
-static uint16_t midi_note_to_centideg(uint8_t midi_note)
+/* ── Map piano key + octave to motor angle (centidegrees) ──
+ *  Detent = center of the 72° octave band.
+ *  Lowest note (C) = detent − 36°, highest (B) = detent + 30°.
+ *  oct=−2..+2,  note=60..71 (C4..B4)
+ *  Result is 0..35999 centideg (0.00°–359.99°) */
+static uint16_t key_octave_to_centideg(uint8_t note, int8_t octave)
 {
-    if (midi_note < 36) midi_note = 36;
-    if (midi_note > 95) midi_note = 95;
-    /* Center of each 6° notch: (note - 36 + 0.5) * 6° */
-    return (uint16_t)((midi_note - 36) * 600 + 300);  /* +300 = half-step center */
+    /* detent centre: −144°, −72°, 0°, +72°, +144° → centideg */
+    int32_t centre = (int32_t)octave * 7200;
+    /* note offset reversed: higher notes → lower angle (matches disc direction) */
+    int32_t offset = ((int32_t)(60 - note)) * 600;  /* C4=0, B4=-6600 */
+    /* centre the octave band: C = centre + 3600, F# = centre, B = centre − 3000 */
+    int32_t cd = centre + offset + 3600;
+    /* Normalise to [0, 36000) */
+    while (cd < 0) cd += 36000;
+    while (cd >= 36000) cd -= 36000;
+    return (uint16_t)cd;
 }
 
 /* ── M0 position update — send target angle to Board B ── */
-static void m0_update_position(uint8_t midi_note)
+static void m0_update_position(uint8_t note, int8_t octave)
 {
     if (s_m0_manual_override) return;
-    uint16_t cd = midi_note_to_centideg(midi_note);
-    motor_comm_set_angle(0, cd);
+    uint16_t cd = key_octave_to_centideg(note, octave);
+    motor_comm_set_angle_fast(0, cd);  /* fire-and-forget — no TX block */
     s_m0_auto_active = true;
 }
 
-/* ── M0 cycling update — find unique held notes and cycle ── */
+/* ── M0 cycling update — simple round-robin through held notes ── */
 static void m0_update_cycling(void)
 {
     if (s_m0_manual_override || s_held_note_count == 0) return;
 
-    /* Collect unique held keys (raw indices 1-12), convert to MIDI notes */
-    uint8_t unique[12];
-    int count = 0;
-    for (int i = 0; i < 12; i++) {
-        uint8_t raw = s_held_midi_notes[i];
-        if (raw == 0) continue;
-        /* Convert raw key index (1-12) → MIDI note (60-71) + octave shift */
-        int midi = 59 + (int)raw + (int)s_synth_state.current_octave * 12;
-        if (midi < 0) midi = 0;
-        if (midi > 127) midi = 127;
-        /* Check if already in unique list */
-        bool dup = false;
-        for (int j = 0; j < count; j++) {
-            if (unique[j] == (uint8_t)midi) { dup = true; break; }
+    /* Walk circularly through the 12-slot array, skip empty slots.
+     * Each held note gets exactly one visit per full 12-step cycle. */
+    for (int tries = 0; tries < 12; tries++) {
+        s_m0_cycle_idx = (s_m0_cycle_idx + 1) % 12;
+        uint8_t raw = s_held_midi_notes[s_m0_cycle_idx];
+        if (raw != 0) {
+            uint8_t key_note;
+            if (raw == 13)
+                key_note = 72;  /* BTN_C_HIGH → C5 */
+            else
+                key_note = (uint8_t)(59 + raw);  /* raw 1-12 → note 60-71 */
+            m0_update_position(key_note, s_synth_state.current_octave);
+            return;
         }
-        if (!dup) unique[count++] = (uint8_t)midi;
     }
-
-    if (count == 0) return;
-    if (count == 1) {
-        m0_update_position(unique[0]);
-        return;
-    }
-
-    /* Cycle: advance to next unique note */
-    if (s_m0_cycle_idx >= count) s_m0_cycle_idx = 0;
-    m0_update_position(unique[s_m0_cycle_idx]);
-    s_m0_cycle_idx = (s_m0_cycle_idx + 1) % count;
 }
 
 /* ── M1 role cycling ──────────────────────────── */
@@ -1663,8 +1690,6 @@ static void m1_cycle_role(void)
 
 static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 {
-    int64_t now_us = esp_timer_get_time();
-
     /* ── Send current patch to Board C if changed ── */
     if ((int16_t)s_current_patch != s_last_sound_fx) {
         s_last_sound_fx = (int16_t)s_current_patch;
@@ -1739,22 +1764,14 @@ static void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
     }
 
     /* ── M0 cycling timer ── */
-    static int64_t s_last_cycle_us = 0;
-    if (s_held_note_count >= 2 && !s_m0_manual_override &&
-        (now_us - s_last_cycle_us) >= s_m0_cycle_dwell_us) {
-        s_last_cycle_us = now_us;
-        m0_update_cycling();
-    }
+    /*  Moved to synth_octave_poll_task for consistent 10ms-granularity timing.
+     *  freeplay_update is gated by angle-data arrival from Board B, which is
+     *  irregular — timer checks here would quantize to those arrivals. */
 
     /* ── M0 idle timeout ── */
-    if (s_held_note_count == 0 && s_m0_auto_active &&
-        (now_us - s_last_key_activity_us) > M0_IDLE_TIMEOUT_US) {
-        s_m0_auto_active = false;
-        s_m0_cycle_idx = 0;
-        s_m0_manual_override = false;
-        /* M0 stays in angle-control PID hold — no mode change needed */
-        ESP_LOGI(TAG, "M0 idle timeout — PID holds last position");
-    }
+    /*  Removed: DETENT should only trigger on manual knob grab, never auto.
+     *  M0 stays in PID-hold (auto-positioning) until the user physically
+     *  moves the knob. */
 
     /* ── Octave display ── */
     static int8_t s_last_disp_octave = -99;
@@ -2313,6 +2330,17 @@ static void synth_octave_poll_task(void *pvParameters)
         }
         fn_key_poll();
 
+        /* ── M0 cycling timer (Free Play only, runs at poll rate) ── */
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+            int64_t now = esp_timer_get_time();
+            if (s_last_cycle_us < 0) s_last_cycle_us = now;  /* init */
+            if (s_held_note_count >= 2 && !s_m0_manual_override &&
+                (now - s_last_cycle_us) >= s_m0_cycle_dwell_us) {
+                s_last_cycle_us = now;
+                m0_update_cycling();
+            }
+        }
+
         /* ── Settings mode: periodic motor re-send ── */
         static uint32_t s_last_mode_send_ms = 0;
         uint32_t now_ms = esp_timer_get_time() / 1000;
@@ -2610,6 +2638,11 @@ esp_err_t synthesizer_app_init(void) {
         apply_motor_table(s_current_mode);
         ESP_LOGI(TAG, "Boot: applied motor table for mode %s",
                  synthesizer_app_mode_name(s_current_mode));
+
+        /* Snap both motors to calibrated zero so octave starts at 0 */
+        motor_comm_snap_to_zero(0x03);
+        vTaskDelay(pdMS_TO_TICKS(1000));  /* wait for PID transit */
+        ESP_LOGI(TAG, "Boot: snap-to-zero complete");
     }
 
     /* Fill bar to 100% and hold briefly so user sees completion */

@@ -4,6 +4,7 @@
 #include "synth_state.h"
 #include "i2c_protocol.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 #include <string.h>
@@ -72,6 +73,10 @@ void synth_state_init(synth_state_t *st) {
 
     /* Load persisted presets from NVS (overwrites defaults if found) */
     synth_state_load_presets(st);
+
+    /* Always start at octave 0 — the physical knob position after
+     * snap-to-zero determines the real octave, not a stale NVS value. */
+    st->current_octave = 0;
 }
 
 void synth_state_load_presets(synth_state_t *st) {

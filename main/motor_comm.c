@@ -106,6 +106,31 @@ static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
     return ESP_OK;
 }
 
+/* ── Fast send: no wait_tx_done — for fire-and-forget angle commands */
+static esp_err_t motor_comm_send_frame_fast(uint8_t cmd, const uint8_t *data,
+                                            size_t data_len)
+{
+    if (!s_initialised) return ESP_ERR_INVALID_STATE;
+    if (data_len > FRAME_MAX_DATA) return ESP_ERR_INVALID_ARG;
+
+    uint8_t frame[FRAME_MAX_TOTAL];
+    size_t pos = 0;
+    frame[pos++] = FRAME_SYNC;
+    uint8_t pkt_len = (uint8_t)(1 + data_len);
+    frame[pos++] = pkt_len;
+    frame[pos++] = cmd;
+    uint8_t checksum = pkt_len ^ cmd;
+    for (size_t i = 0; i < data_len; i++) {
+        frame[pos++] = data[i];
+        checksum ^= data[i];
+    }
+    frame[pos++] = checksum;
+
+    int sent = uart_write_bytes(UART_B_PORT, (const char *)frame, pos);
+    if (sent != (int)pos) return ESP_FAIL;
+    return ESP_OK;
+}
+
 /* ── RX task: listen for Board B responses ────────── */
 
 static void motor_comm_rx_task(void *pvParameters)
@@ -262,6 +287,17 @@ esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t centideg)
         (uint8_t)(centideg & 0xFF)
     };
     return motor_comm_send_frame(CMD_SET_MOTOR_ANGLE, data, sizeof(data));
+}
+
+/* Fire-and-forget angle send — no TX wait, for M0 cycling */
+esp_err_t motor_comm_set_angle_fast(uint8_t motor_idx, uint16_t centideg)
+{
+    uint8_t data[3] = {
+        motor_idx,
+        (uint8_t)(centideg >> 8),
+        (uint8_t)(centideg & 0xFF)
+    };
+    return motor_comm_send_frame_fast(CMD_SET_MOTOR_ANGLE, data, sizeof(data));
 }
 
 esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode)

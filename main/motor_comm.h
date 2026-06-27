@@ -60,6 +60,9 @@ esp_err_t motor_comm_set_torque(uint8_t motor_idx, int8_t torque_signed);
  */
 esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t centideg);
 
+/** Fire-and-forget angle — no TX wait, for M0 cycling timing accuracy. */
+esp_err_t motor_comm_set_angle_fast(uint8_t motor_idx, uint16_t centideg);
+
 /**
  * Set motor operating mode (DETENT, FREE_SPIN, SPRING_RETURN, END_STOP).
  */
