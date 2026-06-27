@@ -8,6 +8,11 @@ dist/
 *.dll
 *.exe
 
+# ESP toolbar scripts
+.esp_toolbar_build.sh
+.esp_toolbar_cmd.sh
+cmd.sh
+
 # IDE and editor files
 .vscode/
 .settings/
