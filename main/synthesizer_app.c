@@ -1195,6 +1195,7 @@ static void fn_key_poll(void) {
                 settings_refresh_ui();
             } else if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
                 /* C_HIGH as virtual key — add to held notes for cycling */
+                s_m0_manual_override = false;  /* clear override like kb_note_handler */
                 m0_update_position(72, s_synth_state.current_octave);  /* C5 */
                 /* Track in held notes using key index 12 (virtual 13th key) */
                 for (int i = 0; i < 12; i++) {
