@@ -931,15 +931,16 @@ static void create_ui(lv_display_t *disp) {
 static void octave_to_rgb(int8_t octave, uint8_t *r, uint8_t *g, uint8_t *b)
 {
     static const struct { uint8_t r, g, b; } oct_colors[] = {
-        {  0,  30, 180 },   /* -1: deep blue   */
+        { 100,   0, 100 },   /* -2: purple       */
+        {  0,  30, 180 },   /* -1: deep blue     */
         { 120, 120, 120 },   /*  0: white        */
         { 180, 180,   0 },   /* +1: yellow       */
         { 200,  60,   0 },   /* +2: orange       */
         { 200,   0,   0 },   /* +3: red          */
     };
-    int idx = octave + 1;
+    int idx = octave + 2;  /* shift: octave -2 → idx 0 */
     if (idx < 0) idx = 0;
-    if (idx > 4) idx = 4;
+    if (idx > 5) idx = 5;
     *r = oct_colors[idx].r;
     *g = oct_colors[idx].g;
     *b = oct_colors[idx].b;
