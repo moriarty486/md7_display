@@ -1632,8 +1632,9 @@ static void freeplay_patch_prev(void) {
  *  Result is 0..35999 centideg (0.00°–359.99°) */
 static uint16_t key_octave_to_centideg(uint8_t note, int8_t octave)
 {
-    /* detent centre: −144°, −72°, 0°, +72°, +144° → centideg */
-    int32_t centre = (int32_t)octave * 7200;
+    /* Board B sends negated octave (CCW = +octave), but the physical
+     * detent centre is at −octave × 72°.  Negate here to match. */
+    int32_t centre = (int32_t)(-octave) * 7200;
     /* note offset reversed: higher notes → lower angle (matches disc direction) */
     int32_t offset = ((int32_t)(60 - note)) * 600;  /* C4=0, B4=-6600 */
     /* centre the octave band: C = centre + 3600, F# = centre, B = centre − 3000 */
