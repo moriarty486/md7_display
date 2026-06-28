@@ -48,12 +48,12 @@ void chord_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         if (s_chord_label) {
             char buf[32];
             if (s_chord_active) {
-                snprintf(buf, sizeof(buf), "%s%s  Oct:%+d",
+                snprintf(buf, sizeof(buf), "%s%s  C%d",
                          s_root_names[s_last_chord_root], s_qual_names[quality],
-                         octave);
+                         4 + (int)octave);
             } else {
-                snprintf(buf, sizeof(buf), "%s  Oct:%+d",
-                         s_qual_names[quality], octave);
+                snprintf(buf, sizeof(buf), "%s  C%d",
+                         s_qual_names[quality], 4 + (int)octave);
             }
             lv_label_set_text(s_chord_label, buf);
             lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
@@ -75,9 +75,9 @@ void chord_note_on(uint8_t note, uint8_t velocity)
     if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
         if (s_chord_label) {
             char buf[32];
-            snprintf(buf, sizeof(buf), "%s%s  Oct:%+d",
+            snprintf(buf, sizeof(buf), "%s%s  C%d",
                      s_root_names[root], s_qual_names[s_chord_quality],
-                     s_chord_octave);
+                     4 + (int)s_chord_octave);
             lv_label_set_text(s_chord_label, buf);
         }
         lvgl_port_unlock();
@@ -96,8 +96,8 @@ void chord_note_off(void)
         if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
             if (s_chord_label) {
                 char buf[32];
-                snprintf(buf, sizeof(buf), "%s  Oct:%+d",
-                         s_qual_names[s_chord_quality], s_chord_octave);
+                snprintf(buf, sizeof(buf), "%s  C%d",
+                         s_qual_names[s_chord_quality], 4 + (int)s_chord_octave);
                 lv_label_set_text(s_chord_label, buf);
             }
             lvgl_port_unlock();

@@ -6,6 +6,7 @@
 #include "core/patch_names.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
+#include "state/synth_state.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_lvgl_port.h"
@@ -64,12 +65,14 @@ static void m0_update_position(uint8_t note, int8_t octave)
 static void m0_update_cycling(void)
 {
     if (s_m0_manual_override || s_held_note_count == 0) return;
+    extern synth_state_t s_synth_state;
+    int8_t oct = synth_state_get_octave(&s_synth_state);
     for (int tries = 0; tries < 12; tries++) {
         s_m0_cycle_idx = (s_m0_cycle_idx + 1) % 12;
         uint8_t raw = s_held_midi_notes[s_m0_cycle_idx];
         if (raw != 0) {
             uint8_t key_note = (raw == 13) ? 72 : (uint8_t)(59 + raw);
-            m0_update_position(key_note, 0); /* octave passed by caller */
+            m0_update_position(key_note, oct);
             return;
         }
     }
@@ -225,12 +228,11 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
             if (s_fp_octave_label) {
                 char obuf[24];
-                if (s_m0_manual_override)
-                    snprintf(obuf, sizeof(obuf), "Manual: Oct %+d", octave);
-                else if (s_held_note_count >= 2)
-                    snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+                int oct_num = 4 + (int)octave;
+                if (s_held_note_count >= 2)
+                    snprintf(obuf, sizeof(obuf), "Cycle: C%d", oct_num);
                 else
-                    snprintf(obuf, sizeof(obuf), "Oct: %+d", octave);
+                    snprintf(obuf, sizeof(obuf), "C%d", oct_num);
                 lv_label_set_text(s_fp_octave_label, obuf);
             }
             lvgl_port_unlock();

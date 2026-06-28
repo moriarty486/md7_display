@@ -182,7 +182,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_pos(s_fp_engine_label, 4, 4);
 
     s_fp_octave_label = lv_label_create(s_page_objs[PAGE_MAIN]);
-    lv_label_set_text(s_fp_octave_label, "Oct: 0");
+    lv_label_set_text(s_fp_octave_label, "C4");
     lv_obj_set_style_text_color(s_fp_octave_label, lv_color_hex(0x8888FF), 0);
     lv_obj_set_pos(s_fp_octave_label, 4, LCD_V_RES - 18);
 
