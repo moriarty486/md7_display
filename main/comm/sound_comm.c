@@ -350,9 +350,9 @@ esp_err_t sound_comm_send_keypress_bits(uint16_t mask)
 }
 
 /* ── Fire-and-forget note send (no ACK) ──────────── */
-static esp_err_t sound_comm_send_note_noack(uint8_t cmd,
-                                             uint8_t note,
-                                             uint8_t velocity)
+esp_err_t sound_comm_send_note(uint8_t cmd,
+                                uint8_t note,
+                                uint8_t velocity)
 {
     uint8_t data[2] = { note, velocity };
     esp_err_t err = sound_comm_send_frame_fast(cmd, data, sizeof(data));
@@ -501,7 +501,7 @@ esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
         if (interval == 0 && i > 0) continue;  /* triad: skip 4th note */
         uint8_t note = (uint8_t)(base + interval);
         if (note > 127) note = 127;
-        sound_comm_send_note_noack(CMD_NOTE_ON, note, velocity);
+        sound_comm_send_note(CMD_NOTE_ON, note, velocity);
     }
     return ESP_OK;
 }
@@ -519,7 +519,7 @@ esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality, int8_t octave)
         int8_t interval = s_chord_intervals[quality][i];
         if (interval == 0 && i > 0) continue;
         uint8_t note = (uint8_t)(base + interval);
-        sound_comm_send_note_noack(CMD_NOTE_OFF, note, 0);
+        sound_comm_send_note(CMD_NOTE_OFF, note, 0);
     }
     return ESP_OK;
 }

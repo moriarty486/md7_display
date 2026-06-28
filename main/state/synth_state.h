@@ -69,9 +69,11 @@ void synth_state_emergency_stop(synth_state_t *st);
  *  When the octave changes, forwards CMD_SET_OCTAVE to Board C
  *  and updates the internal state.  Call this from the app loop.
  *
+ *  @param forward_to_board_c  If true, sends CMD_SET_OCTAVE to Board C.
+ *         Set false for freeplay (per-note absolute MIDI notes).
  *  @return true if the octave changed this cycle
  */
-bool synth_state_poll_octave(synth_state_t *st);
+bool synth_state_poll_octave(synth_state_t *st, bool forward_to_board_c);
 
 /** Get the current octave shift value (-2 … +2). */
 int8_t synth_state_get_octave(const synth_state_t *st);

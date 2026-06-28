@@ -45,6 +45,10 @@ esp_err_t sound_comm_note_off(uint8_t note, uint8_t velocity);
  */
 esp_err_t sound_comm_send_keypress_bits(uint16_t mask);
 
+/** Send a single note-on or note-off with absolute MIDI note number.
+ *  Use CMD_NOTE_ON / CMD_NOTE_OFF.  Fire-and-forget (no ACK). */
+esp_err_t sound_comm_send_note(uint8_t cmd, uint8_t note, uint8_t velocity);
+
 /** Set a synthesis parameter (register-based). */
 esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value);
 

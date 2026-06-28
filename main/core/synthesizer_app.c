@@ -311,11 +311,24 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
                  note, velocity, oct, midi_note,
                  (double)(0 / 100.0));
 
+        /* Free Play: send absolute MIDI note so held notes survive octave changes.
+         * Other modes rely on bitmask + CMD_SET_OCTAVE for global shift. */
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY)
+            sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi_note, velocity);
+
         freeplay_note_on(note, oct);
 
     } else {
+        int8_t oct = s_key_octave[idx];  /* octave at press time */
+        int midi_note = (int)note + (int)oct * 12;
+        if (midi_note < 0) midi_note = 0;
+        if (midi_note > 127) midi_note = 127;
+
         s_key_octave[idx] = -99;  /* off */
         ESP_LOGI(TAG, "Note OFF: %d", note);
+
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY)
+            sound_comm_send_note(CMD_NOTE_OFF, (uint8_t)midi_note, 0);
 
         freeplay_note_off((uint8_t)idx);
     }
@@ -351,21 +364,28 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* C_HIGH: start calibration in settings menu, or trigger M0 in free play */
+    /* C_HIGH: sends sound in all modes, motor tracking in freeplay */
     static bool s_prev_c_high = false;
     if (s_btn_c_high_pressed != s_prev_c_high) {
         s_prev_c_high = s_btn_c_high_pressed;
         if (s_btn_c_high_pressed) {
+            int8_t oct = s_synth_state.current_octave;
+            int midi_note = 72 + (int)oct * 12;
+            if (midi_note > 127) midi_note = 127;
+            /* Always send sound — Board C no longer triggers local note */
+            sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi_note, 100);
             if (s_current_mode == SYNTH_MODE_SETTINGS) {
                 settings_handle_c_high();
             } else if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
-                /* C_HIGH as virtual key — add to held notes for cycling */
-                freeplay_note_on(72, s_synth_state.current_octave);
+                freeplay_note_on(72, oct);
             }
         } else {
-            /* C_HIGH released — remove from held notes */
+            int8_t oct = s_btn_c_high_octave;
+            int midi_note = 72 + (int)oct * 12;
+            if (midi_note > 127) midi_note = 127;
+            sound_comm_send_note(CMD_NOTE_OFF, (uint8_t)midi_note, 0);
             if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
-                freeplay_note_off(12);  /* virtual key index 12 */
+                freeplay_note_off(12);
             }
         }
     }
@@ -505,6 +525,10 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         led_refresh();  /* restore LED colours */
         ESP_LOGI(TAG, "Settings exit: motors restored, LEDs on");
     }
+    if (s_current_mode == SYNTH_MODE_FREE_PLAY && mode != SYNTH_MODE_FREE_PLAY) {
+        /* Leaving Free Play — re-enable bitmask sender for other modes */
+        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+    }
     if (s_current_mode == SYNTH_MODE_CHORD) {
         chord_note_off();
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
@@ -542,7 +566,9 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     switch (mode) {
     case SYNTH_MODE_FREE_PLAY:
         synthesizer_app_show_page(PAGE_MAIN);
-        /* Send current patch immediately — don't wait for motor angle poll */
+        /* Free Play uses per-note CMD_NOTE_ON with absolute MIDI notes —
+         * disable bitmask sender to avoid double-triggering Board C. */
+        piano_keyboard_set_bitmask_sender(NULL);
         /* force patch re-send handled by freeplay_update */  /* force re-send */
         if (tbl && tbl->m[1].snap_on_enter) {
             uint8_t snap_mask = 0;
@@ -754,7 +780,8 @@ static void synth_octave_poll_task(void *pvParameters)
 
         /* ── Octave tracking (only if mode uses it) ── */
         if (tbl->track_octave) {
-            if (synth_state_poll_octave(&s_synth_state)) led_dirty = true;
+            bool fwd = (s_current_mode != SYNTH_MODE_FREE_PLAY);
+            if (synth_state_poll_octave(&s_synth_state, fwd)) led_dirty = true;
             if (led_dirty) { led_refresh(); led_dirty = false; }
         } else {
             led_refresh();  /* mode-specific LED handled inside */
@@ -1082,6 +1109,10 @@ esp_err_t synthesizer_app_init(void) {
      * steal the boot-bar animation. */
     if (b_ready && s_current_mode == SYNTH_MODE_SAMPLER) {
         sampler_mode_enter();
+    }
+    if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+        /* Free Play uses per-note CMD_NOTE_ON — suppress bitmask sender */
+        piano_keyboard_set_bitmask_sender(NULL);
     }
 
     /* Enable LED strip now that init is complete */

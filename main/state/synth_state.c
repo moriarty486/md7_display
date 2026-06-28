@@ -324,18 +324,20 @@ void synth_state_emergency_stop(synth_state_t *st) {
 
 /* ── Octave shift ───────────────────────────────── */
 
-bool synth_state_poll_octave(synth_state_t *st)
+bool synth_state_poll_octave(synth_state_t *st, bool forward_to_board_c)
 {
     int8_t new_octave = 0;
     if (!motor_comm_poll_octave(&new_octave)) {
         return false;  /* no update from Board B this cycle */
     }
 
-    /* Always forward CMD_SET_OCTAVE to Board C — even if the value
-     * hasn't changed — because Board B re-sends periodically and
-     * we must ensure Board C never misses the shift. */
-    uint8_t payload = (uint8_t)(new_octave);
-    sound_comm_send(CMD_SET_OCTAVE, &payload, 1);
+    if (forward_to_board_c) {
+        /* Forward CMD_SET_OCTAVE for modes that use global pitch_bend
+         * (sampler, chord, etc.).  Free Play uses per-note absolute
+         * MIDI notes and must NOT forward octave shifts. */
+        uint8_t payload = (uint8_t)(new_octave);
+        sound_comm_send(CMD_SET_OCTAVE, &payload, 1);
+    }
 
     if (new_octave == st->current_octave) {
         return false;  /* same value — no state change to report */

@@ -6,7 +6,6 @@
 #include "core/patch_names.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
-#include "state/synth_state.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_lvgl_port.h"
@@ -65,13 +64,22 @@ static void m0_update_position(uint8_t note, int8_t octave)
 static void m0_update_cycling(void)
 {
     if (s_m0_manual_override || s_held_note_count == 0) return;
-    extern synth_state_t s_synth_state;
-    int8_t oct = synth_state_get_octave(&s_synth_state);
+    extern int8_t s_key_octave[12];       /* per-key press-time octave */
+    extern int8_t s_btn_c_high_octave;     /* C_HIGH press-time octave */
     for (int tries = 0; tries < 12; tries++) {
         s_m0_cycle_idx = (s_m0_cycle_idx + 1) % 12;
         uint8_t raw = s_held_midi_notes[s_m0_cycle_idx];
         if (raw != 0) {
-            uint8_t key_note = (raw == 13) ? 72 : (uint8_t)(59 + raw);
+            uint8_t key_note;
+            int8_t  oct;
+            if (raw == 13) {
+                key_note = 72;
+                oct = s_btn_c_high_octave;
+            } else {
+                uint8_t idx = raw - 1;   /* 0..11 */
+                key_note = 59 + raw;
+                oct = s_key_octave[idx];
+            }
             m0_update_position(key_note, oct);
             return;
         }
