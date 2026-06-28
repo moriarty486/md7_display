@@ -114,7 +114,7 @@ uint8_t settings_get_hp_vol(void)     { return s_hp_vol; }
 void settings_refresh_ui(void)
 {
     /* Guard: only refresh if settings page is visible */
-    if (!lvgl_port_lock(pdMS_TO_TICKS(100))) return;
+    if (!lvgl_port_lock(0)) return;
 
     for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
         if (s_settings_labels[i] == NULL) continue;

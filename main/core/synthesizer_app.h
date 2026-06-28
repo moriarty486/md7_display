@@ -21,6 +21,7 @@ typedef enum {
     PAGE_EFFECTS,
     PAGE_MOTOR_ASSIGN,
     PAGE_SETTINGS,
+    PAGE_SFX,          /* Sound FX browser overlay */
     PAGE_COUNT
 } synthesizer_page_t;
 

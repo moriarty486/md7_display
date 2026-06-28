@@ -22,6 +22,8 @@
 #include "modes/mode_freeplay.h"
 #include "modes/mode_sampler.h"
 #include "modes/mode_settings.h"
+#include "modes/mode_sfx.h"
+#include "ui/ui_sfx.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "input/battery_monitor.h"
@@ -87,7 +89,7 @@ static lv_obj_t *s_boot_bar  = NULL;
 
 static void boot_bar_set(int pct) {
     if (!s_boot_bar) return;
-    if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
+    if (lvgl_port_lock(0)) {
         lv_bar_set_value(s_boot_bar, pct, LV_ANIM_ON);
         lvgl_port_unlock();
     }
@@ -245,6 +247,17 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_add_flag(s_page_objs[PAGE_SETTINGS], LV_OBJ_FLAG_HIDDEN);
     settings_page_create(s_page_objs[PAGE_SETTINGS]);
 
+    /* PAGE_SFX — Sound FX browser overlay */
+    s_page_objs[PAGE_SFX] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_SFX], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_SFX], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_SFX], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_SFX], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_SFX], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_SFX], 4, 0);
+    lv_obj_add_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
+    sfx_page_create(s_page_objs[PAGE_SFX]);
+
     s_current_page = PAGE_BOOT;
 
     /* One-shot screen capture after 3 seconds — disabled for now */
@@ -312,11 +325,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
                  (double)(0 / 100.0));
 
         /* Free Play: send absolute MIDI note so held notes survive octave changes.
-         * Other modes rely on bitmask + CMD_SET_OCTAVE for global shift. */
-        if (s_current_mode == SYNTH_MODE_FREE_PLAY)
+         * Other modes rely on bitmask + CMD_SET_OCTAVE for global shift.
+         * During SFX browser: send sound for preview but skip M0 auto-position. */
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY || sfx_mode_is_active())
             sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi_note, velocity);
 
-        freeplay_note_on(note, oct);
+        if (!sfx_mode_is_active())
+            freeplay_note_on(note, oct);
 
     } else {
         int8_t oct = s_key_octave[idx];  /* octave at press time */
@@ -327,10 +342,11 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         s_key_octave[idx] = -99;  /* off */
         ESP_LOGI(TAG, "Note OFF: %d", note);
 
-        if (s_current_mode == SYNTH_MODE_FREE_PLAY)
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY || sfx_mode_is_active())
             sound_comm_send_note(CMD_NOTE_OFF, (uint8_t)midi_note, 0);
 
-        freeplay_note_off((uint8_t)idx);
+        if (!sfx_mode_is_active())
+            freeplay_note_off((uint8_t)idx);
     }
     led_refresh();
 }
@@ -376,7 +392,7 @@ static void fn_key_poll(void) {
             sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi_note, 100);
             if (s_current_mode == SYNTH_MODE_SETTINGS) {
                 settings_handle_c_high();
-            } else if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+            } else if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
                 freeplay_note_on(72, oct);
             }
         } else {
@@ -384,8 +400,54 @@ static void fn_key_poll(void) {
             int midi_note = 72 + (int)oct * 12;
             if (midi_note > 127) midi_note = 127;
             sound_comm_send_note(CMD_NOTE_OFF, (uint8_t)midi_note, 0);
-            if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+            if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
                 freeplay_note_off(12);
+            }
+        }
+    }
+
+    /* ── AUX2: global SFX browser toggle (any mode) ── */
+    {
+        static synth_mode_t s_sfx_prev_mode = SYNTH_MODE_FREE_PLAY;
+        static bool s_prev_aux2_global = false;
+        if (s_btn_aux2_pressed != s_prev_aux2_global) {
+            s_prev_aux2_global = s_btn_aux2_pressed;
+            if (s_btn_aux2_pressed) {
+                if (sfx_mode_is_active()) {
+                    /* Exit SFX browser → restore saved mode */
+                    sfx_mode_exit();
+                    freeplay_set_patch(sfx_get_current_fx());  /* sync freeplay */
+                    /* Hide SFX page, show main page */
+                    if (lvgl_port_lock(0)) {
+                        if (s_page_objs[PAGE_SFX])
+                            lv_obj_add_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
+                        if (s_page_objs[PAGE_MAIN])
+                            lv_obj_remove_flag(s_page_objs[PAGE_MAIN], LV_OBJ_FLAG_HIDDEN);
+                        /* Update engine label with selected FX */
+                        if (s_fp_engine_label)
+                            lv_label_set_text(s_fp_engine_label,
+                                              sfx_get_patch_name(sfx_get_current_fx()));
+                        lv_timer_handler();
+                        lvgl_port_unlock();
+                    }
+                    synthesizer_app_set_mode(s_sfx_prev_mode);
+                } else {
+                    /* Enter SFX browser — save current mode for restore */
+                    s_sfx_prev_mode = s_current_mode;
+                    sfx_mode_enter();
+                    /* Show SFX page on top of everything */
+                    if (lvgl_port_lock(0)) {
+                        if (s_page_objs[PAGE_SFX]) {
+                            lv_obj_remove_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
+                            lv_obj_move_foreground(s_page_objs[PAGE_SFX]);
+                        }
+                        lv_timer_handler();
+                        lvgl_port_unlock();
+                    }
+                    /* Update UI with current FX */
+                    sfx_page_update(sfx_get_current_fx(),
+                                    sfx_get_patch_name(sfx_get_current_fx()));
+                }
             }
         }
     }
@@ -401,25 +463,9 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* ── AUX2: back/cancel (Sampler), or patch next (Free Play) ── */
-    if (s_current_mode == SYNTH_MODE_SAMPLER) {
-        static bool s_prev_aux2_s = false;
-        if (s_btn_aux2_pressed != s_prev_aux2_s) {
-            s_prev_aux2_s = s_btn_aux2_pressed;
-            if (s_btn_aux2_pressed) {
-                sampler_handle_aux2();
-            }
-        }
-    } else if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
-        static bool s_prev_aux2 = false, s_prev_aux3 = false;
-        if (s_btn_aux2_pressed != s_prev_aux2) {
-            s_prev_aux2 = s_btn_aux2_pressed;
-            if (s_btn_aux2_pressed) {
-                freeplay_patch_next();
-                ESP_LOGI(TAG, "AUX2 → next patch: %d %s",
-                         freeplay_get_current_patch(), freeplay_get_patch_name());
-            }
-        }
+    /* ── AUX2/AUX3: patch navigation in Free Play mode (if SFX not active) ── */
+    if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
+        static bool s_prev_aux3 = false;
         if (s_btn_aux3_pressed != s_prev_aux3) {
             s_prev_aux3 = s_btn_aux3_pressed;
             if (s_btn_aux3_pressed) {
@@ -451,7 +497,7 @@ const char *synthesizer_app_mode_name(synth_mode_t mode) {
 
 static void update_mode_label(void) {
     if (s_mode_label == NULL) return;
-    if (!lvgl_port_lock(pdMS_TO_TICKS(20))) return;
+    if (!lvgl_port_lock(0)) return;
 
     lv_label_set_text(s_mode_label, synthesizer_app_mode_name(s_current_mode));
 
@@ -532,7 +578,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (s_current_mode == SYNTH_MODE_CHORD) {
         chord_note_off();
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
-        if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
+        if (lvgl_port_lock(0)) {
             if (s_chord_label) {
                 lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
             }
@@ -545,7 +591,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         sampler_mode_exit();
         /* Hide the chord label — sampler uses it for file/preset UI,
          * other modes use it for their own purposes. */
-        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (lvgl_port_lock(0)) {
             if (s_chord_label) lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
             lvgl_port_unlock();
         }
@@ -584,7 +630,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         piano_keyboard_set_bitmask_sender(NULL);
         sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
         s_chord_active = false;
-        if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
+        if (lvgl_port_lock(0)) {
             if (s_chord_label) lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
             lvgl_port_unlock();
         }
@@ -778,8 +824,8 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Read current mode table ────────────── */
         const mode_motor_table_t *tbl = &s_motor_table[s_current_mode];
 
-        /* ── Octave tracking (only if mode uses it) ── */
-        if (tbl->track_octave) {
+        /* ── Octave tracking (only if mode uses it, skip during SFX browser) ── */
+        if (tbl->track_octave && !sfx_mode_is_active()) {
             bool fwd = (s_current_mode != SYNTH_MODE_FREE_PLAY);
             if (synth_state_poll_octave(&s_synth_state, fwd)) led_dirty = true;
             if (led_dirty) { led_refresh(); led_dirty = false; }
@@ -789,7 +835,7 @@ static void synth_octave_poll_task(void *pvParameters)
         fn_key_poll();
 
         /* ── M0 cycling timer (Free Play only, runs at poll rate) ── */
-        if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
             freeplay_cycle_tick();
         }
 
@@ -798,6 +844,7 @@ static void synth_octave_poll_task(void *pvParameters)
         uint32_t now_ms = esp_timer_get_time() / 1000;
         if (s_current_mode == SYNTH_MODE_SETTINGS &&
             !settings_is_calibrating() &&
+            !sfx_mode_is_active() &&
             (now_ms - s_last_mode_send_ms) >= 500) {
             s_last_mode_send_ms = now_ms;
             motor_comm_set_mode(0, MOTOR_MODE_DETENT);
@@ -806,30 +853,30 @@ static void synth_octave_poll_task(void *pvParameters)
             motor_comm_set_detents(1, tbl->m[1].detents);
         }
 
-        /* ── Dispatch notches via table callback ── */
-        if (tbl->on_notches) {
+        /* ── Dispatch notches via table callback (skip during SFX browser) ── */
+        if (tbl->on_notches && !sfx_mode_is_active()) {
             uint8_t m0_notch, m1_notch;
             if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
                 tbl->on_notches(m0_notch, m1_notch);
             }
         }
 
-        /* ── Dispatch angles via table callback ── */
-        if (tbl->on_angles) {
+        /* ── Dispatch angles via table callback (skip during SFX browser) ── */
+        if (tbl->on_angles && !sfx_mode_is_active()) {
             float m0_deg, m1_deg;
             if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
                 tbl->on_angles(m0_deg, m1_deg, s_synth_state.current_octave);
             }
         }
 
-        /* ── AUX1 button: file explorer toggle (Sampler mode) ── */
-        if (s_current_mode == SYNTH_MODE_SAMPLER) {
-            static bool s_prev_aux1_poll = false;
-            if (s_btn_aux1_pressed != s_prev_aux1_poll) {
-                s_prev_aux1_poll = s_btn_aux1_pressed;
-                if (s_btn_aux1_pressed) {
-                    sampler_handle_aux1();
-                }
+        /* ── SFX browser poll (M0 angle → FX selection) ── */
+        if (sfx_mode_is_active()) {
+            sfx_mode_poll();
+            static uint16_t s_last_sfx_disp = 0xFFFF;
+            uint16_t fx = sfx_get_current_fx();
+            if (fx != s_last_sfx_disp) {
+                s_last_sfx_disp = fx;
+                sfx_page_update(fx, sfx_get_patch_name(fx));
             }
         }
 
@@ -855,7 +902,7 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
     s_current_page = page;
 
     /* Hide all pages, show selected one */
-    if (lvgl_port_lock(pdMS_TO_TICKS(200))) {
+    if (lvgl_port_lock(0)) {
         for (int i = 0; i < PAGE_COUNT; i++) {
             if (s_page_objs[i] != NULL) {
                 lv_obj_add_flag(s_page_objs[i], LV_OBJ_FLAG_HIDDEN);
@@ -1031,6 +1078,12 @@ esp_err_t synthesizer_app_init(void) {
         }
         nvs_close(nvs_h);
     }
+
+    /* Load persisted sound FX from NVS and apply to Board C */
+    sfx_load_from_nvs();
+    ESP_LOGI(TAG, "NVS: restored sound_fx=%d", sfx_get_current_fx());
+    sound_comm_set_sound_fx(sfx_get_current_fx());
+    freeplay_set_patch(sfx_get_current_fx());  /* sync freeplay module */
     update_mode_label();
 
     /* Wait for Boards B & C to be ready before showing synth UI */
@@ -1067,7 +1120,7 @@ esp_err_t synthesizer_app_init(void) {
             if (progress > 90) progress = 90;
         }
 
-        if (lvgl_port_lock(pdMS_TO_TICKS(100))) {
+        if (lvgl_port_lock(0)) {
             if (s_boot_bar) {
                 lv_bar_set_value(s_boot_bar, progress, LV_ANIM_OFF);
             }
@@ -1092,7 +1145,7 @@ esp_err_t synthesizer_app_init(void) {
     }
 
     /* Fill bar to 100% and hold briefly so user sees completion */
-    if (lvgl_port_lock(pdMS_TO_TICKS(500))) {
+    if (lvgl_port_lock(0)) {
         if (s_boot_bar) lv_bar_set_value(s_boot_bar, 100, LV_ANIM_ON);
         if (s_boot_logo) lv_obj_set_style_text_color(s_boot_logo, lv_color_hex(0x00FFCC), 0);
         lvgl_port_unlock();

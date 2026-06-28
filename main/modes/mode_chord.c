@@ -44,7 +44,7 @@ void chord_update_notches(uint8_t m0_notch, uint8_t m1_notch)
                               s_chord_octave, 100);
     }
 
-    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+    if (lvgl_port_lock(0)) {
         if (s_chord_label) {
             char buf[32];
             if (s_chord_active) {
@@ -72,7 +72,7 @@ void chord_note_on(uint8_t note, uint8_t velocity)
     sound_comm_play_chord(root, s_chord_quality, s_chord_octave, velocity);
     s_chord_active = true;
 
-    if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+    if (lvgl_port_lock(0)) {
         if (s_chord_label) {
             char buf[32];
             snprintf(buf, sizeof(buf), "%s%s  C%d",
@@ -93,7 +93,7 @@ void chord_note_off(void)
         sound_comm_stop_chord(s_last_chord_root, s_chord_quality, s_chord_octave);
         s_chord_active = false;
 
-        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (lvgl_port_lock(0)) {
             if (s_chord_label) {
                 char buf[32];
                 snprintf(buf, sizeof(buf), "%s  C%d",

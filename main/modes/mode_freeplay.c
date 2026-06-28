@@ -123,13 +123,28 @@ const char *freeplay_get_patch_name(void)
     return "?";
 }
 
+void freeplay_set_patch(uint16_t fx_id)
+{
+    if (fx_id < NUM_PATCHES) {
+        s_current_patch = fx_id;
+        s_last_sound_fx = -1;  /* force re-send on next freeplay_update */
+    }
+}
+
 void freeplay_note_on(uint8_t note, int8_t octave)
 {
     int idx = (int)note - 60;
     if (idx < 0 || idx > 12) return;  /* idx 12 = C_HIGH virtual key */
+    uint8_t raw = (uint8_t)(idx + 1);  /* raw 1-12 for piano keys, 13 for C_HIGH */
+
+    /* Skip if already held — prevents duplicate entries from repeat presses */
+    for (int i = 0; i < 12; i++) {
+        if (s_held_midi_notes[i] == raw) return;
+    }
+
     for (int i = 0; i < 12; i++) {
         if (s_held_midi_notes[i] == 0) {
-            s_held_midi_notes[i] = (uint8_t)(idx + 1);  /* raw 1-12 for piano keys, 13 for C_HIGH */
+            s_held_midi_notes[i] = raw;
             break;
         }
     }
@@ -172,7 +187,7 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         sound_comm_set_sound_fx(s_current_patch);
         ESP_LOGI(TAG, "FreePlay: patch %d → %s", s_current_patch,
                  (s_current_patch < NUM_PATCHES) ? s_patch_names[s_current_patch] : "?");
-        if (lvgl_port_lock(pdMS_TO_TICKS(5))) {
+        if (lvgl_port_lock(0)) {
             if (s_fp_engine_label) {
                 const char *name = (s_current_patch < NUM_PATCHES) ? s_patch_names[s_current_patch] : "?";
                 lv_label_set_text(s_fp_engine_label, name);
@@ -216,7 +231,7 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
             }
         }
 
-        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (lvgl_port_lock(0)) {
             if (s_fp_pitch_label) {
                 char pbuf[24];
                 int bar = (s_m1_value * 10) / 128;
@@ -233,7 +248,7 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
     static int8_t s_last_disp_octave = -99;
     if (octave != s_last_disp_octave) {
         s_last_disp_octave = octave;
-        if (lvgl_port_lock(pdMS_TO_TICKS(20))) {
+        if (lvgl_port_lock(0)) {
             if (s_fp_octave_label) {
                 char obuf[24];
                 int oct_num = 4 + (int)octave;

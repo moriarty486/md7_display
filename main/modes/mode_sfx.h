@@ -1,0 +1,39 @@
+/*
+ * mode_sfx.h — Sound FX browser (global AUX2 overlay)
+ */
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Enter SFX browser mode — save previous state, switch M0 to free spin. */
+void sfx_mode_enter(void);
+
+/** Exit SFX browser — restore previous mode, apply selected FX. */
+void sfx_mode_exit(void);
+
+/** Poll M0 angle for browsing — call from main loop. */
+void sfx_mode_poll(void);
+
+/** Returns true if SFX browser is currently active. */
+bool sfx_mode_is_active(void);
+
+/** Get the currently selected FX ID (0-257). */
+uint16_t sfx_get_current_fx(void);
+
+/** Get the patch name for a given FX ID. */
+const char *sfx_get_patch_name(uint16_t fx_id);
+
+/** Load persisted FX from NVS (call at boot). */
+void sfx_load_from_nvs(void);
+
+/** Save current FX to NVS (call on exit). */
+void sfx_save_to_nvs(void);
+
+#ifdef __cplusplus
+}
+#endif

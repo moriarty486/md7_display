@@ -50,6 +50,9 @@ uint16_t freeplay_get_current_patch(void);
 /** Get current patch name string. */
 const char *freeplay_get_patch_name(void);
 
+/** Set the current patch index (sync from SFX browser / NVS). */
+void freeplay_set_patch(uint16_t fx_id);
+
 /** Cycle M1 expression role (AUX3 button). */
 void m1_cycle_role(void);
 
