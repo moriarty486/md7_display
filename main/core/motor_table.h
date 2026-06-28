@@ -88,12 +88,12 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .mode_name = "Looper",
         .track_octave = false,
         .on_angles = NULL,
-        .on_notches = NULL,
+        .on_notches = looper_update_notches,
         .m = {
-            { .label="Track",    .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=4,        .snap_on_enter=false },
-            { .label="Volume",   .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=8,        .snap_on_enter=false },
+            { .label="Step",      .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=8,         .snap_on_enter=false },
+            { .label="Voice",     .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=4,         .snap_on_enter=false },
         }
     },
     /* ── Beat ──────────────────────────────────── */

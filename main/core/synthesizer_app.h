@@ -22,6 +22,7 @@ typedef enum {
     PAGE_MOTOR_ASSIGN,
     PAGE_SETTINGS,
     PAGE_SFX,          /* Sound FX browser overlay */
+    PAGE_LOOPER,       /* Drum sequencer */
     PAGE_COUNT
 } synthesizer_page_t;
 

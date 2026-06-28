@@ -23,7 +23,9 @@
 #include "modes/mode_sampler.h"
 #include "modes/mode_settings.h"
 #include "modes/mode_sfx.h"
+#include "modes/mode_looper.h"
 #include "ui/ui_sfx.h"
+#include "ui/ui_sequencer.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "input/battery_monitor.h"
@@ -258,6 +260,17 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_add_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
     sfx_page_create(s_page_objs[PAGE_SFX]);
 
+    /* PAGE_LOOPER — Drum sequencer */
+    s_page_objs[PAGE_LOOPER] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_LOOPER], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_LOOPER], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_LOOPER], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_LOOPER], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_LOOPER], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_LOOPER], 4, 0);
+    lv_obj_add_flag(s_page_objs[PAGE_LOOPER], LV_OBJ_FLAG_HIDDEN);
+    sequencer_page_create(s_page_objs[PAGE_LOOPER]);
+
     s_current_page = PAGE_BOOT;
 
     /* One-shot screen capture after 3 seconds — disabled for now */
@@ -452,7 +465,7 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* ── AUX1: file explorer toggle (Sampler mode) ── */
+    /* ── AUX1: Sampler file explorer OR Looper step toggle ── */
     if (s_current_mode == SYNTH_MODE_SAMPLER) {
         static bool s_prev_aux1 = false;
         if (s_btn_aux1_pressed != s_prev_aux1) {
@@ -461,10 +474,26 @@ static void fn_key_poll(void) {
                 sampler_handle_aux1();
             }
         }
+    } else if (s_current_mode == SYNTH_MODE_LOOPER) {
+        static bool s_prev_aux1_l = false;
+        if (s_btn_aux1_pressed != s_prev_aux1_l) {
+            s_prev_aux1_l = s_btn_aux1_pressed;
+            if (s_btn_aux1_pressed) {
+                looper_handle_aux1();
+            }
+        }
     }
 
-    /* ── AUX2/AUX3: patch navigation in Free Play mode (if SFX not active) ── */
-    if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
+    /* ── AUX3: Looper transport OR Free Play M1 role ── */
+    if (s_current_mode == SYNTH_MODE_LOOPER) {
+        static bool s_prev_aux3_l = false;
+        if (s_btn_aux3_pressed != s_prev_aux3_l) {
+            s_prev_aux3_l = s_btn_aux3_pressed;
+            if (s_btn_aux3_pressed) {
+                looper_handle_aux3();
+            }
+        }
+    } else if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
         static bool s_prev_aux3 = false;
         if (s_btn_aux3_pressed != s_prev_aux3) {
             s_prev_aux3 = s_btn_aux3_pressed;
@@ -646,6 +675,10 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
                  tbl ? tbl->m[0].detents : 0, tbl ? tbl->m[1].detents : 0);
         break;
     case SYNTH_MODE_LOOPER:
+        looper_mode_enter();
+        synthesizer_app_show_page(PAGE_LOOPER);
+        sequencer_page_refresh();
+        break;
     case SYNTH_MODE_BEAT:
         synthesizer_app_show_page(PAGE_MAIN);
         break;
@@ -869,6 +902,15 @@ static void synth_octave_poll_task(void *pvParameters)
             }
         }
 
+        /* ── Looper: refresh sequencer UI ── */
+        if (s_current_mode == SYNTH_MODE_LOOPER) {
+            static int looper_refresh_cnt = 0;
+            if (++looper_refresh_cnt >= 5) {  /* every ~50ms */
+                looper_refresh_cnt = 0;
+                sequencer_page_refresh();
+            }
+        }
+
         /* ── SFX browser poll (M0 angle → FX selection) ── */
         if (sfx_mode_is_active()) {
             sfx_mode_poll();
@@ -896,7 +938,9 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_MAIN ? "Main" :
              page == PAGE_EFFECTS ? "Effects" :
              page == PAGE_MOTOR_ASSIGN ? "MotorAssign" :
-             page == PAGE_SETTINGS ? "Settings" : "?");
+             page == PAGE_SETTINGS ? "Settings" :
+             page == PAGE_SFX ? "SFX" :
+             page == PAGE_LOOPER ? "Looper" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;

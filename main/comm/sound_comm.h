@@ -182,6 +182,33 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
                                   uint8_t *out_preset_idx,
                                   char (*out_preset_names)[21]);
 
+/* ── Drum & Sequencer Commands ───────────────── */
+
+/** Set the global tempo on Board C. */
+esp_err_t sound_comm_set_bpm(uint16_t bpm);
+
+/** Start/stop the AMY sequencer. */
+esp_err_t sound_comm_sequencer_run(bool on);
+
+/** Clear all scheduled sequencer events. */
+esp_err_t sound_comm_sequencer_clear(void);
+
+/** Schedule a drum hit at a specific step in the pattern.
+ *  @param step          0-based step index
+ *  @param pattern_len   total steps in pattern (e.g. 16)
+ *  @param drum_note     MIDI drum note (35=Kick, 42=Closed HH, etc.)
+ *  @param velocity      0-127
+ *  @param tag           unique tag for this event (to clear/replace later) */
+esp_err_t sound_comm_schedule_drum(uint8_t step, uint8_t pattern_len,
+                                    uint8_t drum_note, uint8_t velocity,
+                                    uint8_t tag);
+
+/** Play a one-shot drum note (immediate, not scheduled). */
+esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity);
+
+/** Silence all drum voices on synth 10 immediately. */
+esp_err_t sound_comm_drums_off(void);
+
 #ifdef __cplusplus
 }
 #endif
