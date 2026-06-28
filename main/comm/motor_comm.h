@@ -14,7 +14,7 @@
 #pragma once
 
 #include "esp_err.h"
-#include "i2c_protocol.h"
+#include "core/cmd_protocol.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -34,7 +34,7 @@ esp_err_t motor_comm_init(void);
 /**
  * Send a framed command to Board B (fire‑and‑forget, no response expected).
  *
- * @param cmd    Command byte (from i2c_protocol.h)
+ * @param cmd    Command byte (from cmd_protocol.h)
  * @param data   Payload bytes (may be NULL if len == 0)
  * @param len    Number of payload bytes
  * @return ESP_OK on success

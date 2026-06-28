@@ -11,9 +11,9 @@
  * Uses UART1 (console is on USB-CDC / UART0, so UART1 is free).
  */
 
-#include "motor_comm.h"
-#include "i2c_protocol.h"
-#include "pin_config_a.h"
+#include "comm/motor_comm.h"
+#include "core/cmd_protocol.h"
+#include "core/pin_config_a.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -25,9 +25,9 @@
 static const char *TAG = "MOTOR_COMM";
 
 /* ── Frame constants ─────────────────────────────── */
-#define FRAME_SYNC      0xAA
-#define FRAME_MAX_DATA  128
-#define FRAME_MAX_TOTAL (3 + 1 + FRAME_MAX_DATA)  /* SYNC + LEN + CMD + DATA + CS */
+#define UART_FRAME_SYNC      0xAA
+#define UART_FRAME_MAX_DATA  128
+#define UART_FRAME_MAX_TOTAL (3 + 1 + UART_FRAME_MAX_DATA)  /* SYNC + LEN + CMD + DATA + CS */
 
 /* ── Track driver state ──────────────────────────── */
 static bool s_initialised = false;
@@ -55,17 +55,17 @@ static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (data_len > FRAME_MAX_DATA) {
+    if (data_len > UART_FRAME_MAX_DATA) {
         ESP_LOGE(TAG, "Data too long: %u > %u", (unsigned)data_len,
-                 FRAME_MAX_DATA);
+                 UART_FRAME_MAX_DATA);
         return ESP_ERR_INVALID_ARG;
     }
 
-    uint8_t frame[FRAME_MAX_TOTAL];
+    uint8_t frame[UART_FRAME_MAX_TOTAL];
     size_t  pos = 0;
 
     /* SYNC */
-    frame[pos++] = FRAME_SYNC;
+    frame[pos++] = UART_FRAME_SYNC;
 
     /* LENGTH = 1 (CMD) + data_len */
     uint8_t pkt_len = (uint8_t)(1 + data_len);
@@ -111,11 +111,11 @@ static esp_err_t motor_comm_send_frame_fast(uint8_t cmd, const uint8_t *data,
                                             size_t data_len)
 {
     if (!s_initialised) return ESP_ERR_INVALID_STATE;
-    if (data_len > FRAME_MAX_DATA) return ESP_ERR_INVALID_ARG;
+    if (data_len > UART_FRAME_MAX_DATA) return ESP_ERR_INVALID_ARG;
 
-    uint8_t frame[FRAME_MAX_TOTAL];
+    uint8_t frame[UART_FRAME_MAX_TOTAL];
     size_t pos = 0;
-    frame[pos++] = FRAME_SYNC;
+    frame[pos++] = UART_FRAME_SYNC;
     uint8_t pkt_len = (uint8_t)(1 + data_len);
     frame[pos++] = pkt_len;
     frame[pos++] = cmd;
@@ -140,7 +140,7 @@ static void motor_comm_rx_task(void *pvParameters)
 
     typedef enum { RXS_SYNC, RXS_LEN, RXS_DATA, RXS_CS } rx_state_t;
     static rx_state_t state = RXS_SYNC;
-    static uint8_t buf[FRAME_MAX_TOTAL];
+    static uint8_t buf[UART_FRAME_MAX_TOTAL];
     static uint8_t data_idx = 0;
     static uint8_t exp_len = 0;
     static uint8_t cmd = 0;
@@ -158,10 +158,10 @@ static void motor_comm_rx_task(void *pvParameters)
 
         switch (state) {
         case RXS_SYNC:
-            if (b == FRAME_SYNC) state = RXS_LEN;
+            if (b == UART_FRAME_SYNC) state = RXS_LEN;
             break;
         case RXS_LEN:
-            if (b >= 1 && b <= (FRAME_MAX_DATA + 1)) {
+            if (b >= 1 && b <= (UART_FRAME_MAX_DATA + 1)) {
                 exp_len = b;
                 data_idx = 0;
                 state = RXS_DATA;

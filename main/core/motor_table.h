@@ -11,8 +11,8 @@
  */
 #pragma once
 
-#include "synthesizer_app.h"
-#include "i2c_protocol.h"
+#include "core/synthesizer_app.h"
+#include "core/cmd_protocol.h"
 #include <stdint.h>
 #include <stdbool.h>
 

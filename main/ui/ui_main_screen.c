@@ -1,11 +1,11 @@
 /*
  * ui_main_screen.c — Main Keyboard & Motor Dashboard Screen
  */
-#include "ui_main_screen.h"
-#include "ui_styles.h"
-#include "ui_components.h"
-#include "synthesizer_app.h"
-#include "piano_keyboard.h"
+#include "ui/ui_main_screen.h"
+#include "ui/ui_styles.h"
+#include "ui/ui_components.h"
+#include "core/synthesizer_app.h"
+#include "input/piano_keyboard.h"
 #include <stdio.h>
 
 /* ── Static references for refresh ─────────────── */

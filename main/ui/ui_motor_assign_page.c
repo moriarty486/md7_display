@@ -1,10 +1,10 @@
 /*
  * ui_motor_assign_page.c — Motor Channel Assignment Page
  */
-#include "ui_motor_assign_page.h"
-#include "ui_styles.h"
-#include "ui_components.h"
-#include "synthesizer_app.h"
+#include "ui/ui_motor_assign_page.h"
+#include "ui/ui_styles.h"
+#include "ui/ui_components.h"
+#include "core/synthesizer_app.h"
 
 /* ── Back to main ──────────────────────────────── */
 static void back_cb(lv_event_t *e) {

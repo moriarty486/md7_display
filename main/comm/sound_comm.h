@@ -18,7 +18,7 @@ esp_err_t sound_comm_init(void);
 /**
  * Send a framed command to Board C (fire‑and‑forget).
  *
- * @param cmd    Command byte (from i2c_protocol.h)
+ * @param cmd    Command byte (from cmd_protocol.h)
  * @param data   Payload bytes (may be NULL if len == 0)
  * @param len    Number of payload bytes
  * @return ESP_OK on success

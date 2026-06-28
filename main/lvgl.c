@@ -33,10 +33,10 @@
 #include "esp_lvgl_port.h"
 
 /* Synth panel (Figma MD-1 design) */
-#include "ui_synth_panel.h"
+#include "ui/ui_synth_panel.h"
 
 /* Screen capture (BMP over serial) */
-#include "screen_capture.h"
+#include "hw/screen_capture.h"
 
 /* WS2812 LED strip */
 #include "led_strip.h"

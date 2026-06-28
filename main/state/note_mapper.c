@@ -1,7 +1,7 @@
 /*
  * note_mapper.c — MIDI Note → Motor Torque/Angle Mapping
  */
-#include "note_mapper.h"
+#include "state/note_mapper.h"
 #include "esp_log.h"
 #include <string.h>
 

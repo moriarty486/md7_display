@@ -1,8 +1,8 @@
 /*
  * ui_components.c — Reusable LVGL UI Components Implementation
  */
-#include "ui_components.h"
-#include "ui_styles.h"
+#include "ui/ui_components.h"
+#include "ui/ui_styles.h"
 #include <stdio.h>
 
 /* ── Nav Bar ───────────────────────────────────── */

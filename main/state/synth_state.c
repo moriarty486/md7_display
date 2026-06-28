@@ -1,8 +1,8 @@
 /*
  * synth_state.c — Global Synthesis State Manager
  */
-#include "synth_state.h"
-#include "i2c_protocol.h"
+#include "state/synth_state.h"
+#include "core/cmd_protocol.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"

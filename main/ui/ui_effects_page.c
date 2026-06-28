@@ -1,10 +1,10 @@
 /*
  * ui_effects_page.c — Sound Effects & Preset Selection Page
  */
-#include "ui_effects_page.h"
-#include "ui_styles.h"
-#include "ui_components.h"
-#include "synthesizer_app.h"
+#include "ui/ui_effects_page.h"
+#include "ui/ui_styles.h"
+#include "ui/ui_components.h"
+#include "core/synthesizer_app.h"
 
 /* ── Back to main ──────────────────────────────── */
 static void back_cb(lv_event_t *e) {

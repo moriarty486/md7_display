@@ -1,0 +1,185 @@
+/*
+ * led_strip.c — WS2812 LED strip driver
+ * Extracted from synthesizer_app.c
+ */
+#include "board_led.h"
+#include "pin_config_a.h"
+#include "synth_state.h"
+#include "esp_log.h"
+#include "led_strip.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "rom/ets_sys.h"
+#include <math.h>
+
+static const char *TAG = "LED_STRIP";
+
+/* ── Hardware handle ────────────────────────────── */
+static led_strip_handle_t s_led_strip = NULL;
+static SemaphoreHandle_t   s_led_mutex = NULL;
+static uint8_t             s_brightness = 80;
+static bool                s_boot_done  = false;
+
+/* ── Extern app state (owned by synthesizer_app.c) ─ */
+extern int8_t        s_key_octave[NUM_KEYS];
+extern synth_state_t s_synth_state;
+
+/* These are static in synthesizer_app.c — we use raw ints here to
+ * avoid pulling in synthesizer_app.h.  Casts to enum are in the app. */
+extern int  s_current_mode;       /* synth_mode_t: 0=FreePlay … 5=Settings */
+extern int  s_settings_cursor;
+extern bool s_calibration_active;
+extern uint8_t s_setting_brightness;
+extern bool s_btn_fn_pressed;
+extern bool s_btn_c_high_pressed;
+extern int8_t s_btn_c_high_octave;
+
+/* ── Local helpers ──────────────────────────────── */
+
+static void octave_to_rgb(int8_t octave, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    static const struct { uint8_t r, g, b; } oct_colors[] = {
+        { 100,   0, 100 },   /* -2: purple       */
+        {   0,  30, 180 },   /* -1: deep blue     */
+        { 120, 120, 120 },   /*  0: white        */
+        { 180, 180,   0 },   /* +1: yellow       */
+        { 200,  60,   0 },   /* +2: orange       */
+        { 200,   0,   0 },   /* +3: red          */
+    };
+    int idx = octave + 2;
+    if (idx < 0) idx = 0;
+    if (idx > 5) idx = 5;
+    *r = oct_colors[idx].r;
+    *g = oct_colors[idx].g;
+    *b = oct_colors[idx].b;
+}
+
+/* Physical LED index for each piano key */
+static const int s_key_led_index[NUM_KEYS] = {
+    13, 0, 12, 1, 11, 10, 2, 9, 3, 8, 4, 7,
+};
+#define LED_BTN_FN       5
+#define LED_BTN_C_HIGH   6
+
+static inline void led_set_scaled(uint8_t idx, uint8_t r, uint8_t g, uint8_t b) {
+    led_strip_set_pixel(s_led_strip, idx,
+        (uint8_t)((uint16_t)r * s_brightness / 100),
+        (uint8_t)((uint16_t)g * s_brightness / 100),
+        (uint8_t)((uint16_t)b * s_brightness / 100));
+}
+
+/* ── Public API ─────────────────────────────────── */
+
+void led_strip_init(void)
+{
+    led_strip_config_t strip_config = {
+        .strip_gpio_num = PIN_LED_STRIP,
+        .max_leds = LED_STRIP_NUM_LEDS,
+        .led_pixel_format = LED_PIXEL_FORMAT_GRB,
+        .led_model = LED_MODEL_WS2812,
+        .flags.invert_out = false,
+    };
+    led_strip_rmt_config_t rmt_config = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = 10 * 1000 * 1000,
+        .flags.with_dma = true,
+    };
+    ESP_ERROR_CHECK(
+        led_strip_new_rmt_device(&strip_config, &rmt_config, &s_led_strip));
+
+    s_led_mutex = xSemaphoreCreateMutex();
+
+    for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
+        led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+    }
+    led_strip_refresh(s_led_strip);
+    ets_delay_us(300);
+
+    ESP_LOGI(TAG, "WS2812 LED strip: %d LEDs (GPIO %d)",
+             LED_STRIP_NUM_LEDS, PIN_LED_STRIP);
+}
+
+void led_strip_set_brightness(uint8_t pct) { s_brightness = pct; }
+uint8_t led_strip_get_brightness(void)      { return s_brightness; }
+void led_strip_set_boot_done(void)           { s_boot_done = true; }
+
+void led_strip_all_off(void)
+{
+    if (s_led_strip == NULL) return;
+    if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+    for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+        led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+    led_strip_refresh(s_led_strip);
+    ets_delay_us(300);
+    if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+}
+
+void led_refresh(void)
+{
+    if (s_led_strip == NULL) return;
+
+    if (!s_boot_done) {
+        if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+            led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+        led_strip_refresh(s_led_strip);
+        ets_delay_us(300);
+        if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+        return;
+    }
+
+    /* Settings mode: special LED states */
+    if (s_current_mode == 5 /* SYNTH_MODE_SETTINGS */) {
+        if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+        if (s_settings_cursor == 1 && !s_calibration_active) {
+            uint8_t b = s_setting_brightness * 255 / 100;
+            for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+                led_strip_set_pixel(s_led_strip, i, b, b, b);
+        } else if (s_settings_cursor == 4 && !s_calibration_active) {
+            for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+                led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+            led_strip_set_pixel(s_led_strip, LED_BTN_C_HIGH, 255, 255, 0);
+        } else {
+            for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+                led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+        }
+        led_strip_refresh(s_led_strip);
+        ets_delay_us(300);
+        if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+        return;
+    }
+
+    /* Normal mode: per-key colours */
+    if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+
+    uint8_t cur_r, cur_g, cur_b;
+    octave_to_rgb(s_synth_state.current_octave, &cur_r, &cur_g, &cur_b);
+
+    for (int i = 0; i < NUM_KEYS; i++) {
+        int led = s_key_led_index[i];
+        if (s_key_octave[i] >= -1) {
+            uint8_t kr, kg, kb;
+            octave_to_rgb(s_key_octave[i], &kr, &kg, &kb);
+            led_set_scaled(led, kr, kg, kb);
+        } else {
+            led_set_scaled(led, cur_r, cur_g, cur_b);
+        }
+    }
+
+    led_set_scaled(LED_BTN_FN,
+        s_btn_fn_pressed ? 200 : cur_r,
+        s_btn_fn_pressed ? 200 : cur_g,
+        s_btn_fn_pressed ? 200 : cur_b);
+
+    if (s_btn_c_high_pressed) {
+        uint8_t lr, lg, lb;
+        octave_to_rgb(s_btn_c_high_octave, &lr, &lg, &lb);
+        led_set_scaled(LED_BTN_C_HIGH, lr, lg, lb);
+    } else {
+        led_set_scaled(LED_BTN_C_HIGH, cur_r, cur_g, cur_b);
+    }
+
+    led_strip_refresh(s_led_strip);
+    ets_delay_us(300);
+    if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+}

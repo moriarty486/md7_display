@@ -3,8 +3,8 @@
  * Pixel-perfect implementation from Figma MD-1 design (node 9:3).
  * 428×142px dark synth UI: OSC waveform + buttons | FILTER knobs | OUTPUT vol + BPM
  */
-#include "ui_synth_panel.h"
-#include "ui_styles.h"
+#include "ui/ui_synth_panel.h"
+#include "ui/ui_styles.h"
 #include <math.h>
 #include <stdio.h>
 

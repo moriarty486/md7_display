@@ -6,11 +6,10 @@
  * Board C (Audio — via I²C probe).  Board B pings replaced I²C master
  * writes with UART‑framed CMD_PING packets on UART0.
  */
-#include "i2c_connection_monitor.h"
-#include "i2c_master.h"
-#include "i2c_protocol.h"
-#include "motor_comm.h"
-#include "sound_comm.h"
+#include "comm/i2c_connection_monitor.h"
+#include "core/cmd_protocol.h"
+#include "comm/motor_comm.h"
+#include "comm/sound_comm.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

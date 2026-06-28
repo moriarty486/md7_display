@@ -5,9 +5,9 @@
  * Connects keyboard → mapper → motor_comm / sound_comm.
  */
 #pragma once
-#include "note_mapper.h"
-#include "motor_comm.h"
-#include "sound_comm.h"
+#include "state/note_mapper.h"
+#include "comm/motor_comm.h"
+#include "comm/sound_comm.h"
 #include <stdbool.h>
 #include <stdint.h>
 

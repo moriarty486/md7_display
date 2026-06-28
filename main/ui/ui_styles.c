@@ -1,7 +1,7 @@
 /*
  * ui_styles.c — LVGL Styles Implementation
  */
-#include "ui_styles.h"
+#include "ui/ui_styles.h"
 
 /* ── Style Object Definitions ──────────────────── */
 lv_style_t style_bg;

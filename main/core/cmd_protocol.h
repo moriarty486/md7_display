@@ -1,5 +1,5 @@
 /*
- * i2c_protocol.h — shared across all three ESP32 projects
+ * cmd_protocol.h — shared across all three ESP32 projects
  * Multi-ESP32 Synthesizer Communication Protocol
  *
  * This file defines the I²C address map, command codes, parameter IDs,

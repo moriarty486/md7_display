@@ -5,8 +5,8 @@
  * Scans GPIO pins with debounce, detects press/release,
  * and calls registered callback with (note, velocity, on/off).
  */
-#include "piano_keyboard.h"
-#include "pin_config_a.h"
+#include "input/piano_keyboard.h"
+#include "core/pin_config_a.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

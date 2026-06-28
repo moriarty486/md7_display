@@ -5,8 +5,8 @@
  * Reads ADC1_CH3, converts to millivolts, computes percentage,
  * and calls a callback on change exceeding hysteresis.
  */
-#include "battery_monitor.h"
-#include "pin_config_a.h"
+#include "input/battery_monitor.h"
+#include "core/pin_config_a.h"
 #include "esp_log.h"
 #include "esp_adc/adc_oneshot.h"
 #include "freertos/FreeRTOS.h"

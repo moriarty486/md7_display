@@ -7,7 +7,7 @@
  *
  * Host-side: scripts/screen_capture_decode.py
  */
-#include "screen_capture.h"
+#include "hw/screen_capture.h"
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
