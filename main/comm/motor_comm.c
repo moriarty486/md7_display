@@ -392,6 +392,12 @@ esp_err_t motor_comm_snap_to_zero(uint8_t motor_mask)
     return motor_comm_send_frame(CMD_SNAP_TO_ZERO, data, sizeof(data));
 }
 
+esp_err_t motor_comm_send_beat_pulse(uint8_t step, uint8_t velocity)
+{
+    uint8_t data[2] = { step, velocity };
+    return motor_comm_send_frame_fast(CMD_BEAT_PULSE, data, sizeof(data));
+}
+
 bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)
 {
     if (s_angles_updated) {

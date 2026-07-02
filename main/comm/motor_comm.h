@@ -92,6 +92,13 @@ esp_err_t motor_comm_get_torque(uint8_t motor_idx, uint8_t *torque_pct);
 esp_err_t motor_comm_estop(void);
 
 /**
+ * Forward a beat pulse to Board B for motor haptic feedback.
+ * @param step     Current sequencer step (0-15)
+ * @param velocity Haptic strength 0-127 (100=kick, 40=off-beat)
+ */
+esp_err_t motor_comm_send_beat_pulse(uint8_t step, uint8_t velocity);
+
+/**
  * Send a heartbeat ping to Board B (same frame as CMD_PING).
  * Returns ESP_OK if UART link is up (stub — just checks driver state).
  */

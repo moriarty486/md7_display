@@ -268,6 +268,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_LOOPER], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_LOOPER], 0, 0);
     lv_obj_set_style_pad_all(s_page_objs[PAGE_LOOPER], 4, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_LOOPER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_LOOPER], LV_OBJ_FLAG_HIDDEN);
     sequencer_page_create(s_page_objs[PAGE_LOOPER]);
 
@@ -307,6 +308,28 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     /* ── Settings mode: keys muted, motors control menus ── */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
         return;  /* no sound in settings */
+    }
+
+    /* ── Looper mode: keys toggle drum voices ── */
+    if (s_current_mode == SYNTH_MODE_LOOPER) {
+        if (on) {
+            /* FN held + key = reassign voice */
+            if (s_btn_fn_pressed) {
+                /* Map white key to voice index */
+                static const uint8_t s_white_keys[7] = {60,62,64,65,67,69,71};
+                int voice = -1;
+                for (int i = 0; i < 7; i++) {
+                    if (note == s_white_keys[i]) { voice = i; break; }
+                }
+                if (voice >= 0) {
+                    looper_reassign_voice((uint8_t)voice);
+                }
+            } else {
+                looper_handle_note(note, true);
+            }
+        }
+        led_refresh();
+        return;
     }
 
     /* ── Chord mode: any key triggers the selected chord ── */

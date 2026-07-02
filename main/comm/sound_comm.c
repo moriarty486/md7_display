@@ -264,6 +264,12 @@ static void sound_comm_rx_task(void *pvParameters)
                          || cmd == CMD_SD_LIST_PRESETS_RESP) {
                     sound_comm_on_sd_response(cmd, buf, (uint8_t)data_idx);
                 }
+                else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {
+                    /* Board C beat sync: [CMD_BEAT_PULSE, step, total_steps] */
+                    ESP_LOGI(TAG, "[SYNC] RX CMD_BEAT_PULSE step=%d total=%d ← Board C", buf[1], buf[2]);
+                    extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
+                    looper_on_beat_pulse(buf[1], buf[2]);
+                }
             } else {
                 ESP_LOGW(TAG, "RX checksum mismatch: calc=0x%02X got=0x%02X", calc, b);
             }
