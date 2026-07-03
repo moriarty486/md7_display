@@ -267,7 +267,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_LOOPER], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_LOOPER], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_LOOPER], 0, 0);
-    lv_obj_set_style_pad_all(s_page_objs[PAGE_LOOPER], 4, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_LOOPER], 0, 0);
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_LOOPER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_LOOPER], LV_OBJ_FLAG_HIDDEN);
     sequencer_page_create(s_page_objs[PAGE_LOOPER]);
