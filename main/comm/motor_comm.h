@@ -99,6 +99,13 @@ esp_err_t motor_comm_estop(void);
 esp_err_t motor_comm_send_beat_pulse(uint8_t step, uint8_t velocity);
 
 /**
+ * Enable/disable M0→M1 cascade on Board B (looper mode).
+ * @param enable  true = cascade on, false = off
+ * @return ESP_OK on send success
+ */
+esp_err_t motor_comm_set_looper_cascade(bool enable);
+
+/**
  * Send a heartbeat ping to Board B (same frame as CMD_PING).
  * Returns ESP_OK if UART link is up (stub — just checks driver state).
  */

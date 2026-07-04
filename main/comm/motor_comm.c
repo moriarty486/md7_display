@@ -398,6 +398,13 @@ esp_err_t motor_comm_send_beat_pulse(uint8_t step, uint8_t velocity)
     return motor_comm_send_frame_fast(CMD_BEAT_PULSE, data, sizeof(data));
 }
 
+esp_err_t motor_comm_set_looper_cascade(bool enable)
+{
+    ESP_LOGI(TAG, "CMD_LOOPER_CASCADE %d → Board B", enable ? 1 : 0);
+    uint8_t data[1] = { enable ? 1 : 0 };
+    return motor_comm_send_frame(CMD_LOOPER_CASCADE, data, sizeof(data));
+}
+
 bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)
 {
     if (s_angles_updated) {

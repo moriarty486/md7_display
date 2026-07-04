@@ -266,7 +266,7 @@ static void sound_comm_rx_task(void *pvParameters)
                 }
                 else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {
                     /* Board C beat sync: [CMD_BEAT_PULSE, step, total_steps] */
-                    ESP_LOGI(TAG, "[SYNC] RX CMD_BEAT_PULSE step=%d total=%d ← Board C", buf[1], buf[2]);
+                    /* [SYNC] beat pulse — silent */
                     extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
                     looper_on_beat_pulse(buf[1], buf[2]);
                 }

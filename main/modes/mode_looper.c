@@ -37,10 +37,9 @@ static uint8_t  s_cur_voice  = 0;           /* 0-6, selected by keyboard */
 static looper_mode_t s_mode  = LOOPER_MODE_EDIT;
 static bool     s_playing    = false;
 
-/* ── Motor cascade state ───────────────────── */
+/* ── Motor state ────────────────────────────── */
 static int s_last_m0 = -1;
 static int s_last_m1 = -1;
-static int s_m0_wrap_count = 0;  /* how many times M0 wrapped, for M1 advance */
 
 /* ── Transport ─────────────────────────────── */
 static uint16_t s_bpm = 120;
@@ -77,23 +76,19 @@ void looper_mode_enter(void)
     s_playing   = false;
     s_last_m0   = -1;
     s_last_m1   = -1;
-    s_m0_wrap_count = 0;
 
-    /* Both motors: 4 detents */
-    motor_comm_set_detents(0, 4);
-    motor_comm_set_detents(1, 4);
-    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
-
+    /* Board B handles all motor config via CMD_LOOPER_CASCADE */
     sound_comm_set_bpm(s_bpm);
-    ESP_LOGI(TAG, "Looper 16×7 entered | mode=EDIT | BPM=%d", s_bpm);
+    motor_comm_set_looper_cascade(true);
+    ESP_LOGI(TAG, "Looper 16×7 entered | mode=EDIT | BPM=%d | cascade=ON", s_bpm);
 }
 
 void looper_mode_exit(void)
 {
+    motor_comm_set_looper_cascade(false);
     clear_sequencer();
     s_playing = false;
-    ESP_LOGI(TAG, "Looper mode exit");
+    ESP_LOGI(TAG, "Looper mode exit | cascade=OFF");
 }
 
 /* ═══════════════════════════════════════════════
@@ -113,64 +108,36 @@ uint8_t looper_get_step(uint8_t step)
 }
 
 /* ═══════════════════════════════════════════════
- *  Motor Cascade (M0 sub-zone, M1 zone)
+ *  Motors: M1=16 steps (0-15), M0=4 beat bar indicator
+ *  M0 auto-tracks step%4 so it shows which beat in the bar.
+ *  M1 directly selects the step.
  * ═══════════════════════════════════════════════ */
 
 void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
     if (m0_notch >= 4) m0_notch = 3;
-    if (m1_notch >= 4) m1_notch = 3;
+    if (m1_notch >= 16) m1_notch = 15;
 
-    /* Detect M0 wrap-around (3→0 transition = forward one revolution) */
-    if (s_last_m0 >= 0) {
-        if (s_last_m0 == 3 && m0_notch == 0) {
-            s_m0_wrap_count++;
-        } else if (s_last_m0 == 0 && m0_notch == 3) {
-            s_m0_wrap_count--;  /* reverse */
-        }
+    bool changed = false;
+
+    /* M1 = step, M0 = beat — cascade handled by Board B */
+    if (m1_notch != s_last_m1) {
+        s_last_m1  = m1_notch;
+        s_cur_step = 15 - m1_notch;  /* clockwise → ascending */
+        changed = true;
+    }
+    if (m0_notch != s_last_m0) {
+        s_last_m0 = m0_notch;
     }
 
-    bool m0_changed = (m0_notch != s_last_m0);
-    bool m1_changed = (m1_notch != s_last_m1);
-
-    if (m0_changed || m1_changed) {
-        /* Compute combined step.
-         * M1 holds zone (0-3). Each M1 zone = 4 M0 positions.
-         * When M0 wraps forward, we effectively want to bump M1's zone.
-         * The physical M1 detent represents the "coarse" zone.
-         *
-         * Combined: zone = (M1_notch + M0_wraps) mod 4
-         *           step = zone * 4 + M0_notch
-         *
-         * But M1 also moves physically — so M1_notch IS the zone.
-         * The cascade means M0 wraps drive M1 forward, which means
-         * M1_notch already accounts for the cumulative wraps.
-         *
-         * Simplest interpretation:
-         *   step = (M1 * 4 + M0) % 16
-         * M0 wraps are reflected in the physical M1 position (Board B
-         * handles that cascade). Here we just read both notches.
-         */
-        uint8_t new_step = (uint8_t)((m1_notch * 4 + m0_notch) % 16);
-
-        if (new_step != s_cur_step) {
-            uint8_t prev = s_cur_step;
-            s_cur_step = new_step;
-
-            ESP_LOGI(TAG, "Jog M0=%d M1=%d → step %d (was %d)",
-                     m0_notch, m1_notch, new_step, prev);
-
-            /* In EDIT mode: fire notes at new step (DJ jog style) */
-            if (s_mode == LOOPER_MODE_EDIT) {
-                jog_fire_step(new_step);
-            }
-
-            sequencer_page_refresh();
+    if (changed) {
+        ESP_LOGI(TAG, "Step %d (beat %d) [m0=%d m1=%d]", s_cur_step, s_cur_step % 4,
+                 m0_notch, m1_notch);
+        if (s_mode == LOOPER_MODE_EDIT) {
+            jog_fire_step(s_cur_step);
         }
+        sequencer_page_refresh();
     }
-
-    s_last_m0 = m0_notch;
-    s_last_m1 = m1_notch;
 }
 
 /* ── Fire all active notes at a given step (jog) ── */
@@ -341,6 +308,6 @@ void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
     uint8_t vel = (step % 4 == 0) ? 100 : 40;
     motor_comm_send_beat_pulse(step, vel);
 
-    ESP_LOGI(TAG, "[SYNC] Beat step=%d/%d vel=%d → Board B", step, total_steps, vel);
+    /* [SYNC] beat pulse — silent */
     sequencer_page_refresh();
 }

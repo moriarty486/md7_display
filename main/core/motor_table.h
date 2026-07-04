@@ -90,10 +90,10 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .on_angles = NULL,
         .on_notches = looper_update_notches,
         .m = {
-            { .label="SubZone",   .role=MOTOR_ROLE_DETENT_SELECTOR,
+            { .label="Block",     .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=4,         .snap_on_enter=false },
-            { .label="Zone",      .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=4,         .snap_on_enter=false },
+            { .label="Step",      .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=16,        .snap_on_enter=false },
         }
     },
     /* ── Beat ──────────────────────────────────── */
