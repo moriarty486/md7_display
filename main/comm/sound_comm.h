@@ -209,6 +209,9 @@ esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity);
 /** Silence all drum voices on synth 10 immediately. */
 esp_err_t sound_comm_drums_off(void);
 
+/** Restore drum voice allocation on Board C (after drums_off). */
+esp_err_t sound_comm_drums_on(void);
+
 #ifdef __cplusplus
 }
 #endif

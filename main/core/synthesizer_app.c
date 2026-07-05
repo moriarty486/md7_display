@@ -409,6 +409,9 @@ static void fn_key_poll(void) {
                 synthesizer_app_set_mode(s_prev_mode);
                 ESP_LOGI(TAG, "Fn LONG HOLD → exit Settings → %s",
                          synthesizer_app_mode_name(s_current_mode));
+            } else if (s_current_mode == SYNTH_MODE_LOOPER) {
+                /* Looper: FN long-press does nothing — short press cycles modes */
+                ESP_LOGI(TAG, "Fn LONG HOLD → ignored in Looper mode");
             } else {
                 synthesizer_app_set_mode(SYNTH_MODE_SETTINGS);
                 ESP_LOGI(TAG, "Fn LONG HOLD → enter Settings");
@@ -422,6 +425,7 @@ static void fn_key_poll(void) {
         s_prev_c_high = s_btn_c_high_pressed;
         if (s_btn_c_high_pressed) {
             int8_t oct = s_synth_state.current_octave;
+            s_btn_c_high_octave = oct;  /* save for matching note-off */
             int midi_note = 72 + (int)oct * 12;
             if (midi_note > 127) midi_note = 127;
             /* Always send sound — Board C no longer triggers local note */
@@ -592,13 +596,16 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (mode == s_current_mode) return;
     if (mode >= SYNTH_MODE_COUNT) return;
 
-    /* Save settings + unmute on exit */
+    /* Exit cleanup for current mode */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
         synth_state_save_presets(&s_synth_state);
         synth_state_set_mute(&s_synth_state, false);
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
         led_refresh();  /* restore LED colours */
         ESP_LOGI(TAG, "Settings exit: motors restored, LEDs on");
+    }
+    if (s_current_mode == SYNTH_MODE_LOOPER && mode != SYNTH_MODE_LOOPER) {
+        looper_mode_exit();  /* disable cascade, clear sequencer */
     }
     if (s_current_mode == SYNTH_MODE_FREE_PLAY && mode != SYNTH_MODE_FREE_PLAY) {
         /* Leaving Free Play — re-enable bitmask sender for other modes */
@@ -634,8 +641,14 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     s_current_mode = mode;
     s_mode_switch_cooldown_ms = esp_timer_get_time() / 1000;
 
-    /* ── Apply motor config from master table ──── */
-    const mode_motor_table_t *tbl = apply_motor_table(mode);
+    /* ── Apply motor config from master table ────
+     * Skip when exiting Settings — keep user's zone customizations.
+     * Modes that need specific motor setup (Looper, etc.) do it in their case. */
+    bool exiting_settings = (s_current_mode == SYNTH_MODE_SETTINGS);
+    const mode_motor_table_t *tbl = NULL;
+    if (!exiting_settings) {
+        tbl = apply_motor_table(mode);
+    }
 
     /* ── Mode-specific init ────────────────────── */
     switch (mode) {
@@ -675,7 +688,11 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
                  tbl ? tbl->m[0].detents : 0, tbl ? tbl->m[1].detents : 0);
         break;
     case SYNTH_MODE_LOOPER:
-        piano_keyboard_set_bitmask_sender(NULL);  /* keys handled by looper, not Board C */
+        piano_keyboard_set_bitmask_sender(NULL);
+        if (exiting_settings) {
+            /* Coming from Settings — need to set up looper-specific motors */
+            apply_motor_table(mode);
+        }
         looper_mode_enter();
         synthesizer_app_show_page(PAGE_LOOPER);
         sequencer_page_refresh();

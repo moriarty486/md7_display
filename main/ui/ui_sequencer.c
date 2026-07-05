@@ -112,7 +112,7 @@ void sequencer_page_create(lv_obj_t *parent)
 
     /* Title */
     s_title = lv_label_create(parent);
-    lv_label_set_text(s_title, "[EDIT]  Step:1/16  120 BPM");
+    lv_label_set_text(s_title, "[PAUSE]  Step:1/16  120 BPM");
     lv_obj_set_style_text_color(s_title, lv_color_hex(0xCCCCCC), 0);
     lv_obj_set_pos(s_title, 1, -3);
 
@@ -158,11 +158,9 @@ void sequencer_page_refresh(void)
 
     /* ── Title with mode + step/BPM ── */
     if (s_title) {
-        const char *ms = (mode == LOOPER_MODE_EDIT)  ? "EDIT" :
-                         (mode == LOOPER_MODE_PLAY)  ? "PLAY" : "PAUSE";
-        lv_color_t mc = (mode == LOOPER_MODE_EDIT)  ? lv_color_hex(0xFFAA00) :
-                        (mode == LOOPER_MODE_PLAY)  ? lv_color_hex(0x00FF44) :
-                                                      lv_color_hex(0xFF3333);
+        const char *ms = (mode == LOOPER_MODE_PLAY) ? "PLAY" : "PAUSE";
+        lv_color_t mc = (mode == LOOPER_MODE_PLAY) ? lv_color_hex(0x00FF44)
+                                                    : lv_color_hex(0xFF3333);
         char buf[64];
         snprintf(buf, sizeof(buf), "[%s]  Step:%d/16  %d BPM",
                  ms, cur_step + 1,

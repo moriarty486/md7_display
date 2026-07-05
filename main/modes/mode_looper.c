@@ -34,7 +34,7 @@ static uint8_t s_voice_bank_idx[LOOPER_VOICES] = {0, 1, 2, 3, 4, 5, 6};
 static uint8_t  s_pattern[LOOPER_STEPS];   /* bitmask per step, bits 0-6 */
 static uint8_t  s_cur_step   = 0;
 static uint8_t  s_cur_voice  = 0;           /* 0-6, selected by keyboard */
-static looper_mode_t s_mode  = LOOPER_MODE_EDIT;
+static looper_mode_t s_mode  = LOOPER_MODE_PAUSE;
 static bool     s_playing    = false;
 
 /* ── Motor state ────────────────────────────── */
@@ -72,7 +72,7 @@ void looper_mode_enter(void)
 
     s_cur_step  = 0;
     s_cur_voice = 0;
-    s_mode      = LOOPER_MODE_EDIT;
+    s_mode      = LOOPER_MODE_PAUSE;
     s_playing   = false;
     s_last_m0   = -1;
     s_last_m1   = -1;
@@ -133,7 +133,7 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
     if (changed) {
         ESP_LOGI(TAG, "Step %d (beat %d) [m0=%d m1=%d]", s_cur_step, s_cur_step % 4,
                  m0_notch, m1_notch);
-        if (s_mode == LOOPER_MODE_EDIT) {
+        if (!s_playing) {
             jog_fire_step(s_cur_step);
         }
         sequencer_request_refresh();   /* deferred — safe from any task */
@@ -225,34 +225,28 @@ void looper_handle_note(uint8_t midi_note, bool on)
 
 void looper_handle_aux1(void)
 {
-    looper_mode_t prev = s_mode;
-    s_mode = (looper_mode_t)(((int)s_mode + 1) % 3);
-    ESP_LOGI(TAG, "AUX1: %d→%d (%s→%s)",
-             prev, s_mode,
-             prev == LOOPER_MODE_EDIT  ? "EDIT" :
-             prev == LOOPER_MODE_PLAY  ? "PLAY" : "PAUSE",
-             s_mode == LOOPER_MODE_EDIT  ? "EDIT" :
-             s_mode == LOOPER_MODE_PLAY  ? "PLAY" : "PAUSE");
-    sequencer_request_refresh();   /* deferred — safe from RX task stack */
+    /* AUX1 currently unused in looper — pattern is always editable in PAUSE */
 }
 
 void looper_handle_aux3(void)
 {
     if (s_mode == LOOPER_MODE_PLAY) {
+        /* Kill sound immediately, then stop sequencer */
+        sound_comm_drums_off();
+        sound_comm_sequencer_run(false);
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
-        sound_comm_sequencer_run(false);
-        sound_comm_drums_off();
     } else if (s_mode == LOOPER_MODE_PAUSE) {
-        s_mode      = LOOPER_MODE_PLAY;
-        s_playing   = true;
+        /* Schedule + start Board C first, then update local state */
         schedule_full_pattern();
         sound_comm_set_bpm(s_bpm);
         sound_comm_sequencer_run(true);
+        s_mode      = LOOPER_MODE_PLAY;
+        s_playing   = true;
     }
     /* EDIT mode: AUX3 does nothing */
     ESP_LOGI(TAG, "AUX3 → %s", s_playing ? "PLAY" : "PAUSE");
-    sequencer_request_refresh();   /* deferred — safe from RX task stack */
+    sequencer_page_refresh();   /* immediate — dispatch task has 8K stack */
 }
 
 /* ── BPM cycle ──────────────────────────────── */

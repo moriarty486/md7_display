@@ -816,18 +816,18 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
 esp_err_t sound_comm_set_bpm(uint16_t bpm)
 {
     uint8_t data[2] = { (uint8_t)(bpm & 0xFF), (uint8_t)(bpm >> 8) };
-    return sound_comm_send_frame(CMD_SET_BPM, data, sizeof(data));
+    return sound_comm_send_frame_fast(CMD_SET_BPM, data, sizeof(data));
 }
 
 esp_err_t sound_comm_sequencer_run(bool on)
 {
     uint8_t data[1] = { on ? 1 : 0 };
-    return sound_comm_send_frame(CMD_SEQUENCER_RUN, data, sizeof(data));
+    return sound_comm_send_frame_fast(CMD_SEQUENCER_RUN, data, sizeof(data));
 }
 
 esp_err_t sound_comm_sequencer_clear(void)
 {
-    return sound_comm_send_frame(CMD_SEQUENCER_CLEAR, NULL, 0);
+    return sound_comm_send_frame_fast(CMD_SEQUENCER_CLEAR, NULL, 0);
 }
 
 esp_err_t sound_comm_schedule_drum(uint8_t step, uint8_t pattern_len,
@@ -835,17 +835,22 @@ esp_err_t sound_comm_schedule_drum(uint8_t step, uint8_t pattern_len,
                                     uint8_t tag)
 {
     uint8_t data[5] = { step, pattern_len, drum_note, velocity, tag };
-    return sound_comm_send_frame(CMD_SET_DRUM_PATTERN, data, sizeof(data));
+    return sound_comm_send_frame_fast(CMD_SET_DRUM_PATTERN, data, sizeof(data));
 }
 
 esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity)
 {
     uint8_t data[2] = { drum_note, velocity };
-    return sound_comm_send_frame(CMD_DRUM_NOTE, data, sizeof(data));
+    return sound_comm_send_frame_fast(CMD_DRUM_NOTE, data, sizeof(data));
 }
 
 esp_err_t sound_comm_drums_off(void)
 {
     uint8_t data[2] = { 0, 0 };  /* note=0 vel=0 → all drums off */
-    return sound_comm_send_frame(CMD_DRUM_NOTE, data, sizeof(data));
+    return sound_comm_send_frame_fast(CMD_DRUM_NOTE, data, sizeof(data));
+}
+
+esp_err_t sound_comm_drums_on(void)
+{
+    return sound_comm_send_frame_fast(CMD_DRUMS_ON, NULL, 0);
 }
