@@ -200,6 +200,12 @@ static void motor_comm_rx_task(void *pvParameters)
                         s_current_octave = oct;
                         s_octave_updated = true;
                     }
+                    /* ── Looper: direct dispatch for instant response ── */
+                    extern int synthesizer_app_get_mode(void);
+                    if (synthesizer_app_get_mode() == 2) {
+                        extern void looper_update_notches(uint8_t, uint8_t);
+                        looper_update_notches(s_m0_notch, s_m1_notch);
+                    }
                 }
             }
             state = RXS_SYNC;

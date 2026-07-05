@@ -136,7 +136,7 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         if (s_mode == LOOPER_MODE_EDIT) {
             jog_fire_step(s_cur_step);
         }
-        sequencer_page_refresh();
+        sequencer_request_refresh();   /* deferred — safe from any task */
     }
 }
 
@@ -225,56 +225,58 @@ void looper_handle_note(uint8_t midi_note, bool on)
 
 void looper_handle_aux1(void)
 {
-    /* Cycle mode: EDIT → PLAY → PAUSE → EDIT */
+    looper_mode_t prev = s_mode;
     s_mode = (looper_mode_t)(((int)s_mode + 1) % 3);
-
-    if (s_mode == LOOPER_MODE_PLAY && !s_playing) {
-        /* Auto-start when entering PLAY */
-        schedule_full_pattern();
-        sound_comm_set_bpm(s_bpm);
-        sound_comm_sequencer_run(true);
-        s_playing = true;
-    } else if (s_mode == LOOPER_MODE_PAUSE && s_playing) {
-        sound_comm_sequencer_run(false);
-        sound_comm_drums_off();
-        s_playing = false;
-    } else if (s_mode == LOOPER_MODE_EDIT && s_playing) {
-        sound_comm_sequencer_run(false);
-        sound_comm_drums_off();
-        clear_sequencer();
-        s_playing = false;
-    }
-
-    ESP_LOGI(TAG, "Mode → %s  playing=%d",
+    ESP_LOGI(TAG, "AUX1: %d→%d (%s→%s)",
+             prev, s_mode,
+             prev == LOOPER_MODE_EDIT  ? "EDIT" :
+             prev == LOOPER_MODE_PLAY  ? "PLAY" : "PAUSE",
              s_mode == LOOPER_MODE_EDIT  ? "EDIT" :
-             s_mode == LOOPER_MODE_PLAY  ? "PLAY" : "PAUSE",
-             s_playing);
-    sequencer_page_refresh();
+             s_mode == LOOPER_MODE_PLAY  ? "PLAY" : "PAUSE");
+    sequencer_request_refresh();   /* deferred — safe from RX task stack */
 }
 
 void looper_handle_aux3(void)
 {
     if (s_mode == LOOPER_MODE_PLAY) {
-        /* Stop → PAUSE */
-        s_mode = LOOPER_MODE_PAUSE;
+        s_mode      = LOOPER_MODE_PAUSE;
+        s_playing   = false;
         sound_comm_sequencer_run(false);
         sound_comm_drums_off();
-        s_playing = false;
-    } else {
-        /* EDIT or PAUSE → start PLAY */
-        s_mode = LOOPER_MODE_PLAY;
+    } else if (s_mode == LOOPER_MODE_PAUSE) {
+        s_mode      = LOOPER_MODE_PLAY;
+        s_playing   = true;
         schedule_full_pattern();
         sound_comm_set_bpm(s_bpm);
         sound_comm_sequencer_run(true);
-        s_playing = true;
     }
-    ESP_LOGI(TAG, "Transport: %s  mode=%d", s_playing ? "PLAY" : "STOP", s_mode);
+    /* EDIT mode: AUX3 does nothing */
+    ESP_LOGI(TAG, "AUX3 → %s", s_playing ? "PLAY" : "PAUSE");
+    sequencer_request_refresh();   /* deferred — safe from RX task stack */
+}
+
+/* ── BPM cycle ──────────────────────────────── */
+static const uint16_t s_bpm_presets[] = {60, 80, 100, 120, 140, 160, 180, 200};
+#define BPM_PRESET_COUNT (sizeof(s_bpm_presets)/sizeof(s_bpm_presets[0]))
+
+void looper_cycle_bpm(void)
+{
+    /* Find current BPM in presets, advance to next */
+    for (size_t i = 0; i < BPM_PRESET_COUNT; i++) {
+        if (s_bpm == s_bpm_presets[i]) {
+            s_bpm = s_bpm_presets[(i + 1) % BPM_PRESET_COUNT];
+            break;
+        }
+    }
+    sound_comm_set_bpm(s_bpm);
+    ESP_LOGI(TAG, "BPM → %d", s_bpm);
     sequencer_page_refresh();
 }
 
 /* ── Schedule all active steps to Board C sequencer ── */
 static void schedule_full_pattern(void)
 {
+    uint8_t tag = 0;
     for (int step = 0; step < LOOPER_STEPS; step++) {
         for (int v = 0; v < LOOPER_VOICES; v++) {
             if (s_pattern[step] & (1U << v)) {
@@ -282,8 +284,8 @@ static void schedule_full_pattern(void)
                 if (v == 2 || v == 3) vel = 70;
                 else if (v >= 4) vel = 85;
                 sound_comm_schedule_drum(step, LOOPER_STEPS,
-                                          looper_drum_notes[v], vel,
-                                          (uint8_t)(step * LOOPER_VOICES + v));
+                                          looper_drum_notes[v], vel, tag++);
+                if (tag >= 64) return;  /* AMY sequencer limit */
             }
         }
     }

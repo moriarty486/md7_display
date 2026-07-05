@@ -11,6 +11,22 @@
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
 #include <stdio.h>
+#include <stdbool.h>
+
+static volatile bool s_refresh_requested = false;
+
+void sequencer_request_refresh(void)
+{
+    s_refresh_requested = true;
+}
+
+void sequencer_process_deferred(void)
+{
+    if (s_refresh_requested) {
+        s_refresh_requested = false;
+        sequencer_page_refresh();
+    }
+}
 
 #define NAME_W   48
 #define ROW_H    17
@@ -96,9 +112,9 @@ void sequencer_page_create(lv_obj_t *parent)
 
     /* Title */
     s_title = lv_label_create(parent);
-    lv_label_set_text(s_title, "ED 0 Kick 120");
+    lv_label_set_text(s_title, "[EDIT]  Step:1/16  120 BPM");
     lv_obj_set_style_text_color(s_title, lv_color_hex(0xCCCCCC), 0);
-    lv_obj_set_pos(s_title, 1, 0);
+    lv_obj_set_pos(s_title, 1, -3);
 
     /* 7 voice rows + 16 colored cells each */
     for (int v = 0; v < LOOPER_VOICES; v++) {
@@ -142,15 +158,14 @@ void sequencer_page_refresh(void)
 
     /* ── Title with mode + step/BPM ── */
     if (s_title) {
-        const char *ms = (mode == LOOPER_MODE_EDIT)  ? "ED" :
-                         (mode == LOOPER_MODE_PLAY)  ? "PL" : "PA";
+        const char *ms = (mode == LOOPER_MODE_EDIT)  ? "EDIT" :
+                         (mode == LOOPER_MODE_PLAY)  ? "PLAY" : "PAUSE";
         lv_color_t mc = (mode == LOOPER_MODE_EDIT)  ? lv_color_hex(0xFFAA00) :
                         (mode == LOOPER_MODE_PLAY)  ? lv_color_hex(0x00FF44) :
-                                                      lv_color_hex(0x8888FF);
-        char buf[48];
-        snprintf(buf, sizeof(buf), "%s %d %s %d",
-                 ms, cur_step,
-                 looper_drum_names[looper_get_cur_voice()],
+                                                      lv_color_hex(0xFF3333);
+        char buf[64];
+        snprintf(buf, sizeof(buf), "[%s]  Step:%d/16  %d BPM",
+                 ms, cur_step + 1,
                  looper_get_bpm());
         lv_label_set_text(s_title, buf);
         lv_obj_set_style_text_color(s_title, mc, 0);
@@ -194,4 +209,8 @@ void sequencer_page_refresh(void)
     }
 
     lvgl_port_unlock();
+
+    /* Sync LEDs to screen state */
+    extern void led_refresh(void);
+    led_refresh();
 }

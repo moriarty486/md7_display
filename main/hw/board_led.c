@@ -5,6 +5,7 @@
 #include "hw/board_led.h"
 #include "core/pin_config_a.h"
 #include "state/synth_state.h"
+#include "modes/mode_looper.h"
 #include "esp_log.h"
 #include "led_strip.h"
 #include "freertos/FreeRTOS.h"
@@ -151,6 +152,43 @@ void led_refresh(void)
 
     /* Normal mode: per-key colours */
     if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+
+    /* ── Looper mode: white keys show voice toggle state ── */
+    if (s_current_mode == 2) {  /* SYNTH_MODE_LOOPER */
+        uint8_t cur_step = looper_get_cur_step();
+        uint8_t pattern  = looper_get_step(cur_step);
+        /* White key LED indices: voice 0→13, 1→12, 2→11, 3→10, 4→9, 5→8, 6→7 */
+        static const uint8_t s_voice_led[LOOPER_VOICES] = {13, 12, 11, 10, 9, 8, 7};
+        for (int v = 0; v < LOOPER_VOICES; v++) {
+            bool on = (pattern & (1U << v)) != 0;
+            led_set_scaled(s_voice_led[v],
+                           on ? 0 : 0, on ? 255 : 0, 0);
+        }
+        /* FN button LED */
+        led_set_scaled(LED_BTN_FN,
+            s_btn_fn_pressed ? 200 : 30,
+            s_btn_fn_pressed ? 200 : 5,
+            0);
+        /* C_HIGH button LED */
+        if (s_btn_c_high_pressed) {
+            uint8_t lr, lg, lb;
+            octave_to_rgb(s_btn_c_high_octave, &lr, &lg, &lb);
+            led_set_scaled(LED_BTN_C_HIGH, lr, lg, lb);
+        } else {
+            led_set_scaled(LED_BTN_C_HIGH, 30, 5, 0);
+        }
+        /* Other LEDs off */
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
+            if (i == 13 || i == 12 || i == 11 || i == 10 ||
+                i == 9  || i == 8  || i == 7  ||
+                i == LED_BTN_FN || i == LED_BTN_C_HIGH) continue;
+            led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+        }
+        led_strip_refresh(s_led_strip);
+        ets_delay_us(300);
+        if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+        return;
+    }
 
     uint8_t cur_r, cur_g, cur_b;
     octave_to_rgb(s_synth_state.current_octave, &cur_r, &cur_g, &cur_b);

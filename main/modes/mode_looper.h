@@ -58,6 +58,9 @@ void looper_handle_aux1(void);
 /** Play/stop transport. */
 void looper_handle_aux3(void);
 
+/** Cycle BPM through presets: 60→80→100→120→140→160→180→200 */
+void looper_cycle_bpm(void);
+
 /** Toggle voice on current step (called from AUX or keyboard). */
 void looper_toggle_voice(uint8_t voice_idx);
 

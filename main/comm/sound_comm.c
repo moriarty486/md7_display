@@ -19,6 +19,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include <string.h>
 
 static const char *TAG = "SOUND_COMM";
@@ -43,8 +44,65 @@ static volatile uint8_t s_ack_note     = 0;
 #define KEYPRESS_ACK_TIMEOUT_MS  50
 #define KEYPRESS_MAX_RETRIES      1
 
-/* ── Forward: SD response handler (defined after API) ── */
+/* ── Button event queue (RX task → dispatch task) ── */
+typedef struct {
+    uint8_t btn_id;
+    bool    pressed;
+} btn_event_t;
+
+static QueueHandle_t s_btn_queue = NULL;
+#define BTN_QUEUE_LEN  16
+
+/* ── Forward: SD response handler ── */
 void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len);
+
+/* ── Button dispatch task (core 0, isolated from UART RX) ── */
+static void btn_dispatch_task(void *pv)
+{
+    (void)pv;
+    btn_event_t ev;
+    ESP_LOGI(TAG, "BTN dispatch task started on core %d", xPortGetCoreID());
+    for (;;) {
+        if (xQueueReceive(s_btn_queue, &ev, portMAX_DELAY) == pdTRUE) {
+
+            /* Update public state */
+            extern bool s_btn_fn_pressed;
+            extern bool s_btn_c_high_pressed;
+            extern bool s_btn_aux1_pressed;
+            extern bool s_btn_aux2_pressed;
+            extern bool s_btn_aux3_pressed;
+
+            switch (ev.btn_id) {
+            case 0: s_btn_c_high_pressed = ev.pressed; break;
+            case 1: s_btn_fn_pressed     = ev.pressed; break;
+            case 2:
+                if (ev.pressed) {
+                    extern void looper_handle_aux1(void);
+                    extern void sampler_handle_aux1(void);
+                    extern int synthesizer_app_get_mode(void);
+                    int m = synthesizer_app_get_mode();
+                    if (m == 2) looper_handle_aux1();
+                    else if (m == 5) sampler_handle_aux1();
+                }
+                s_btn_aux1_pressed = ev.pressed;
+                break;
+            case 3: s_btn_aux2_pressed = ev.pressed; break;
+            case 4:
+                if (ev.pressed) {
+                    extern void looper_handle_aux3(void);
+                    extern int synthesizer_app_get_mode(void);
+                    if (synthesizer_app_get_mode() == 2) looper_handle_aux3();
+                }
+                s_btn_aux3_pressed = ev.pressed;
+                break;
+            }
+
+            /* Trigger LED refresh */
+            extern void led_refresh(void);
+            led_refresh();
+        }
+    }
+}
 
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
@@ -98,9 +156,6 @@ static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
     if (cmd != CMD_PING) {
         ESP_LOGD(TAG, "SEND cmd=0x%02X frame[%d]: %s", cmd, (int)pos, hex_buf);
     }
-
-    /* Flush RX buffer to discard any stale bytes before sending */
-    uart_flush_input(UART_C_PORT);
 
     /* Transmit */
     int sent = uart_write_bytes(UART_C_PORT, (const char *)frame, pos);
@@ -229,36 +284,12 @@ static void sound_comm_rx_task(void *pvParameters)
                     s_board_c_cpu_load = buf[1];
                     s_board_c_underrun = buf[2];
                 } else if (cmd == CMD_BTN_EVENT && data_idx >= 3) {
-                    /* Board C button event: [CMD_BTN_EVENT, btn_id, state]
-                     * btn_id: 0=C_HIGH, 1=FN, 2=AUX1, 3=AUX2, 4=AUX3
-                     * state: 0=released, 1=pressed */
-                    extern bool s_btn_fn_pressed;
-                    extern bool s_btn_c_high_pressed;
-                    extern bool s_btn_aux1_pressed;
-                    extern bool s_btn_aux2_pressed;
-                    extern bool s_btn_aux3_pressed;
-                    extern int8_t s_btn_c_high_octave;
-                    extern synth_state_t s_synth_state;
-                    uint8_t btn_id = buf[1];
-                    bool    pressed = (buf[2] != 0);
-                    if (pressed) {
-                        ESP_LOGI(TAG, "BTN_EVENT id=%d PRESSED", btn_id);
+                    /* Board C button event → enqueue for dispatch task */
+                    btn_event_t ev = { .btn_id = buf[1], .pressed = (buf[2] != 0) };
+                    BaseType_t qr = xQueueSend(s_btn_queue, &ev, 0);
+                    if (qr != pdTRUE) {
+                        ESP_LOGW(TAG, "BTN queue full! id=%d dropped", ev.btn_id);
                     }
-                    if (btn_id == 0) {
-                        /* Capture octave only on rising edge (release→press),
-                         * not on periodic re-sends. */
-                        if (pressed && !s_btn_c_high_pressed) {
-                            s_btn_c_high_octave = s_synth_state.current_octave;
-                        }
-                        s_btn_c_high_pressed = pressed;
-                    }
-                    else if (btn_id == 1) s_btn_fn_pressed     = pressed;
-                    else if (btn_id == 2) s_btn_aux1_pressed   = pressed;
-                    else if (btn_id == 3) s_btn_aux2_pressed   = pressed;
-                    else if (btn_id == 4) s_btn_aux3_pressed   = pressed;
-                    /* Trigger LED refresh from synthesizer_app */
-                    extern void led_refresh(void);
-                    led_refresh();
                 }
                 else if (cmd == CMD_SD_LIST_RESP || cmd == CMD_SD_LOAD_RESP
                          || cmd == CMD_SD_LIST_PRESETS_RESP) {
@@ -323,9 +354,22 @@ esp_err_t sound_comm_init(void)
     gpio_set_pull_mode(PIN_UART_C_TX, GPIO_FLOATING);
     gpio_set_pull_mode(PIN_UART_C_RX, GPIO_PULLUP_ONLY);
 
-    /* Launch UART receive task to listen for PONG responses */
+    /* ── Button event queue + dispatch task (core 0) ── */
+    s_btn_queue = xQueueCreate(BTN_QUEUE_LEN, sizeof(btn_event_t));
+    if (s_btn_queue) {
+        BaseType_t qret = xTaskCreatePinnedToCore(btn_dispatch_task, "btn_dispatch",
+                                                   8192, NULL, 5, NULL, 0);
+        if (qret != pdPASS) {
+            ESP_LOGW(TAG, "BTN dispatch task not created");
+        }
+    } else {
+        ESP_LOGW(TAG, "BTN queue not created — button events disabled");
+    }
+
+    /* Launch UART receive task — HIGH priority to avoid UART FIFO overflow
+     * when LVGL/looper UI refresh hogs the CPU */
     BaseType_t ret = xTaskCreate(sound_comm_rx_task, "sound_rx",
-                                   4096, NULL, 2, NULL);
+                                   4096, NULL, 6, NULL);
     if (ret != pdPASS) {
         ESP_LOGW(TAG, "RX task not created (non-fatal)");
     }

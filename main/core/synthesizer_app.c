@@ -442,14 +442,16 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* ── AUX2: global SFX browser toggle (any mode) ── */
+    /* ── AUX2: BPM cycle in looper, SFX toggle otherwise ── */
     {
         static synth_mode_t s_sfx_prev_mode = SYNTH_MODE_FREE_PLAY;
         static bool s_prev_aux2_global = false;
         if (s_btn_aux2_pressed != s_prev_aux2_global) {
             s_prev_aux2_global = s_btn_aux2_pressed;
             if (s_btn_aux2_pressed) {
-                if (sfx_mode_is_active()) {
+                if (s_current_mode == SYNTH_MODE_LOOPER) {
+                    looper_cycle_bpm();
+                } else if (sfx_mode_is_active()) {
                     /* Exit SFX browser → restore saved mode */
                     sfx_mode_exit();
                     freeplay_set_patch(sfx_get_current_fx());  /* sync freeplay */
@@ -488,35 +490,10 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* ── AUX1: Sampler file explorer OR Looper step toggle ── */
-    if (s_current_mode == SYNTH_MODE_SAMPLER) {
-        static bool s_prev_aux1 = false;
-        if (s_btn_aux1_pressed != s_prev_aux1) {
-            s_prev_aux1 = s_btn_aux1_pressed;
-            if (s_btn_aux1_pressed) {
-                sampler_handle_aux1();
-            }
-        }
-    } else if (s_current_mode == SYNTH_MODE_LOOPER) {
-        static bool s_prev_aux1_l = false;
-        if (s_btn_aux1_pressed != s_prev_aux1_l) {
-            s_prev_aux1_l = s_btn_aux1_pressed;
-            if (s_btn_aux1_pressed) {
-                looper_handle_aux1();
-            }
-        }
-    }
+    /* ── AUX1 & AUX3: dispatched by sound_comm RX on rising edge ── */
 
-    /* ── AUX3: Looper transport OR Free Play M1 role ── */
-    if (s_current_mode == SYNTH_MODE_LOOPER) {
-        static bool s_prev_aux3_l = false;
-        if (s_btn_aux3_pressed != s_prev_aux3_l) {
-            s_prev_aux3_l = s_btn_aux3_pressed;
-            if (s_btn_aux3_pressed) {
-                looper_handle_aux3();
-            }
-        }
-    } else if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
+    /* ── AUX3: Free Play M1 cycle role ── */
+    if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
         static bool s_prev_aux3 = false;
         if (s_btn_aux3_pressed != s_prev_aux3) {
             s_prev_aux3 = s_btn_aux3_pressed;
@@ -698,6 +675,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
                  tbl ? tbl->m[0].detents : 0, tbl ? tbl->m[1].detents : 0);
         break;
     case SYNTH_MODE_LOOPER:
+        piano_keyboard_set_bitmask_sender(NULL);  /* keys handled by looper, not Board C */
         looper_mode_enter();
         synthesizer_app_show_page(PAGE_LOOPER);
         sequencer_page_refresh();
@@ -890,6 +868,9 @@ static void synth_octave_poll_task(void *pvParameters)
         }
         fn_key_poll();
 
+        /* ── Deferred sequencer UI refresh (avoids LVGL calls from RX task) ── */
+        sequencer_process_deferred();
+
         /* ── M0 cycling timer (Free Play only, runs at poll rate) ── */
         if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
             freeplay_cycle_tick();
@@ -1006,7 +987,8 @@ esp_err_t synthesizer_app_init(void) {
     /* 4. LVGL port — spawns dedicated LVGL task */
     ESP_LOGI(TAG, "Initialising LVGL port");
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
-    port_cfg.task_stack = 16384;  /* increased for figma2lvgl nested widgets */
+    port_cfg.task_priority = 3;    /* below octave_poll(4) — keyboard first */
+    port_cfg.task_stack = 16384;   /* increased for figma2lvgl nested widgets */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
     ESP_LOGI(TAG, "Creating LVGL display (428x142 landscape, 180° rotated)");

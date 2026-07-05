@@ -15,6 +15,12 @@ void sequencer_page_create(lv_obj_t *parent);
 /** Refresh the sequencer display with current pattern state. */
 void sequencer_page_refresh(void);
 
+/** Request a deferred refresh (safe from any task/stack). */
+void sequencer_request_refresh(void);
+
+/** Call from main loop: process deferred refresh if requested. */
+void sequencer_process_deferred(void);
+
 #ifdef __cplusplus
 }
 #endif
