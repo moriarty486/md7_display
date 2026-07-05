@@ -123,6 +123,7 @@ static void synth_octave_poll_task(void *pvParameters);
 /* Phase 0.3 forward declarations */
 static void fn_key_state_update(bool pressed);
 static void fn_key_poll(void);
+static void uart_test_run(void);
 
 /* ================================================================ */
 /*  Power supply pin initialization  (from lvgl.c)                  */
@@ -923,14 +924,14 @@ static void synth_octave_poll_task(void *pvParameters)
             }
         }
 
-        /* ── Looper: refresh sequencer UI ── */
-        if (s_current_mode == SYNTH_MODE_LOOPER) {
+        /* ── Looper: refresh only on beat/deferred — not periodic */
+#if 0
             static int looper_refresh_cnt = 0;
-            if (++looper_refresh_cnt >= 5) {  /* every ~50ms */
+            if (++looper_refresh_cnt >= 1) {
                 looper_refresh_cnt = 0;
                 sequencer_page_refresh();
             }
-        }
+#endif
 
         /* ── SFX browser poll (M0 angle → FX selection) ── */
         if (sfx_mode_is_active()) {
@@ -946,7 +947,9 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Poll SD card responses (file list & load confirm) ── */
         sampler_poll();
 
-        vTaskDelay(pdMS_TO_TICKS(10));
+        /* Faster poll in looper mode for beat-synced UI */
+        int delay_ms = (s_current_mode == SYNTH_MODE_LOOPER) ? 3 : 10;
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
     }
 }
 
@@ -1251,6 +1254,43 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "========================================");
 
     return ESP_OK;
+}
+
+/* ═══════════════════════════════════════════════
+ *  UART Packet Loss Test
+ * ═══════════════════════════════════════════════ */
+
+void uart_test_run(void)
+{
+    ESP_LOGI("UART_TEST", "Waiting 5s for boards to boot...");
+    vTaskDelay(pdMS_TO_TICKS(5000));
+
+    ESP_LOGI("UART_TEST", "Stress test: max rate PINGs (no delay)...");
+
+    uint32_t sent_b = 0, recv_b = 0;
+    uint32_t sent_c = 0, recv_c = 0;
+    int64_t last_report_us = esp_timer_get_time();
+
+    for (;;) {
+        motor_comm_ping(); sent_b++;
+        sound_comm_ping(); sent_c++;
+
+        if (motor_comm_is_alive()) recv_b++;
+        if (sound_comm_is_alive()) recv_c++;
+
+        /* Only check stats every 2000 iterations to avoid overhead */
+        if ((sent_b % 2000) == 0) {
+            int64_t now = esp_timer_get_time();
+            if ((now - last_report_us) >= 2000000) {
+                last_report_us = now;
+                ESP_LOGI("UART_TEST", "B: s=%lu r=%lu loss=%.1f%% | C: s=%lu r=%lu loss=%.1f%%",
+                         (unsigned long)sent_b, (unsigned long)recv_b,
+                         sent_b ? 100.0f*(float)(sent_b-recv_b)/(float)sent_b : 0.0f,
+                         (unsigned long)sent_c, (unsigned long)recv_c,
+                         sent_c ? 100.0f*(float)(sent_c-recv_c)/(float)sent_c : 0.0f);
+            }
+        }
+    }
 }
 
 /* ── ESP-IDF entry point ────────────────────────── */

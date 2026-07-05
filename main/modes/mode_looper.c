@@ -9,6 +9,7 @@
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "ui/ui_sequencer.h"
+#include "esp_lvgl_port.h"
 #include "esp_log.h"
 #include <string.h>
 
@@ -304,6 +305,6 @@ void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
     uint8_t vel = (step % 4 == 0) ? 100 : 40;
     motor_comm_send_beat_pulse(step, vel);
 
-    /* [SYNC] beat pulse — silent */
+    /* Lightweight beat tick: O(14) cell updates instead of O(112) */
     sequencer_page_refresh();
 }

@@ -37,7 +37,7 @@
 #define PIN_UART_B_TX        3
 #define PIN_UART_B_RX        46
 #define UART_B_PORT          UART_NUM_1
-#define UART_B_BAUD_DEFAULT  115200
+#define UART_B_BAUD_DEFAULT  460800
 
 /* ── UART Inter-Board to Board C (UART2) ──────────── */
 /* Reuses former I²C pins: same GPIOs, now UART framing */

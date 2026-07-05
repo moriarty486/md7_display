@@ -212,6 +212,10 @@ esp_err_t sound_comm_drums_off(void);
 /** Restore drum voice allocation on Board C (after drums_off). */
 esp_err_t sound_comm_drums_on(void);
 
+/** UART packet loss test: send a numbered packet to Board C. */
+esp_err_t sound_comm_test_send_c(uint16_t seq, uint8_t payload_len);
+void sound_comm_test_stats_c(uint32_t *sent, uint32_t *recv);
+
 #ifdef __cplusplus
 }
 #endif

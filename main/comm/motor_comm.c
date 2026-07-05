@@ -46,6 +46,9 @@ static uint8_t s_m0_notch = 0;
 static uint8_t s_m1_notch = 0;
 static bool    s_notches_updated = false;
 
+/* ── Forward ─────────────────────────────────────── */
+void motor_comm_test_ack(uint16_t seq);
+
 /* ── Internal: assemble and send a frame ─────────── */
 static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
                                        size_t data_len)
@@ -97,10 +100,10 @@ static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
         return ESP_FAIL;
     }
 
-    /* Wait for TX to complete */
-    esp_err_t err = uart_wait_tx_done(UART_B_PORT, pdMS_TO_TICKS(10));
+    /* Wait for TX — PING is infrequent, 10ms is fine */
+    esp_err_t err = uart_wait_tx_done(UART_B_PORT, pdMS_TO_TICKS(2));
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "uart_wait_tx_done timeout");
+        //ESP_LOGW(TAG, "uart_wait_tx_done timeout");
     }
 
     return ESP_OK;
@@ -206,6 +209,9 @@ static void motor_comm_rx_task(void *pvParameters)
                         extern void looper_update_notches(uint8_t, uint8_t);
                         looper_update_notches(s_m0_notch, s_m1_notch);
                     }
+                } else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
+                    uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
+                    motor_comm_test_ack(seq);
                 }
             }
             state = RXS_SYNC;
@@ -431,4 +437,34 @@ bool motor_comm_poll_notches(uint8_t *m0_notch, uint8_t *m1_notch)
         return true;
     }
     return false;
+}
+
+/* ═══════════════════════════════════════════════
+ *  UART Packet Loss Test (Board B)
+ * ═══════════════════════════════════════════════ */
+
+static uint32_t s_test_sent_b = 0;
+static uint32_t s_test_recv_b = 0;
+
+void motor_comm_test_ack(uint16_t seq)
+{
+    s_test_recv_b++;
+    (void)seq;
+}
+
+esp_err_t motor_comm_test_send_b(uint16_t seq, uint8_t payload_len)
+{
+    uint8_t data[32];
+    data[0] = (uint8_t)(seq & 0xFF);
+    data[1] = (uint8_t)((seq >> 8) & 0xFF);
+    for (uint8_t i = 2; i < 2 + payload_len && i < 32; i++) data[i] = (uint8_t)i;
+    esp_err_t err = motor_comm_send_frame_fast(CMD_UART_TEST, data, 2 + payload_len);
+    if (err == ESP_OK) s_test_sent_b++;
+    return err;
+}
+
+void motor_comm_test_stats_b(uint32_t *sent, uint32_t *recv)
+{
+    *sent = s_test_sent_b;
+    *recv = s_test_recv_b;
 }

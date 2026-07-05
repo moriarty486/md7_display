@@ -105,6 +105,10 @@ esp_err_t motor_comm_send_beat_pulse(uint8_t step, uint8_t velocity);
  */
 esp_err_t motor_comm_set_looper_cascade(bool enable);
 
+/* UART packet loss test */
+esp_err_t motor_comm_test_send_b(uint16_t seq, uint8_t payload_len);
+void motor_comm_test_stats_b(uint32_t *sent, uint32_t *recv);
+
 /**
  * Send a heartbeat ping to Board B (same frame as CMD_PING).
  * Returns ESP_OK if UART link is up (stub — just checks driver state).

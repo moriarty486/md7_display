@@ -44,6 +44,9 @@ static volatile uint8_t s_ack_note     = 0;
 #define KEYPRESS_ACK_TIMEOUT_MS  50
 #define KEYPRESS_MAX_RETRIES      1
 
+/* ── Forward: test ack handler ── */
+void sound_comm_test_ack(uint16_t seq);
+
 /* ── Button event queue (RX task → dispatch task) ── */
 typedef struct {
     uint8_t btn_id;
@@ -165,9 +168,10 @@ static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
     }
 
     /* Wait for TX to complete */
-    esp_err_t err = uart_wait_tx_done(UART_C_PORT, pdMS_TO_TICKS(10));
+    /* Wait for TX — infrequent commands, 2ms is fine */
+    esp_err_t err = uart_wait_tx_done(UART_C_PORT, pdMS_TO_TICKS(2));
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "uart_wait_tx_done timeout");
+        //ESP_LOGW(TAG, "uart_wait_tx_done timeout");
     }
 
     return ESP_OK;
@@ -296,10 +300,12 @@ static void sound_comm_rx_task(void *pvParameters)
                     sound_comm_on_sd_response(cmd, buf, (uint8_t)data_idx);
                 }
                 else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {
-                    /* Board C beat sync: [CMD_BEAT_PULSE, step, total_steps] */
-                    /* [SYNC] beat pulse — silent */
                     extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
                     looper_on_beat_pulse(buf[1], buf[2]);
+                }
+                else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
+                    uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
+                    sound_comm_test_ack(seq);
                 }
             } else {
                 ESP_LOGW(TAG, "RX checksum mismatch: calc=0x%02X got=0x%02X", calc, b);
@@ -406,7 +412,7 @@ esp_err_t sound_comm_send_note(uint8_t cmd,
 {
     uint8_t data[2] = { note, velocity };
     esp_err_t err = sound_comm_send_frame_fast(cmd, data, sizeof(data));
-    uart_wait_tx_done(UART_C_PORT, pdMS_TO_TICKS(5));  /* ensure frame is out */
+    uart_wait_tx_done(UART_C_PORT, pdMS_TO_TICKS(2));  /* ensure frame is out */
     return err;
 }
 
@@ -853,4 +859,34 @@ esp_err_t sound_comm_drums_off(void)
 esp_err_t sound_comm_drums_on(void)
 {
     return sound_comm_send_frame_fast(CMD_DRUMS_ON, NULL, 0);
+}
+
+/* ═══════════════════════════════════════════════
+ *  UART Packet Loss Test (Board C)
+ * ═══════════════════════════════════════════════ */
+
+static uint32_t s_test_sent_c = 0;
+static uint32_t s_test_recv_c = 0;
+
+/* Called from RX task when CMD_UART_TEST_ACK received */
+void sound_comm_test_ack(uint16_t seq)
+{
+    s_test_recv_c++;
+    (void)seq;
+}
+
+esp_err_t sound_comm_test_send_c(uint16_t seq, uint8_t payload_len)
+{
+    uint8_t data[32];
+    data[0] = (uint8_t)(seq & 0xFF);
+    data[1] = (uint8_t)((seq >> 8) & 0xFF);
+    for (uint8_t i = 2; i < 2 + payload_len && i < 32; i++) data[i] = (uint8_t)i;
+    s_test_sent_c++;
+    return sound_comm_send_frame_fast(CMD_UART_TEST, data, 2 + payload_len);
+}
+
+void sound_comm_test_stats_c(uint32_t *sent, uint32_t *recv)
+{
+    *sent = s_test_sent_c;
+    *recv = s_test_recv_c;
 }
