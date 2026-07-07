@@ -947,9 +947,7 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Poll SD card responses (file list & load confirm) ── */
         sampler_poll();
 
-        /* Faster poll in looper mode for beat-synced UI */
-        int delay_ms = (s_current_mode == SYNTH_MODE_LOOPER) ? 3 : 10;
-        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 

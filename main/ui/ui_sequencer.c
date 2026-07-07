@@ -151,7 +151,7 @@ void sequencer_page_create(lv_obj_t *parent)
 
 void sequencer_page_refresh(void)
 {
-    if (!lvgl_port_lock(0)) return;
+    if (!lvgl_port_lock(pdMS_TO_TICKS(5))) return;  /* brief wait for LVGL */
 
     uint8_t cur_step = looper_get_cur_step();
     looper_mode_t mode = looper_get_mode();

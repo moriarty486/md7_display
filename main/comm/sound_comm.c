@@ -375,7 +375,7 @@ esp_err_t sound_comm_init(void)
     /* Launch UART receive task — HIGH priority to avoid UART FIFO overflow
      * when LVGL/looper UI refresh hogs the CPU */
     BaseType_t ret = xTaskCreate(sound_comm_rx_task, "sound_rx",
-                                   4096, NULL, 6, NULL);
+                                   8192, NULL, 6, NULL);
     if (ret != pdPASS) {
         ESP_LOGW(TAG, "RX task not created (non-fatal)");
     }

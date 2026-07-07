@@ -144,6 +144,10 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 /* ── Fire all active notes at a given step (jog) ── */
 static void jog_fire_step(uint8_t step)
 {
+    if (!s_playing) {
+        sound_comm_drums_on();          /* i10V6 — restore voices */
+        sound_comm_set_bpm(s_bpm);      /* R4096 clears tempo — restore it */
+    }
     uint8_t bits = s_pattern[step];
     for (int v = 0; v < LOOPER_VOICES; v++) {
         if (bits & (1U << v)) {
@@ -231,17 +235,17 @@ void looper_handle_aux1(void)
 
 void looper_handle_aux3(void)
 {
+    ESP_LOGI(TAG, "AUX3 entry: s_mode=%d s_playing=%d", (int)s_mode, (int)s_playing);
     if (s_mode == LOOPER_MODE_PLAY) {
-        /* Kill sound immediately, then stop sequencer */
-        sound_comm_drums_off();
-        sound_comm_sequencer_run(false);
+        sound_comm_sequencer_run(false);   /* zY0 — actually stops now! */
+        sound_comm_drums_off();            /* silence ringing notes */
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
     } else if (s_mode == LOOPER_MODE_PAUSE) {
-        /* Schedule + start Board C first, then update local state */
+        sound_comm_drums_on();
         schedule_full_pattern();
         sound_comm_set_bpm(s_bpm);
-        sound_comm_sequencer_run(true);
+        sound_comm_sequencer_run(true);    /* zY1 */
         s_mode      = LOOPER_MODE_PLAY;
         s_playing   = true;
     }
@@ -305,6 +309,6 @@ void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
     uint8_t vel = (step % 4 == 0) ? 100 : 40;
     motor_comm_send_beat_pulse(step, vel);
 
-    /* Lightweight beat tick: O(14) cell updates instead of O(112) */
-    sequencer_page_refresh();
+    /* Deferred refresh — beat handler runs in sound_rx (4K stack), LVGL needs 8K+ */
+    sequencer_request_refresh();
 }
