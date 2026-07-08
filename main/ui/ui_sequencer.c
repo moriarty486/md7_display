@@ -10,22 +10,38 @@
 #include "modes/mode_looper.h"
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 #include <stdio.h>
 #include <stdbool.h>
 
-static volatile bool s_refresh_requested = false;
+static const char *TAG = "SEQ_UI";
 
-void sequencer_request_refresh(void)
-{
-    s_refresh_requested = true;
-}
+static volatile bool s_refresh_requested = false;
+static uint8_t s_prev_step = 0xFF;
+static uint8_t s_prev_voice = 0xFF;
+static uint32_t s_cell_us = 0, s_lock_us = 0, s_flush_us = 0;
+static uint32_t s_render_count = 0;
+
+void sequencer_request_refresh(void) { s_refresh_requested = true; }
 
 void sequencer_process_deferred(void)
 {
-    if (s_refresh_requested) {
+    if (!s_refresh_requested) return;
+    if (looper_get_cur_step() == s_prev_step && looper_get_cur_voice() == s_prev_voice) {
         s_refresh_requested = false;
-        sequencer_page_refresh();
+        return;
     }
+    /* Blocking wait — LVGL holds the mutex for ~10-20ms during render+DMA.
+     * 100ms timeout is safe and avoids the 10ms inter-retry gap. */
+    int64_t t0 = esp_timer_get_time();
+    if (!lvgl_port_lock(pdMS_TO_TICKS(100))) {
+        s_flush_us += (uint32_t)(esp_timer_get_time() - t0);
+        return;  /* give up this cycle, retry next tick */
+    }
+    s_flush_us += (uint32_t)(esp_timer_get_time() - t0);
+    s_refresh_requested = false;
+    sequencer_page_refresh();
 }
 
 #define NAME_W   48
@@ -38,6 +54,14 @@ static lv_obj_t *s_title       = NULL;
 static lv_obj_t *s_rows[LOOPER_VOICES]     = {NULL};
 static lv_obj_t *s_name_lbls[LOOPER_VOICES] = {NULL};
 static lv_obj_t *s_cells[LOOPER_VOICES][16] = {{NULL}};
+
+/* ── Private style per cell — colour mutated in-place, invalidation batched ── */
+static lv_style_t s_cell_styles[LOOPER_VOICES][16];
+
+static void cell_set_color(int v, int c, uint32_t hex)
+{
+    lv_style_set_bg_color(&s_cell_styles[v][c], lv_color_hex((int)hex));
+}
 
 /* ── Color palette ── */
 #define C_EMPTY_ODD   0x141820
@@ -69,14 +93,13 @@ static lv_obj_t *make_row(lv_obj_t *parent, lv_coord_t y, lv_color_t bg)
     return row;
 }
 
-/* ── Create a colored cell block ── */
+/* ── Create a cell with private style ── */
 static lv_obj_t *make_cell(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
-                           lv_coord_t h, lv_color_t bg)
+                           lv_coord_t h, int v, int c)
 {
     lv_obj_t *cell = lv_obj_create(parent);
     lv_obj_set_size(cell, COL_W, h);
     lv_obj_set_pos(cell, x, y);
-    lv_obj_set_style_bg_color(cell, bg, 0);
     lv_obj_set_style_bg_opa(cell, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(cell, 1, 0);
     lv_obj_set_style_border_color(cell, lv_color_hex(C_BORDER), 0);
@@ -84,13 +107,12 @@ static lv_obj_t *make_cell(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_style_radius(cell, 0, 0);
     lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(cell, LV_SCROLLBAR_MODE_OFF);
+    /* Private style — colour mutated in-place, no remove/add */
+    lv_style_init(&s_cell_styles[v][c]);
+    lv_style_set_bg_color(&s_cell_styles[v][c], lv_color_hex((v&1)?C_EMPTY_ODD:C_EMPTY_EVEN));
+    lv_style_set_bg_opa(&s_cell_styles[v][c], LV_OPA_COVER);
+    lv_obj_add_style(cell, &s_cell_styles[v][c], 0);
     return cell;
-}
-
-static void cell_set_color(lv_obj_t *cell, lv_color_t bg)
-{
-    if (!cell) return;
-    lv_obj_set_style_bg_color(cell, bg, 0);
 }
 
 /* ── Name label inside row ── */
@@ -107,33 +129,24 @@ static lv_obj_t *add_name_label(lv_obj_t *row, const char *text, lv_color_t c)
 
 void sequencer_page_create(lv_obj_t *parent)
 {
-    /* Disable scrollbars on the page itself */
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
 
-    /* Title */
     s_title = lv_label_create(parent);
     lv_label_set_text(s_title, "[PAUSE]  Step:1/16  120 BPM");
     lv_obj_set_style_text_color(s_title, lv_color_hex(0xCCCCCC), 0);
     lv_obj_set_pos(s_title, 1, -3);
 
-    /* 7 voice rows + 16 colored cells each */
     for (int v = 0; v < LOOPER_VOICES; v++) {
         lv_coord_t y = (lv_coord_t)(GRID_Y0 + v * ROW_H);
-        lv_color_t row_bg = (v & 1) ? lv_color_hex(C_EMPTY_ODD)
-                                    : lv_color_hex(C_EMPTY_EVEN);
+        lv_color_t row_bg = lv_color_hex((v & 1) ? C_EMPTY_ODD : C_EMPTY_EVEN);
         s_rows[v] = make_row(parent, y, row_bg);
         s_name_lbls[v] = add_name_label(s_rows[v], looper_drum_names[v],
                                         lv_color_hex(C_NAME_NORM));
-
         for (int c = 0; c < 16; c++) {
-            lv_coord_t cx = (lv_coord_t)(GRID_X + c * COL_W);
-            lv_color_t cell_bg = (v & 1) ? lv_color_hex(C_EMPTY_ODD)
-                                         : lv_color_hex(C_EMPTY_EVEN);
-            s_cells[v][c] = make_cell(parent, cx, y, ROW_H, cell_bg);
+            s_cells[v][c] = make_cell(parent, (lv_coord_t)(GRID_X + c * COL_W), y, ROW_H, v, c);
         }
     }
 
-    /* 3 white vertical lines to divide 16 cols into 4×4 groups */
     lv_coord_t line_h = (lv_coord_t)(LOOPER_VOICES * ROW_H);
     for (int g = 1; g < 4; g++) {
         lv_obj_t *vl = lv_obj_create(parent);
@@ -145,70 +158,82 @@ void sequencer_page_create(lv_obj_t *parent)
         lv_obj_set_style_pad_all(vl, 0, 0);
         lv_obj_set_style_radius(vl, 0, 0);
     }
+}
 
-    /* Title now carries step/BPM info — no separate bottom line */
+static int cell_color_hex(int v, int c, uint8_t cur_step, uint8_t cur_voice)
+{
+    extern uint8_t looper_get_step(uint8_t step);
+    bool on = (looper_get_step((uint8_t)c) & (1U << v)) != 0;
+    if (on && c == cur_step) return C_CUR_ACTIVE;
+    if (on)                  return C_ACTIVE;
+    if (c == cur_step)       return C_CURRENT_BG;
+    if (v == cur_voice)      return C_ROW_SEL;
+    return (v & 1) ? C_EMPTY_ODD : C_EMPTY_EVEN;
+}
+
+static void update_column(int col, uint8_t cur_step, uint8_t cur_voice)
+{
+    if (col >= 16) return;
+    int64_t t0 = esp_timer_get_time();
+    for (int v = 0; v < LOOPER_VOICES; v++) {
+        cell_set_color(v, col, (uint32_t)cell_color_hex(v, col, cur_step, cur_voice));
+        lv_obj_invalidate(s_cells[v][col]);
+    }
+    uint32_t total_us = (uint32_t)(esp_timer_get_time() - t0);
+    s_cell_us += total_us;
+    ESP_LOGI(TAG, "col %d: %uus (%u/cell)", col, (unsigned)total_us, (unsigned)(total_us / LOOPER_VOICES));
 }
 
 void sequencer_page_refresh(void)
 {
-    if (!lvgl_port_lock(pdMS_TO_TICKS(5))) return;  /* brief wait for LVGL */
-
-    uint8_t cur_step = looper_get_cur_step();
+    int64_t t_start = esp_timer_get_time();
+    uint8_t cur_step  = looper_get_cur_step();
+    uint8_t cur_voice = looper_get_cur_voice();
     looper_mode_t mode = looper_get_mode();
 
-    /* ── Title with mode + step/BPM ── */
+    /* Title */
     if (s_title) {
-        const char *ms = (mode == LOOPER_MODE_PLAY) ? "PLAY" : "PAUSE";
-        lv_color_t mc = (mode == LOOPER_MODE_PLAY) ? lv_color_hex(0x00FF44)
-                                                    : lv_color_hex(0xFF3333);
-        char buf[64];
-        snprintf(buf, sizeof(buf), "[%s]  Step:%d/16  %d BPM",
-                 ms, cur_step + 1,
-                 looper_get_bpm());
-        lv_label_set_text(s_title, buf);
-        lv_obj_set_style_text_color(s_title, mc, 0);
-    }
-
-    /* ── Voice rows + cells ── */
-    for (int v = 0; v < LOOPER_VOICES; v++) {
-        bool is_sel = (v == looper_get_cur_voice());
-
-        /* Name label */
-        if (s_name_lbls[v]) {
-            lv_label_set_text(s_name_lbls[v], looper_drum_names[v]);
-            lv_obj_set_style_text_color(s_name_lbls[v],
-                is_sel ? lv_color_hex(C_NAME_SEL) : lv_color_hex(C_NAME_NORM), 0);
-        }
-
-        /* Row bg */
-        if (s_rows[v]) {
-            lv_color_t bg = is_sel ? lv_color_hex(C_ROW_SEL)
-                          : (v & 1) ? lv_color_hex(C_EMPTY_ODD)
-                                    : lv_color_hex(C_EMPTY_EVEN);
-            lv_obj_set_style_bg_color(s_rows[v], bg, 0);
-        }
-
-        /* 16 step cells */
-        for (int c = 0; c < 16; c++) {
-            if (!s_cells[v][c]) continue;
-            bool on = (looper_get_step((uint8_t)c) & (1U << v)) != 0;
-            bool is_cur = (c == cur_step);
-
-            lv_color_t bg;
-            if (on && is_cur)       bg = lv_color_hex(C_CUR_ACTIVE);
-            else if (on)            bg = lv_color_hex(C_ACTIVE);
-            else if (is_cur)        bg = lv_color_hex(C_CURRENT_BG);
-            else if (is_sel)        bg = lv_color_hex(C_ROW_SEL);
-            else if (v & 1)         bg = lv_color_hex(C_EMPTY_ODD);
-            else                    bg = lv_color_hex(C_EMPTY_EVEN);
-
-            cell_set_color(s_cells[v][c], bg);
+        static looper_mode_t lm = 0xFF; static uint8_t ls = 0xFF; static uint16_t lb = 0;
+        uint16_t bpm = looper_get_bpm();
+        if (mode != lm || cur_step != ls || bpm != lb) {
+            lm = mode; ls = cur_step; lb = bpm;
+            const char *ms = (mode == LOOPER_MODE_PLAY) ? "PLAY" : "PAUSE";
+            char buf[64]; snprintf(buf, sizeof(buf), "[%s]  Step:%d/16  %d BPM", ms, cur_step+1, bpm);
+            lv_label_set_text(s_title, buf);
+            lv_obj_set_style_text_color(s_title, lv_color_hex((mode == LOOPER_MODE_PLAY)?0x00FF44:0xFF3333), 0);
         }
     }
+
+    /* Voice rows (only on voice change) */
+    if (cur_voice != s_prev_voice) {
+        for (int v = 0; v < LOOPER_VOICES; v++) {
+            if (s_name_lbls[v]) {
+                lv_label_set_text(s_name_lbls[v], looper_drum_names[v]);
+                lv_obj_set_style_text_color(s_name_lbls[v],
+                    lv_color_hex((v==cur_voice)?0xFFDD44:0xCCCCCC), 0);
+            }
+            if (s_rows[v]) lv_obj_set_style_bg_color(s_rows[v],
+                lv_color_hex((v==cur_voice)?0x283038:((v&1)?0x141820:0x1A1E28)), 0);
+        }
+        s_prev_voice = cur_voice;
+    }
+
+    /* Incremental columns — only 2 changed columns, not all 112 cells */
+    if (cur_step != s_prev_step) {
+        update_column(s_prev_step, cur_step, cur_voice);
+        s_prev_step = cur_step;
+    }
+    update_column(cur_step, cur_step, cur_voice);
+
+    s_lock_us += (uint32_t)(esp_timer_get_time() - t_start);
+    s_render_count++;
 
     lvgl_port_unlock();
 
-    /* Sync LEDs to screen state */
+    /* Wake LVGL task immediately — it sleeps up to 500ms when idle.
+     * Without this, dirty cells wait until the next periodic wake. */
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+
     extern void led_refresh(void);
     led_refresh();
 }

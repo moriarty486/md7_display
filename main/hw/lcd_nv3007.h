@@ -18,7 +18,9 @@ extern "C" {
 #define LCD_HOST      SPI2_HOST
 #define LCD_H_RES     428
 #define LCD_V_RES     142
-#define LCD_SPI_CLK_HZ (10 * 1000 * 1000)
+#define LCD_SPI_CLK_HZ (40 * 1000 * 1000)  /* 40 MHz — NV3007 max safe */
+#define DRAW_BUF_LINES 71                   /* half-screen lines per buffer */
+#define DRAW_BUF_SIZE  (LCD_H_RES * DRAW_BUF_LINES * sizeof(uint16_t))  /* ~60 KB */
 
 /* ── SPI device handle (needed by LVGL flush cb) ── */
 extern spi_device_handle_t lcd_spi_dev;

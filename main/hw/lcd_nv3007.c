@@ -8,12 +8,72 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include <string.h>
 #include <assert.h>
+#include <stdlib.h>
 
 static const char *TAG = "LCD_NV3007";
 
 spi_device_handle_t lcd_spi_dev;
+
+/* ── DMA flush task (Core 0) ────────────────────────────────────
+ * LVGL renders on Core 1, signals this task via queue.
+ * This task queues the DMA transfer and calls lv_display_flush_ready()
+ * when complete — non-blocking from LVGL's perspective.          */
+
+typedef struct {
+    lv_display_t *disp;
+    lv_area_t     area;
+    uint8_t      *px_map;
+    size_t        len;
+} flush_req_t;
+
+static QueueHandle_t s_flush_queue = NULL;
+static volatile int   s_dma_chunks_pending = 0;
+static lv_display_t  *s_flush_disp = NULL;
+
+/* Post-DMA callback — ISR context! No logs, no locks. */
+static void IRAM_ATTR dma_post_cb(spi_transaction_t *t)
+{
+    (void)t;
+    if (s_dma_chunks_pending > 0) {
+        if (__sync_sub_and_fetch(&s_dma_chunks_pending, 1) == 0) {
+            lv_display_flush_ready(s_flush_disp);
+            s_flush_disp = NULL;
+        }
+    }
+}
+
+static void flush_task(void *arg)
+{
+    (void)arg;
+    flush_req_t req;
+    while (xQueueReceive(s_flush_queue, &req, portMAX_DELAY) == pdTRUE) {
+        /* my_flush_cb already sent 0x2A/0x2B/0x2C commands via polling.
+         * We just need to DMA the pixel data. */
+        #define CHUNK 32768
+        size_t rem = req.len;
+        uint8_t *ptr = req.px_map;
+        uint8_t chunks = (uint8_t)((rem + CHUNK - 1) / CHUNK);
+        s_flush_disp = req.disp;
+        s_dma_chunks_pending = (int)chunks;
+
+        spi_transaction_t *trans = calloc(chunks, sizeof(spi_transaction_t));
+        assert(trans);
+        for (uint8_t i = 0; i < chunks; i++) {
+            size_t sz = (rem > CHUNK) ? CHUNK : rem;
+            trans[i].length = sz * 8;
+            trans[i].tx_buffer = ptr;
+            trans[i].user = (void*)1;  /* DC=1 */
+            spi_device_queue_trans(lcd_spi_dev, &trans[i], 0);
+            ptr += sz; rem -= sz;
+        }
+        free(trans);
+        #undef CHUNK
+    }
+    vTaskDelete(NULL);
+}
 
 /* ── Power supply ──────────────────────────────── */
 
@@ -99,10 +159,16 @@ void lcd_spi_init(void) {
         .spics_io_num = PIN_LCD_CS,
         .queue_size = 7,
         .pre_cb = spi_pre_transfer_cb,
+        .post_cb = dma_post_cb,
     };
     ESP_ERROR_CHECK(spi_bus_add_device(LCD_HOST, &dev_cfg, &lcd_spi_dev));
 
-    ESP_LOGI(TAG, "SPI initialised at %d MHz", (int)(LCD_SPI_CLK_HZ / 1000000));
+    /* Spawn flush task on Core 0 */
+    s_flush_queue = xQueueCreate(16, sizeof(flush_req_t));
+    xTaskCreatePinnedToCore(flush_task, "lcd_flush", 4096, NULL, 6,
+                            NULL, 0);
+
+    ESP_LOGI(TAG, "SPI initialised at %d MHz + DMA flush on core 0", (int)(LCD_SPI_CLK_HZ / 1000000));
 }
 
 /* ================================================================ */
@@ -165,41 +231,46 @@ void nv3007_send_cmd(lv_display_t *disp, const uint8_t *cmd,
 }
 
 /**
- * Send pixel data to the NV3007 (DMA transfer, non-blocking).
- * Must call lv_display_flush_ready() when the transfer finishes.
+ * Send pixel data via flush task (non-blocking, ~µs).
+ * LVGL calls this from Core 1; the command byte + column/page setup
+ * have already been sent by nv3007_send_cmd in my_flush_cb.
+ * Pixel data is deferred to Core 0's flush task + DMA.
+ * DMA completion → dma_post_cb → lv_display_flush_ready().
  */
 void nv3007_send_color(lv_display_t *disp, const uint8_t *cmd,
                               size_t cmd_size, uint8_t *param,
-                              size_t param_size) {
-    esp_err_t ret;
-    spi_transaction_t t;
-
-    /* --- send command (RAMWR 0x2C) with DC=0 --- */
-    memset(&t, 0, sizeof(t));
-    t.length = cmd_size * 8;
+                              size_t param_size)
+{
+    /* Send command byte (RAMWR 0x2C) via polling — 1 byte, ~1µs */
+    spi_transaction_t t = {0};
+    t.length = (int)cmd_size * 8;
     t.tx_buffer = cmd;
     t.user = (void *)0;
-    ret = spi_device_polling_transmit(lcd_spi_dev, &t);
-    assert(ret == ESP_OK);
+    spi_device_polling_transmit(lcd_spi_dev, &t);
 
-    /* --- send pixel data with DC=1, chunked to stay within SPI DMA limits --- */
-#define SPI_MAX_CHUNK 32768 /* 32 KB per transaction */
-    size_t remaining = param_size;
-    uint8_t *ptr = param;
-    while (remaining > 0) {
-        size_t chunk = remaining > SPI_MAX_CHUNK ? SPI_MAX_CHUNK : remaining;
-        memset(&t, 0, sizeof(t));
-        t.length = chunk * 8;
-        t.tx_buffer = ptr;
-        t.user = (void *)1;
-        ret = spi_device_polling_transmit(lcd_spi_dev, &t);
-        assert(ret == ESP_OK);
-        ptr += chunk;
-        remaining -= chunk;
+    if (param_size == 0) {
+        lv_display_flush_ready(disp);
+        return;
     }
 
-    /* Tell LVGL the flush is complete */
-    lv_display_flush_ready(disp);
+    /* Push pixel data to flush task on Core 0 — returns immediately.
+     * The area info was already sent to the LCD via nv3007_send_cmd. */
+    flush_req_t req = { .disp = disp, .px_map = param, .len = param_size, .area = {0} };
+    if (!xQueueSend(s_flush_queue, &req, 0)) {
+        ESP_LOGW(TAG, "Flush queue full — flushing inline");
+        /* Fallback: do a blocking flush if the queue is backed up */
+        #define CHUNK 32768
+        size_t rem = param_size;
+        uint8_t *ptr = param;
+        while (rem > 0) {
+            size_t sz = (rem > CHUNK) ? CHUNK : rem;
+            spi_transaction_t dt = { .length = sz * 8, .tx_buffer = ptr, .user = (void*)1 };
+            spi_device_polling_transmit(lcd_spi_dev, &dt);
+            ptr += sz; rem -= sz;
+        }
+        #undef CHUNK
+        lv_display_flush_ready(disp);
+    }
 }
 
 /* ================================================================ */

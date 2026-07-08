@@ -470,21 +470,6 @@ static void fn_key_poll(void) {
                         if (s_fp_engine_label)
                             lv_label_set_text(s_fp_engine_label,
                                               sfx_get_patch_name(sfx_get_current_fx()));
-                        lv_timer_handler();
-                        lvgl_port_unlock();
-                    }
-                    synthesizer_app_set_mode(s_sfx_prev_mode);
-                } else {
-                    /* Enter SFX browser — save current mode for restore */
-                    s_sfx_prev_mode = s_current_mode;
-                    sfx_mode_enter();
-                    /* Show SFX page on top of everything */
-                    if (lvgl_port_lock(0)) {
-                        if (s_page_objs[PAGE_SFX]) {
-                            lv_obj_remove_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
-                            lv_obj_move_foreground(s_page_objs[PAGE_SFX]);
-                        }
-                        lv_timer_handler();
                         lvgl_port_unlock();
                     }
                     /* Update UI with current FX */
@@ -548,7 +533,6 @@ static void update_mode_label(void) {
     }
     lv_obj_set_style_text_color(s_mode_label, color, 0);
 
-    lv_timer_handler();
     lvgl_port_unlock();
 }
 
@@ -977,7 +961,6 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
         if (s_page_objs[page] != NULL) {
             lv_obj_remove_flag(s_page_objs[page], LV_OBJ_FLAG_HIDDEN);
         }
-        lv_timer_handler();
         lvgl_port_unlock();
     }
 }
@@ -1002,43 +985,41 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "Initialising SPI bus @ %d Hz", LCD_SPI_CLK_HZ);
     lcd_spi_init();
 
-    /* 4. LVGL port — spawns dedicated LVGL task */
+    /* 4. LVGL port — Core 1 renders, Core 0 flushes via DMA */
     ESP_LOGI(TAG, "Initialising LVGL port");
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
-    port_cfg.task_priority = 3;    /* below octave_poll(4) — keyboard first */
-    port_cfg.task_stack = 16384;   /* increased for figma2lvgl nested widgets */
+    port_cfg.task_priority = 7;
+    port_cfg.task_stack     = 16384;
+    port_cfg.task_affinity  = 1;   /* LVGL on Core 1 — isolated from UI/main on Core 0 */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
-    ESP_LOGI(TAG, "Creating LVGL display (428x142 landscape, 180° rotated)");
+    ESP_LOGI(TAG, "Creating LVGL display (428x142, dual-buffer, PARTIAL, 40MHz DMA)");
 
     if (lvgl_port_lock(0)) {
-        /* Run vendor init first */
-        ESP_LOGI(TAG, "Running vendor init sequence");
         lcd_raw_init();
+        lcd_cmd(0x36); lcd_data(0xA0);
 
-        /* MADCTL 0xA0 (MV+MY) for landscape rotated 180° from 0x60.
-         * 0x60 = MV+MX (original), 0xA0 = V+MY (flipped both axes). */
-        lcd_cmd(0x36);
-        lcd_data(0xA0);
-
-        /* Create bare LVGL display — no MIPI driver event callbacks,
-         * so set_rotation only does software pixel reorder, not MADCTL. */
         lv_display_t *disp = lv_display_create(LCD_H_RES, LCD_V_RES);
-
         lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
 
-        /* Full-screen buffer for software rotation */
-        size_t buf_size = LCD_H_RES * LCD_V_RES * sizeof(uint16_t);
-        void *buf1 =
-            heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-        assert(buf1 != NULL);
-        lv_display_set_buffers(disp, buf1, NULL, buf_size,
-                               LV_DISPLAY_RENDER_MODE_FULL);
-
-        /* Custom flush callback with gap offset baked in */
+        /* Dual full-screen buffers — both in internal SRAM (DMA-capable).
+         * 2 × 121 KB = 242 KB. If SRAM is full, fall back to single buffer. */
+        size_t buf_size = DRAW_BUF_SIZE;
+        void *buf1 = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        void *buf2 = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (buf1 && buf2) {
+            ESP_LOGI(TAG, "Dual buffers: 2×%u KB in internal SRAM", (unsigned)(buf_size / 1024));
+            lv_display_set_buffers(disp, buf1, buf2, buf_size,
+                                   LV_DISPLAY_RENDER_MODE_PARTIAL);
+        } else {
+            if (buf2) free(buf2);
+            if (!buf1) buf1 = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+            assert(buf1);
+            ESP_LOGW(TAG, "Single buffer: 1×%u KB (SRAM full, no double-buffer)", (unsigned)(buf_size / 1024));
+            lv_display_set_buffers(disp, buf1, NULL, buf_size,
+                                   LV_DISPLAY_RENDER_MODE_PARTIAL);
+        }
         lv_display_set_flush_cb(disp, my_flush_cb);
-
-        /* Software-only 180° rotation — MADCTL stays at 0xA0 */
         lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
 
         create_ui(disp);
