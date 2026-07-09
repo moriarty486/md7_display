@@ -961,13 +961,12 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
         if (s_page_objs[page] != NULL) {
             lv_obj_remove_flag(s_page_objs[page], LV_OBJ_FLAG_HIDDEN);
         }
+        lv_timer_handler();
         lvgl_port_unlock();
     }
 }
 
 void synthesizer_app_run(void) {
-    /* LVGL runs in its own task spawned by lvgl_port_init() */
-    ESP_LOGI(TAG, "synthesizer_app_run (no-op, LVGL task handles UI)");
 }
 
 esp_err_t synthesizer_app_init(void) {

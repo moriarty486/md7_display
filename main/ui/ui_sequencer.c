@@ -10,18 +10,12 @@
 #include "modes/mode_looper.h"
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
-#include "esp_log.h"
-#include "esp_timer.h"
 #include <stdio.h>
 #include <stdbool.h>
-
-static const char *TAG = "SEQ_UI";
 
 static volatile bool s_refresh_requested = false;
 static uint8_t s_prev_step = 0xFF;
 static uint8_t s_prev_voice = 0xFF;
-static uint32_t s_cell_us = 0, s_lock_us = 0, s_flush_us = 0;
-static uint32_t s_render_count = 0;
 
 void sequencer_request_refresh(void) { s_refresh_requested = true; }
 
@@ -32,14 +26,7 @@ void sequencer_process_deferred(void)
         s_refresh_requested = false;
         return;
     }
-    /* Blocking wait — LVGL holds the mutex for ~10-20ms during render+DMA.
-     * 100ms timeout is safe and avoids the 10ms inter-retry gap. */
-    int64_t t0 = esp_timer_get_time();
-    if (!lvgl_port_lock(pdMS_TO_TICKS(100))) {
-        s_flush_us += (uint32_t)(esp_timer_get_time() - t0);
-        return;  /* give up this cycle, retry next tick */
-    }
-    s_flush_us += (uint32_t)(esp_timer_get_time() - t0);
+    /* ── Refresh timer callback — runs from LVGL timer (Core 1) ── */
     s_refresh_requested = false;
     sequencer_page_refresh();
 }
@@ -174,19 +161,18 @@ static int cell_color_hex(int v, int c, uint8_t cur_step, uint8_t cur_voice)
 static void update_column(int col, uint8_t cur_step, uint8_t cur_voice)
 {
     if (col >= 16) return;
-    int64_t t0 = esp_timer_get_time();
     for (int v = 0; v < LOOPER_VOICES; v++) {
         cell_set_color(v, col, (uint32_t)cell_color_hex(v, col, cur_step, cur_voice));
         lv_obj_invalidate(s_cells[v][col]);
     }
-    uint32_t total_us = (uint32_t)(esp_timer_get_time() - t0);
-    s_cell_us += total_us;
-    ESP_LOGI(TAG, "col %d: %uus (%u/cell)", col, (unsigned)total_us, (unsigned)(total_us / LOOPER_VOICES));
 }
 
 void sequencer_page_refresh(void)
 {
-    int64_t t_start = esp_timer_get_time();
+    /* Try-lock: if LVGL is busy rendering, skip this refresh — retry next tick.
+     * All callers (timer, button dispatch, mode switch, note handlers) are safe. */
+    if (!lvgl_port_lock(0)) return;
+
     uint8_t cur_step  = looper_get_cur_step();
     uint8_t cur_voice = looper_get_cur_voice();
     looper_mode_t mode = looper_get_mode();
@@ -224,9 +210,6 @@ void sequencer_page_refresh(void)
         s_prev_step = cur_step;
     }
     update_column(cur_step, cur_step, cur_voice);
-
-    s_lock_us += (uint32_t)(esp_timer_get_time() - t_start);
-    s_render_count++;
 
     lvgl_port_unlock();
 

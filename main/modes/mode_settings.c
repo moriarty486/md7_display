@@ -143,7 +143,7 @@ void settings_refresh_ui(void)
                 lv_color_hex(0xAAAAAA), 0);
         }
     }
-    lv_timer_handler();
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
 }
 
