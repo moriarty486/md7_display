@@ -71,6 +71,15 @@ static void flush_task(void *arg)
         }
         free(trans);
         #undef CHUNK
+
+        /* Wait for ALL DMA chunks of THIS request to finish before
+         * fetching the next one.  Without this, the next request
+         * overwrites s_flush_disp / s_dma_chunks_pending while DMA
+         * is still in flight → lv_display_flush_ready() called for
+         * the wrong buffer → corrupted first-frame pixels.
+         * The ISR (dma_post_cb) decrements the counter; this spins
+         * only ~50-100 µs per chunk at 40 MHz.                     */
+        while (s_dma_chunks_pending > 0) { /* spin */ }
     }
     vTaskDelete(NULL);
 }
