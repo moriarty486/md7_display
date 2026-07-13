@@ -964,6 +964,11 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
         lv_timer_handler();
         lvgl_port_unlock();
     }
+
+    /* Force a full grid repaint when entering the sequencer page */
+    if (page == PAGE_LOOPER) {
+        sequencer_page_enter();
+    }
 }
 
 void synthesizer_app_run(void) {

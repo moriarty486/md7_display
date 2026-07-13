@@ -15,6 +15,9 @@ void sequencer_page_create(lv_obj_t *parent);
 /** Refresh the sequencer display with current pattern state. */
 void sequencer_page_refresh(void);
 
+/** Called when the sequencer page is shown — forces a full grid repaint. */
+void sequencer_page_enter(void);
+
 /** Request a deferred refresh (safe from any task/stack). */
 void sequencer_request_refresh(void);
 

@@ -121,10 +121,14 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 
     bool changed = false;
 
-    /* M1 = step, M0 = beat — cascade handled by Board B */
+    /* M1 = step, M0 = beat — cascade handled by Board B.
+     * During PLAY mode the step is driven by Board C beat pulses —
+     * do NOT overwrite s_cur_step from motor feedback (avoids feedback loop). */
     if (m1_notch != s_last_m1) {
         s_last_m1  = m1_notch;
-        s_cur_step = 15 - m1_notch;  /* clockwise → ascending */
+        if (!s_playing) {
+            s_cur_step = 15 - m1_notch;  /* clockwise → ascending */
+        }
         changed = true;
     }
     if (m0_notch != s_last_m0) {
@@ -132,8 +136,8 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
     }
 
     if (changed) {
-        ESP_LOGI(TAG, "Step %d (beat %d) [m0=%d m1=%d]", s_cur_step, s_cur_step % 4,
-                 m0_notch, m1_notch);
+        ESP_LOGI(TAG, "Step %d (beat %d) [m0=%d m1=%d]%s", s_cur_step, s_cur_step % 4,
+                 m0_notch, m1_notch, s_playing ? " beat-sync" : "");
         if (!s_playing) {
             jog_fire_step(s_cur_step);
         }

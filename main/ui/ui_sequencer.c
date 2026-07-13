@@ -190,26 +190,35 @@ void sequencer_page_refresh(void)
         }
     }
 
-    /* Voice rows (only on voice change) */
+    /* Voice rows — update all on entry (s_prev_voice == 0xFF) or on voice change */
     if (cur_voice != s_prev_voice) {
         for (int v = 0; v < LOOPER_VOICES; v++) {
             if (s_name_lbls[v]) {
                 lv_label_set_text(s_name_lbls[v], looper_drum_names[v]);
                 lv_obj_set_style_text_color(s_name_lbls[v],
-                    lv_color_hex((v==cur_voice)?0xFFDD44:0xCCCCCC), 0);
+                    lv_color_hex((v==cur_voice)?C_NAME_SEL:C_NAME_NORM), 0);
             }
             if (s_rows[v]) lv_obj_set_style_bg_color(s_rows[v],
-                lv_color_hex((v==cur_voice)?0x283038:((v&1)?0x141820:0x1A1E28)), 0);
+                lv_color_hex((v==cur_voice)?C_ROW_SEL:((v&1)?C_EMPTY_ODD:C_EMPTY_EVEN)), 0);
         }
         s_prev_voice = cur_voice;
     }
 
-    /* Incremental columns — only 2 changed columns, not all 112 cells */
-    if (cur_step != s_prev_step) {
-        update_column(s_prev_step, cur_step, cur_voice);
+    /* Columns — full paint on first call (s_prev_step == 0xFF), incremental otherwise */
+    if (s_prev_step == 0xFF) {
+        /* First paint: colour all 16 columns with current pattern state */
+        for (int c = 0; c < 16; c++) {
+            update_column(c, cur_step, cur_voice);
+        }
         s_prev_step = cur_step;
+    } else {
+        /* Incremental — only 2 changed columns, not all 112 cells */
+        if (cur_step != s_prev_step) {
+            update_column(s_prev_step, cur_step, cur_voice);
+            s_prev_step = cur_step;
+        }
+        update_column(cur_step, cur_step, cur_voice);
     }
-    update_column(cur_step, cur_step, cur_voice);
 
     lvgl_port_unlock();
 
@@ -219,4 +228,13 @@ void sequencer_page_refresh(void)
 
     extern void led_refresh(void);
     led_refresh();
+}
+
+/* ── Called when the sequencer page is shown — forces a full grid repaint ── */
+void sequencer_page_enter(void)
+{
+    /* Reset sentinels so next refresh paints everything from scratch */
+    s_prev_step  = 0xFF;
+    s_prev_voice = 0xFF;
+    sequencer_page_refresh();
 }
