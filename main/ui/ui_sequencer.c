@@ -38,6 +38,7 @@ void sequencer_process_deferred(void)
 #define GRID_Y0  14
 
 static lv_obj_t *s_title       = NULL;
+static lv_obj_t *s_title_right = NULL;  /* fixed "Drum Looper" label */
 static lv_obj_t *s_rows[LOOPER_VOICES]     = {NULL};
 static lv_obj_t *s_name_lbls[LOOPER_VOICES] = {NULL};
 static lv_obj_t *s_cells[LOOPER_VOICES][16] = {{NULL}};
@@ -122,6 +123,12 @@ void sequencer_page_create(lv_obj_t *parent)
     lv_label_set_text(s_title, "[PAUSE]  Step:1/16  120 BPM");
     lv_obj_set_style_text_color(s_title, lv_color_hex(0xCCCCCC), 0);
     lv_obj_set_pos(s_title, 1, -3);
+
+    s_title_right = lv_label_create(parent);
+    lv_label_set_text(s_title_right, "Drum Looper");
+    lv_obj_set_style_text_color(s_title_right, lv_color_hex(C_NAME_NORM), 0);
+    lv_obj_set_style_text_font(s_title_right, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_title_right, 315, -3);
 
     for (int v = 0; v < LOOPER_VOICES; v++) {
         lv_coord_t y = (lv_coord_t)(GRID_Y0 + v * ROW_H);

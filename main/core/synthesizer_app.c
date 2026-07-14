@@ -109,7 +109,7 @@ static synthesizer_page_t s_current_page = PAGE_MAIN;
 /* ── Fn key state for mode switching ───────────── */
 static bool     s_fn_long_press_pending = false;
 static uint32_t s_fn_press_start_ms     = 0;
-#define FN_LONG_PRESS_MS   800   /* hold duration for settings toggle */
+#define FN_LONG_PRESS_MS   400   /* hold duration for settings toggle */
 #define FN_COOLDOWN_MS     300   /* debounce after mode switch */
 static uint32_t s_mode_switch_cooldown_ms = 0;
 
@@ -635,6 +635,9 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         tbl = apply_motor_table(mode);
     }
 
+    /* ── Update mode label instantly (before blocking motor ops) ── */
+    update_mode_label();
+
     /* ── Mode-specific init ────────────────────── */
     switch (mode) {
     case SYNTH_MODE_FREE_PLAY:
@@ -673,14 +676,14 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
                  tbl ? tbl->m[0].detents : 0, tbl ? tbl->m[1].detents : 0);
         break;
     case SYNTH_MODE_LOOPER:
+        /* Show page FIRST — user sees UI instantly while motor setup runs */
+        synthesizer_app_show_page(PAGE_LOOPER);
+        sequencer_page_refresh();
         piano_keyboard_set_bitmask_sender(NULL);
         if (exiting_settings) {
-            /* Coming from Settings — need to set up looper-specific motors */
             apply_motor_table(mode);
         }
         looper_mode_enter();
-        synthesizer_app_show_page(PAGE_LOOPER);
-        sequencer_page_refresh();
         break;
     case SYNTH_MODE_BEAT:
         synthesizer_app_show_page(PAGE_MAIN);
@@ -690,6 +693,9 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         sampler_mode_enter();
         break;
     case SYNTH_MODE_SETTINGS:
+        /* Show page FIRST so user sees the settings UI while motors snap */
+        synthesizer_app_show_page(PAGE_SETTINGS);
+        settings_refresh_ui();
         settings_mode_enter();
         piano_keyboard_set_bitmask_sender(NULL);
         synth_state_set_mute(&s_synth_state, true);
@@ -697,14 +703,10 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         motor_comm_snap_to_zero(0x03);  /* both motors */
         vTaskDelay(pdMS_TO_TICKS(1000));
         apply_motor_table(mode);
-        synthesizer_app_show_page(PAGE_SETTINGS);
-        settings_refresh_ui();
         break;
     default:
         break;
     }
-
-    update_mode_label();
 
     /* Persist current mode to NVS */
     nvs_handle_t nvs_h;
@@ -733,7 +735,7 @@ static void fn_key_state_update(bool pressed) {
         if (!s_fn_long_press_pending) {
             s_fn_press_start_ms = now_ms;
             s_fn_long_press_pending = true;
-            ESP_LOGI(TAG, "Fn key DOWN — waiting %d ms for long-press",
+            ESP_LOGI(TAG, "Fn key DOWN — hold %dms for Settings",
                      FN_LONG_PRESS_MS);
         }
     } else {
@@ -951,7 +953,9 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
     if (page >= PAGE_COUNT) return;
     s_current_page = page;
 
-    /* Hide all pages, show selected one */
+    /* Hide all pages, show selected one.
+     * Flags are picked up by LVGL on its next render tick — no need to
+     * call lv_timer_handler() here (blocks caller waiting for DMA flush). */
     if (lvgl_port_lock(0)) {
         for (int i = 0; i < PAGE_COUNT; i++) {
             if (s_page_objs[i] != NULL) {
@@ -961,7 +965,9 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
         if (s_page_objs[page] != NULL) {
             lv_obj_remove_flag(s_page_objs[page], LV_OBJ_FLAG_HIDDEN);
         }
-        lv_timer_handler();
+        /* Wake LVGL task so the page renders on the next tick — replaces
+         * the removed lv_timer_handler() which blocked the caller. */
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
     }
 
