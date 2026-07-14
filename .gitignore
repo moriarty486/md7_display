@@ -60,3 +60,4 @@ coverage/
 .clangd/
 compile_commands.json
 /build
+.esp_toolbar_cmd.sh
