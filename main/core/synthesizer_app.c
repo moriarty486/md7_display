@@ -475,6 +475,20 @@ static void fn_key_poll(void) {
                     /* Update UI with current FX */
                     sfx_page_update(sfx_get_current_fx(),
                                     sfx_get_patch_name(sfx_get_current_fx()));
+                } else {
+                    /* Enter SFX browser (from Free Play / Chord / etc.) */
+                    s_sfx_prev_mode = s_current_mode;
+                    sfx_mode_enter();
+                    /* Hide main page, show SFX page */
+                    if (lvgl_port_lock(0)) {
+                        if (s_page_objs[PAGE_MAIN])
+                            lv_obj_add_flag(s_page_objs[PAGE_MAIN], LV_OBJ_FLAG_HIDDEN);
+                        if (s_page_objs[PAGE_SFX])
+                            lv_obj_remove_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
+                        lvgl_port_unlock();
+                    }
+                    sfx_page_update(sfx_get_current_fx(),
+                                    sfx_get_patch_name(sfx_get_current_fx()));
                 }
             }
         }
