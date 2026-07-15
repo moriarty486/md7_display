@@ -11,6 +11,7 @@
 #include "ui/ui_sequencer.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include <string.h>
 
 static const char *TAG = "LOOPER";
@@ -44,9 +45,12 @@ static int s_last_m1 = -1;
 
 /* ── Transport ─────────────────────────────── */
 static uint16_t s_bpm = 120;
+static int64_t  s_play_next_tick_us = 0;
+static uint32_t s_step_interval_us  = 0;
 
 /* ── Forward ────────────────────────────────── */
 static void jog_fire_step(uint8_t step);
+static void looper_sync_clock(void);
 static void schedule_full_pattern(void);
 static void clear_sequencer(void);
 
@@ -245,20 +249,43 @@ void looper_handle_aux3(void)
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
     } else if (s_mode == LOOPER_MODE_PAUSE) {
-        /* Sequencer runs for beat pulses only (moves M1).
-         * M1/jog handles all audio — single source of truth. */
+        /* Nudge-based PLAY: Board B gently pushes M1 CCW at BPM rate.
+         * M1 moves → notes fire.  User grabs → nudge too weak → M1 stops → silence.
+         * User lets go → next nudge succeeds → M1 advances one step naturally. */
         sound_comm_drums_on();
         sound_comm_set_bpm(s_bpm);
-        /* Send pattern length to Board C without scheduling audible notes.
-         * A single silent schedule at step 0 with drum_note=0 sets pattern_len=16. */
-        sound_comm_schedule_drum(0, LOOPER_STEPS, 0, 0, 0);
-        sound_comm_sequencer_run(true);
+        looper_sync_clock();
         s_mode      = LOOPER_MODE_PLAY;
+        s_playing   = true;
         s_playing   = true;
     }
     /* EDIT mode: AUX3 does nothing */
     ESP_LOGI(TAG, "AUX3 → %s", s_playing ? "PLAY" : "PAUSE");
-    sequencer_page_refresh();   /* immediate — dispatch task has 8K stack */
+    sequencer_page_refresh();
+}
+
+/* ── Local nudge clock — call from poll loop ── */
+void looper_play_tick(void)
+{
+    if (!s_playing || s_step_interval_us == 0) return;
+
+    int64_t now = esp_timer_get_time();
+    if (now >= s_play_next_tick_us) {
+        s_play_next_tick_us += s_step_interval_us;
+        if (s_play_next_tick_us <= now) {
+            s_play_next_tick_us = now + s_step_interval_us;
+        }
+        /* Send nudge to Board B — M1 either moves (sound) or doesn't (silence) */
+        motor_comm_send_beat_pulse(0, 35);
+        sequencer_request_refresh();
+    }
+}
+
+static void looper_sync_clock(void)
+{
+    if (!s_playing) return;
+    s_step_interval_us = 60000000UL / (uint32_t)s_bpm / LOOPER_STEPS;
+    s_play_next_tick_us = esp_timer_get_time() + s_step_interval_us;
 }
 
 /* ── BPM cycle ──────────────────────────────── */
@@ -275,6 +302,7 @@ void looper_cycle_bpm(void)
         }
     }
     sound_comm_set_bpm(s_bpm);
+    looper_sync_clock();
     ESP_LOGI(TAG, "BPM → %d", s_bpm);
     sequencer_page_refresh();
 }

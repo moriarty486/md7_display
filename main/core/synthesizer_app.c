@@ -865,6 +865,9 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Deferred sequencer UI refresh (avoids LVGL calls from RX task) ── */
         sequencer_process_deferred();
 
+        /* ── Looper nudge clock (sends CCW nudge at BPM rate during PLAY) ── */
+        looper_play_tick();
+
         /* ── M0 cycling timer (Free Play only, runs at poll rate) ── */
         if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
             freeplay_cycle_tick();
