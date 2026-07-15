@@ -121,14 +121,13 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 
     bool changed = false;
 
-    /* M1 = step, M0 = beat — cascade handled by Board B.
-     * During PLAY mode the step is driven by Board C beat pulses —
-     * do NOT overwrite s_cur_step from motor feedback (avoids feedback loop). */
+    /* M1 is the step authority in all modes.
+     * PAUSE/EDIT: M1 drives both step and audio via jog_fire_step().
+     * PLAY: Board C sequencer handles audio; M1 drives UI + scrub. */
     if (m1_notch != s_last_m1) {
         s_last_m1  = m1_notch;
-        if (!s_playing) {
-            s_cur_step = 15 - m1_notch;  /* clockwise → ascending */
-        }
+        s_cur_step = 15 - m1_notch;
+        jog_fire_step(s_cur_step);
         changed = true;
     }
     if (m0_notch != s_last_m0) {
@@ -241,15 +240,19 @@ void looper_handle_aux3(void)
 {
     ESP_LOGI(TAG, "AUX3 entry: s_mode=%d s_playing=%d", (int)s_mode, (int)s_playing);
     if (s_mode == LOOPER_MODE_PLAY) {
-        sound_comm_sequencer_run(false);   /* zY0 — actually stops now! */
-        sound_comm_drums_off();            /* silence ringing notes */
+        sound_comm_sequencer_run(false);
+        sound_comm_drums_off();
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
     } else if (s_mode == LOOPER_MODE_PAUSE) {
+        /* Sequencer runs for beat pulses only (moves M1).
+         * M1/jog handles all audio — single source of truth. */
         sound_comm_drums_on();
-        schedule_full_pattern();
         sound_comm_set_bpm(s_bpm);
-        sound_comm_sequencer_run(true);    /* zY1 */
+        /* Send pattern length to Board C without scheduling audible notes.
+         * A single silent schedule at step 0 with drum_note=0 sets pattern_len=16. */
+        sound_comm_schedule_drum(0, LOOPER_STEPS, 0, 0, 0);
+        sound_comm_sequencer_run(true);
         s_mode      = LOOPER_MODE_PLAY;
         s_playing   = true;
     }
@@ -307,12 +310,13 @@ void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
 {
     if (s_mode != LOOPER_MODE_PLAY) return;
     if (step >= LOOPER_STEPS) step = LOOPER_STEPS - 1;
-    s_cur_step = step;
 
-    /* Haptic: stronger on downbeats */
+    /* M1 is the step authority — beat only moves the motor.
+     * s_cur_step follows M1 via looper_update_notches(). */
+
+    /* Forward beat to Board B so M1 tracks */
     uint8_t vel = (step % 4 == 0) ? 100 : 40;
     motor_comm_send_beat_pulse(step, vel);
 
-    /* Deferred refresh — beat handler runs in sound_rx (4K stack), LVGL needs 8K+ */
     sequencer_request_refresh();
 }

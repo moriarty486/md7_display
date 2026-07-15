@@ -117,7 +117,6 @@ static uint32_t s_mode_switch_cooldown_ms = 0;
 static void create_ui(lv_display_t *disp);
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data);
 static void bat_level_handler(int mv, int percent, void *user_data);
-static void i2c_status_update_task(void *pvParameters);
 static void synth_octave_poll_task(void *pvParameters);
 
 /* Phase 0.3 forward declarations */
@@ -810,29 +809,6 @@ static void bat_level_handler(int mv, int percent, void *user_data) {
 }
 
 /* ================================================================ */
-/*  I²C connection status UI update task                            */
-/* ================================================================ */
-static void i2c_status_update_task(void *pvParameters) {
-    (void)pvParameters;
-    ESP_LOGI(TAG, "I2C status UI update task started");
-
-    for (;;) {
-        i2c_connection_status_t status;
-        i2c_connection_monitor_get_status(&status);
-
-        bool motor_ok = (status.motor_board == BOARD_STATUS_CONNECTED);
-        bool audio_ok = (status.audio_board == BOARD_STATUS_CONNECTED);
-
-        if (s_status_bar != NULL && lvgl_port_lock(0)) {
-            ui_status_bar_update_i2c(s_status_bar, motor_ok, audio_ok);
-            lvgl_port_unlock();
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(500));
-    }
-}
-
-/* ================================================================ */
 /*  LED strip refresh — called by key handler + octave poll         */
 /*  LEDs 0‑11: per-key colour (locked at press-time octave)         */
 /*  LEDs 12‑13: always show current octave (for new keys)           */
@@ -1105,12 +1081,6 @@ esp_err_t synthesizer_app_init(void) {
 
     /* 10. Connection monitor (UART→B, I²C→C) */
     ret = i2c_connection_monitor_init();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "I2C connection monitor init failed: %s", esp_err_to_name(ret));
-    }
-
-    /* 11. Start connection status UI update task */
-    xTaskCreate(i2c_status_update_task, "i2c_status_ui", 4096, NULL, 3, NULL);
 
     /* 12. Initialise NVS flash for preset persistence (Phase 0.4) */
     esp_err_t nvs_err = nvs_flash_init();
