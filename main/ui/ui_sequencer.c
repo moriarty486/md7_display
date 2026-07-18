@@ -56,17 +56,9 @@ static void cell_set_color(int v, int c, uint32_t hex)
 }
 
 /* ── Color palette ── */
-#define C_EMPTY_ODD   0x141820
-#define C_EMPTY_EVEN  0x1A1E28
-#define C_ACTIVE      0x22AA44
+#define C_EMPTY       0x000000
 #define C_CURRENT_BG  0x1E3A2E
-#define C_CUR_ACTIVE  0x00FF44
-#define C_HEADER_BG   0x1E2A3A
-#define C_HEADER_CUR  0x00FF88
-#define C_ROW_SEL     0x283038
 #define C_BORDER      0x334455
-#define C_NAME_SEL    0xFFDD44
-#define C_NAME_NORM   0xCCCCCC
 
 /* ── Make a row container ── */
 static lv_obj_t *make_row(lv_obj_t *parent, lv_coord_t y, lv_color_t bg)
@@ -101,7 +93,7 @@ static lv_obj_t *make_cell(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_scrollbar_mode(cell, LV_SCROLLBAR_MODE_OFF);
     /* Private style — colour mutated in-place, no remove/add */
     lv_style_init(&s_cell_styles[v][c]);
-    lv_style_set_bg_color(&s_cell_styles[v][c], lv_color_hex((v&1)?C_EMPTY_ODD:C_EMPTY_EVEN));
+    lv_style_set_bg_color(&s_cell_styles[v][c], lv_color_hex(C_EMPTY));
     lv_style_set_bg_opa(&s_cell_styles[v][c], LV_OPA_COVER);
     lv_obj_add_style(cell, &s_cell_styles[v][c], 0);
     return cell;
@@ -163,10 +155,10 @@ void sequencer_page_create(lv_obj_t *parent)
 
     for (int v = 0; v < LOOPER_VOICES; v++) {
         lv_coord_t y = (lv_coord_t)(GRID_Y0 + v * ROW_H);
-        lv_color_t row_bg = lv_color_hex((v & 1) ? C_EMPTY_ODD : C_EMPTY_EVEN);
+        lv_color_t row_bg = lv_color_hex(C_EMPTY);
         s_rows[v] = make_row(parent, y, row_bg);
         s_name_lbls[v] = add_name_label(s_rows[v], looper_drum_names[v],
-                                        lv_color_hex(C_NAME_NORM));
+                                        lv_color_hex(0xFFFFFF));
         for (int c = 0; c < 16; c++) {
             s_cells[v][c] = make_cell(parent, (lv_coord_t)(GRID_X + c * COL_W), y, ROW_H, v, c);
         }
@@ -189,11 +181,16 @@ static int cell_color_hex(int v, int c, uint8_t cur_step, uint8_t cur_voice)
 {
     extern uint8_t looper_get_step(uint8_t step);
     bool on = (looper_get_step((uint8_t)c) & (1U << v)) != 0;
-    if (on && c == cur_step) return C_CUR_ACTIVE;
-    if (on)                  return C_ACTIVE;
+    if (on && c == cur_step) {
+        extern uint32_t looper_get_drum_highlight(uint8_t voice_idx);
+        return (int)looper_get_drum_highlight((uint8_t)v);
+    }
+    if (on) {
+        extern uint32_t looper_get_drum_color(uint8_t voice_idx);
+        return (int)looper_get_drum_color((uint8_t)v);
+    }
     if (c == cur_step)       return C_CURRENT_BG;
-    if (v == cur_voice)      return C_ROW_SEL;
-    return (v & 1) ? C_EMPTY_ODD : C_EMPTY_EVEN;
+    return C_EMPTY;
 }
 
 static void update_column(int col, uint8_t cur_step, uint8_t cur_voice)
@@ -244,18 +241,17 @@ void sequencer_page_refresh(void)
         }
     }
 
-    /* Voice rows — update all on entry (s_prev_voice == 0xFF) or on voice change */
+    /* Voice row names — always update (cheap, 7 labels, catches reassignments) */
     if (cur_voice != s_prev_voice) {
-        for (int v = 0; v < LOOPER_VOICES; v++) {
-            if (s_name_lbls[v]) {
-                lv_label_set_text(s_name_lbls[v], looper_drum_names[v]);
-                lv_obj_set_style_text_color(s_name_lbls[v],
-                    lv_color_hex((v==cur_voice)?C_NAME_SEL:C_NAME_NORM), 0);
-            }
-            if (s_rows[v]) lv_obj_set_style_bg_color(s_rows[v],
-                lv_color_hex((v==cur_voice)?C_ROW_SEL:((v&1)?C_EMPTY_ODD:C_EMPTY_EVEN)), 0);
-        }
         s_prev_voice = cur_voice;
+    }
+    for (int v = 0; v < LOOPER_VOICES; v++) {
+        if (s_name_lbls[v]) {
+            lv_label_set_text(s_name_lbls[v], looper_drum_names[v]);
+            extern uint32_t looper_get_drum_color(uint8_t voice_idx);
+            lv_obj_set_style_text_color(s_name_lbls[v],
+                lv_color_hex((int)looper_get_drum_color((uint8_t)v)), 0);
+        }
     }
 
     /* Columns — full paint on first call (s_prev_step == 0xFF), incremental otherwise */
@@ -287,8 +283,14 @@ void sequencer_page_refresh(void)
 /* ── Called when the sequencer page is shown — forces a full grid repaint ── */
 void sequencer_page_enter(void)
 {
-    /* Reset sentinels so next refresh paints everything from scratch */
     s_prev_step  = 0xFF;
     s_prev_voice = 0xFF;
+    sequencer_page_refresh();
+}
+
+/* ── Force full repaint (voice reassign, pattern change, etc.) ── */
+void sequencer_force_full_refresh(void)
+{
+    s_prev_step  = 0xFF;
     sequencer_page_refresh();
 }

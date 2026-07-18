@@ -77,6 +77,12 @@ uint8_t looper_get_cur_step(void);
 uint8_t looper_get_cur_voice(void);
 looper_mode_t looper_get_mode(void);
 
+/** Get the per-preset color for a voice (0-6), for UI and LED use. */
+uint32_t looper_get_drum_color(uint8_t voice_idx);
+
+/** Get the brighter highlight color for current-step active cells. */
+uint32_t looper_get_drum_highlight(uint8_t voice_idx);
+
 /** Beat sync pulse from Board C (PLAY mode only). */
 void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
 

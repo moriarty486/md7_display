@@ -18,6 +18,9 @@ void sequencer_page_refresh(void);
 /** Called when the sequencer page is shown — forces a full grid repaint. */
 void sequencer_page_enter(void);
 
+/** Force full grid repaint (voice reassign, pattern change, etc.). */
+void sequencer_force_full_refresh(void);
+
 /** Request a deferred refresh (safe from any task/stack). */
 void sequencer_request_refresh(void);
 

@@ -27,6 +27,38 @@ static const char *s_voice_bank_names[NUM_VOICE_BANK] = {
     "Crash","Ride","Cowbell","Conga","Cabasa"
 };
 
+/* Per-preset colours — used for text, cells, and WS2811 LED */
+static const uint32_t s_voice_bank_colors[NUM_VOICE_BANK] = {
+    0x00FFCC,  /* 0  Kick      cyan           */
+    0xFF4466,  /* 1  Snare     hot red        */
+    0xFFD93D,  /* 2  CHH       acid yellow    */
+    0xFFAA00,  /* 3  OHH       amber          */
+    0xC77DFF,  /* 4  HiTom     violet         */
+    0x7B4FFF,  /* 5  LoTom     deep violet    */
+    0xFF6B35,  /* 6  Clap      orange         */
+    0xFFFFFF,  /* 7  Crash     white          */
+    0x48DBFB,  /* 8  Ride      ice blue       */
+    0xFF9F43,  /* 9  Cowbell   warm orange    */
+    0xA8E063,  /* 10 Conga     lime green     */
+    0xE0AAFF,  /* 11 Cabasa    pale lavender  */
+};
+
+/* Brighter highlight for current-step active cells */
+static const uint32_t s_voice_bank_highlight[NUM_VOICE_BANK] = {
+    0x44FFDD,  /* 0  Kick      bright cyan    */
+    0xFF7799,  /* 1  Snare     bright red     */
+    0xFFEE88,  /* 2  CHH       bright yellow  */
+    0xFFCC55,  /* 3  OHH       bright amber   */
+    0xDDAFFF,  /* 4  HiTom     bright violet  */
+    0xAA7FFF,  /* 5  LoTom     bright d violet*/
+    0xFFAA77,  /* 6  Clap      bright orange  */
+    0xFFFFFF,  /* 7  Crash     white (max)    */
+    0x88FDFF,  /* 8  Ride      bright ice blue*/
+    0xFFCC88,  /* 9  Cowbell   bright orange  */
+    0xCCFF88,  /* 10 Conga     bright lime    */
+    0xF0CCFF,  /* 11 Cabasa    bright lavender*/
+};
+
 /* Current voice assignments (indices into voice bank) */
 uint8_t looper_drum_notes[LOOPER_VOICES] = {35, 38, 42, 46, 48, 45, 39};
 const char *looper_drum_names[LOOPER_VOICES] = {"Kick","Snare","CHH","OHH","HiTom","LoTom","Clap"};
@@ -104,6 +136,22 @@ uint16_t looper_get_bpm(void)   { return s_bpm; }
 uint8_t looper_get_cur_step(void)  { return s_cur_step; }
 uint8_t looper_get_cur_voice(void) { return s_cur_voice; }
 looper_mode_t looper_get_mode(void) { return s_mode; }
+
+uint32_t looper_get_drum_color(uint8_t voice_idx)
+{
+    if (voice_idx >= LOOPER_VOICES) return 0xCCCCCC;
+    uint8_t bank_i = s_voice_bank_idx[voice_idx];
+    if (bank_i >= NUM_VOICE_BANK) return 0xCCCCCC;
+    return s_voice_bank_colors[bank_i];
+}
+
+uint32_t looper_get_drum_highlight(uint8_t voice_idx)
+{
+    if (voice_idx >= LOOPER_VOICES) return 0xFFFFFF;
+    uint8_t bank_i = s_voice_bank_idx[voice_idx];
+    if (bank_i >= NUM_VOICE_BANK) return 0xFFFFFF;
+    return s_voice_bank_highlight[bank_i];
+}
 
 uint8_t looper_get_step(uint8_t step)
 {
@@ -206,7 +254,7 @@ void looper_reassign_voice(uint8_t voice_idx)
 
     /* Preview the new sound */
     sound_comm_drum_note(looper_drum_notes[voice_idx], 80);
-    sequencer_page_refresh();
+    sequencer_force_full_refresh();  /* full repaint — preset colour changed */
 }
 
 /* ── Keyboard note handler ──────────────────── */

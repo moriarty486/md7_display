@@ -153,7 +153,7 @@ void led_refresh(void)
     /* Normal mode: per-key colours */
     if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
 
-    /* ── Looper mode: white keys show voice toggle state ── */
+    /* ── Looper mode: white keys light up only when voice is active ── */
     if (s_current_mode == 2) {  /* SYNTH_MODE_LOOPER */
         uint8_t cur_step = looper_get_cur_step();
         uint8_t pattern  = looper_get_step(cur_step);
@@ -161,8 +161,15 @@ void led_refresh(void)
         static const uint8_t s_voice_led[LOOPER_VOICES] = {13, 12, 11, 10, 9, 8, 7};
         for (int v = 0; v < LOOPER_VOICES; v++) {
             bool on = (pattern & (1U << v)) != 0;
-            led_set_scaled(s_voice_led[v],
-                           on ? 0 : 0, on ? 255 : 0, 0);
+            if (on) {
+                uint32_t hex = looper_get_drum_color((uint8_t)v);
+                uint8_t r = (uint8_t)((hex >> 16) & 0xFF);
+                uint8_t g = (uint8_t)((hex >> 8) & 0xFF);
+                uint8_t b = (uint8_t)(hex & 0xFF);
+                led_set_scaled(s_voice_led[v], r, g, b);
+            } else {
+                led_set_scaled(s_voice_led[v], 0, 0, 0);
+            }
         }
         /* FN button LED */
         led_set_scaled(LED_BTN_FN,
