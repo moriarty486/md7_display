@@ -39,6 +39,10 @@ void sequencer_process_deferred(void)
 
 static lv_obj_t *s_title       = NULL;
 static lv_obj_t *s_title_right = NULL;  /* fixed "Drum Looper" label */
+static lv_obj_t *s_status_lbl  = NULL;  /* [PLAY] / [PAUSE] */
+static lv_obj_t *s_step_lbl    = NULL;  /* Step:1/16 */
+static lv_obj_t *s_bpm_val_lbl  = NULL;  /* "120" */
+static lv_obj_t *s_bpm_unit_lbl = NULL;  /* "BPM" */
 static lv_obj_t *s_rows[LOOPER_VOICES]     = {NULL};
 static lv_obj_t *s_name_lbls[LOOPER_VOICES] = {NULL};
 static lv_obj_t *s_cells[LOOPER_VOICES][16] = {{NULL}};
@@ -119,16 +123,43 @@ void sequencer_page_create(lv_obj_t *parent)
 {
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
 
-    s_title = lv_label_create(parent);
-    lv_label_set_text(s_title, "[PAUSE]  Step:1/16  120 BPM");
-    lv_obj_set_style_text_color(s_title, lv_color_hex(0xCCCCCC), 0);
-    lv_obj_set_pos(s_title, 1, -3);
-
     s_title_right = lv_label_create(parent);
     lv_label_set_text(s_title_right, "Drum Looper");
-    lv_obj_set_style_text_color(s_title_right, lv_color_hex(C_NAME_NORM), 0);
+    lv_obj_set_style_text_color(s_title_right, lv_color_hex(0x00FFCC), 0);
     lv_obj_set_style_text_font(s_title_right, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_title_right, 315, -3);
+    lv_obj_set_pos(s_title_right, 1, -3);
+
+    s_bpm_val_lbl = lv_label_create(parent);
+    lv_label_set_text(s_bpm_val_lbl, "120");
+    lv_obj_set_style_text_color(s_bpm_val_lbl, lv_color_hex(0xCCCCCC), 0);
+    lv_obj_set_style_text_font(s_bpm_val_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(s_bpm_val_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_bpm_val_lbl, 36);
+    lv_obj_set_pos(s_bpm_val_lbl, 232, -3);
+
+    s_bpm_unit_lbl = lv_label_create(parent);
+    lv_label_set_text(s_bpm_unit_lbl, "BPM");
+    lv_obj_set_style_text_color(s_bpm_unit_lbl, lv_color_hex(0xCCCCCC), 0);
+    lv_obj_set_style_text_font(s_bpm_unit_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_bpm_unit_lbl, 265, -3);
+
+    s_step_lbl = lv_label_create(parent);
+    lv_label_set_text(s_step_lbl, "Step 1");
+    lv_obj_set_style_text_color(s_step_lbl, lv_color_hex(0xCCCCCC), 0);
+    lv_obj_set_style_text_font(s_step_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(s_step_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_step_lbl, 20);   /* fixed width → no shift */
+    lv_obj_set_pos(s_step_lbl, 308, -3);
+
+    s_status_lbl = lv_label_create(parent);
+    lv_label_set_text(s_status_lbl, "PAUSE");
+    lv_obj_set_style_text_color(s_status_lbl, lv_color_hex(0xFF3333), 0);
+    lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(s_status_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_status_lbl, 70);   /* fixed width → no shift */
+    lv_obj_set_pos(s_status_lbl, 341, -3);
+
+
 
     for (int v = 0; v < LOOPER_VOICES; v++) {
         lv_coord_t y = (lv_coord_t)(GRID_Y0 + v * ROW_H);
@@ -184,16 +215,32 @@ void sequencer_page_refresh(void)
     uint8_t cur_voice = looper_get_cur_voice();
     looper_mode_t mode = looper_get_mode();
 
-    /* Title */
-    if (s_title) {
-        static looper_mode_t lm = 0xFF; static uint8_t ls = 0xFF; static uint16_t lb = 0;
-        uint16_t bpm = looper_get_bpm();
-        if (mode != lm || cur_step != ls || bpm != lb) {
-            lm = mode; ls = cur_step; lb = bpm;
+    /* Status + Step + BPM — 3 fixed labels, no shifting */
+    if (s_status_lbl) {
+        static looper_mode_t lm = 0xFF;
+        if (mode != lm) {
+            lm = mode;
             const char *ms = (mode == LOOPER_MODE_PLAY) ? "PLAY" : "PAUSE";
-            char buf[64]; snprintf(buf, sizeof(buf), "[%s]  Step:%d/16  %d BPM", ms, cur_step+1, bpm);
-            lv_label_set_text(s_title, buf);
-            lv_obj_set_style_text_color(s_title, lv_color_hex((mode == LOOPER_MODE_PLAY)?0x00FF44:0xFF3333), 0);
+            lv_label_set_text(s_status_lbl, ms);
+            lv_obj_set_style_text_color(s_status_lbl,
+                lv_color_hex((mode == LOOPER_MODE_PLAY) ? 0x00FF44 : 0xFF3333), 0);
+        }
+    }
+    if (s_step_lbl) {
+        static uint8_t ls = 0xFF;
+        if (cur_step != ls) {
+            ls = cur_step;
+            char buf[16]; snprintf(buf, sizeof(buf), "%d", cur_step + 1);
+            lv_label_set_text(s_step_lbl, buf);
+        }
+    }
+    if (s_bpm_val_lbl) {
+        static uint16_t lb = 0;
+        uint16_t bpm = looper_get_bpm();
+        if (bpm != lb) {
+            lb = bpm;
+            char buf[8]; snprintf(buf, sizeof(buf), "%d", bpm);
+            lv_label_set_text(s_bpm_val_lbl, buf);
         }
     }
 

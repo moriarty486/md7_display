@@ -83,7 +83,6 @@ void looper_mode_enter(void)
     s_last_m1   = -1;
 
     /* Board B handles all motor config via CMD_LOOPER_CASCADE */
-    sound_comm_set_bpm(s_bpm);
     motor_comm_set_looper_cascade(true);
     ESP_LOGI(TAG, "Looper 16×7 entered | mode=EDIT | BPM=%d | cascade=ON", s_bpm);
 }
@@ -125,9 +124,9 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 
     bool changed = false;
 
-    /* M1 is the step authority in all modes.
-     * PAUSE/EDIT: M1 drives both step and audio via jog_fire_step().
-     * PLAY: Board C sequencer handles audio; M1 drives UI + scrub. */
+    /* M1 = scrub wheel.  Always updates UI position.
+     * PAUSE/EDIT: M1 drives step + audio.  PLAY: clock drives audio,
+     * M1 scrubs to new position, clock continues from there. */
     if (m1_notch != s_last_m1) {
         s_last_m1  = m1_notch;
         s_cur_step = 15 - m1_notch;
@@ -141,10 +140,7 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
     if (changed) {
         ESP_LOGI(TAG, "Step %d (beat %d) [m0=%d m1=%d]%s", s_cur_step, s_cur_step % 4,
                  m0_notch, m1_notch, s_playing ? " beat-sync" : "");
-        if (!s_playing) {
-            jog_fire_step(s_cur_step);
-        }
-        sequencer_request_refresh();   /* deferred — safe from any task */
+        sequencer_request_refresh();
     }
 }
 
@@ -153,7 +149,6 @@ static void jog_fire_step(uint8_t step)
 {
     if (!s_playing) {
         sound_comm_drums_on();          /* i10V6 — restore voices */
-        sound_comm_set_bpm(s_bpm);      /* R4096 clears tempo — restore it */
     }
     uint8_t bits = s_pattern[step];
     for (int v = 0; v < LOOPER_VOICES; v++) {
@@ -244,19 +239,14 @@ void looper_handle_aux3(void)
 {
     ESP_LOGI(TAG, "AUX3 entry: s_mode=%d s_playing=%d", (int)s_mode, (int)s_playing);
     if (s_mode == LOOPER_MODE_PLAY) {
-        sound_comm_sequencer_run(false);
         sound_comm_drums_off();
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
     } else if (s_mode == LOOPER_MODE_PAUSE) {
-        /* Nudge-based PLAY: Board B gently pushes M1 CCW at BPM rate.
-         * M1 moves → notes fire.  User grabs → nudge too weak → M1 stops → silence.
-         * User lets go → next nudge succeeds → M1 advances one step naturally. */
+        /* Local clock fires notes at BPM. M1 is a natural detent scrub wheel. */
         sound_comm_drums_on();
-        sound_comm_set_bpm(s_bpm);
         looper_sync_clock();
         s_mode      = LOOPER_MODE_PLAY;
-        s_playing   = true;
         s_playing   = true;
     }
     /* EDIT mode: AUX3 does nothing */
@@ -275,8 +265,8 @@ void looper_play_tick(void)
         if (s_play_next_tick_us <= now) {
             s_play_next_tick_us = now + s_step_interval_us;
         }
-        /* Send nudge to Board B — M1 either moves (sound) or doesn't (silence) */
-        motor_comm_send_beat_pulse(0, 35);
+        s_cur_step = (s_cur_step + 1) % LOOPER_STEPS;
+        jog_fire_step(s_cur_step);
         sequencer_request_refresh();
     }
 }
@@ -284,8 +274,18 @@ void looper_play_tick(void)
 static void looper_sync_clock(void)
 {
     if (!s_playing) return;
-    s_step_interval_us = 60000000UL / (uint32_t)s_bpm / LOOPER_STEPS;
-    s_play_next_tick_us = esp_timer_get_time() + s_step_interval_us;
+    uint32_t new_interval = 60000000UL / (uint32_t)s_bpm / LOOPER_STEPS;
+    if (s_step_interval_us > 0 && new_interval != s_step_interval_us) {
+        /* Smooth BPM transition: scale remaining time in current step */
+        int64_t last_start = s_play_next_tick_us - (int64_t)s_step_interval_us;
+        int64_t elapsed = esp_timer_get_time() - last_start;
+        if (elapsed < 0) elapsed = 0;
+        if (elapsed > (int64_t)s_step_interval_us) elapsed = s_step_interval_us;
+        int64_t remaining = (int64_t)s_step_interval_us - elapsed;
+        remaining = remaining * (int64_t)new_interval / (int64_t)s_step_interval_us;
+        s_play_next_tick_us = esp_timer_get_time() + remaining;
+    }
+    s_step_interval_us = new_interval;
 }
 
 /* ── BPM cycle ──────────────────────────────── */
@@ -301,7 +301,6 @@ void looper_cycle_bpm(void)
             break;
         }
     }
-    sound_comm_set_bpm(s_bpm);
     looper_sync_clock();
     ESP_LOGI(TAG, "BPM → %d", s_bpm);
     sequencer_page_refresh();
