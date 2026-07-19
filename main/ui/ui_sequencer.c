@@ -88,7 +88,7 @@ static lv_obj_t *make_cell(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
     lv_obj_set_style_border_width(cell, 1, 0);
     lv_obj_set_style_border_color(cell, lv_color_hex(C_BORDER), 0);
     lv_obj_set_style_pad_all(cell, 0, 0);
-    lv_obj_set_style_radius(cell, 0, 0);
+    lv_obj_set_style_radius(cell, 5, 0);
     lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(cell, LV_SCROLLBAR_MODE_OFF);
     /* Private style — colour mutated in-place, no remove/add */
