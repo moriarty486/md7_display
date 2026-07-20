@@ -128,14 +128,6 @@ lv_obj_t *ui_main_screen_create(lv_obj_t *screen) {
     lv_obj_add_style(nav_row, &style_bg, 0);
     lv_obj_set_style_border_width(nav_row, 0, 0);
 
-    lv_obj_t *btn_fx = lv_btn_create(nav_row);
-    lv_obj_set_size(btn_fx, 110, 24);
-    lv_obj_add_style(btn_fx, &style_btn_primary, 0);
-    lv_obj_add_event_cb(btn_fx, nav_effects_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lbl_fx = lv_label_create(btn_fx);
-    lv_label_set_text(lbl_fx, "Effects");
-    lv_obj_center(lbl_fx);
-
     lv_obj_t *btn_motor = lv_btn_create(nav_row);
     lv_obj_set_size(btn_motor, 110, 24);
     lv_obj_add_style(btn_motor, &style_btn_primary, 0);
@@ -151,6 +143,14 @@ lv_obj_t *ui_main_screen_create(lv_obj_t *screen) {
     lv_obj_t *lbl_set = lv_label_create(btn_set);
     lv_label_set_text(lbl_set, LV_SYMBOL_SETTINGS);
     lv_obj_center(lbl_set);
+
+    lv_obj_t *btn_fx = lv_btn_create(nav_row);
+    lv_obj_set_size(btn_fx, 110, 24);
+    lv_obj_add_style(btn_fx, &style_btn_primary, 0);
+    lv_obj_add_event_cb(btn_fx, nav_effects_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lbl_fx = lv_label_create(btn_fx);
+    lv_label_set_text(lbl_fx, "Effects");
+    lv_obj_center(lbl_fx);
 
     return page;
 }

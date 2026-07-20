@@ -182,8 +182,11 @@ static void create_ui(lv_display_t *disp) {
     /* Phase 1.2: Free Play dynamic overlay (no old Figma UI) */
     s_fp_engine_label = lv_label_create(s_page_objs[PAGE_MAIN]);
     lv_label_set_text(s_fp_engine_label, "Engine: --");
-    lv_obj_set_style_text_color(s_fp_engine_label, lv_color_hex(0x00FF88), 0);
-    lv_obj_set_pos(s_fp_engine_label, 4, 4);
+    lv_obj_set_style_text_color(s_fp_engine_label, lv_color_hex(0x00FFCC), 0);
+    lv_obj_set_style_text_font(s_fp_engine_label, &lv_font_montserrat_14, 0);
+  //  lv_obj_set_style_text_align(s_fp_engine_label, LV_TEXT_ALIGN_CENTER, 0);
+  //  lv_obj_set_width(s_fp_engine_label, 70);
+    lv_obj_set_pos(s_fp_engine_label, 280, -3);  /* same as PLAY/PAUSE in Drum Looper */
 
     s_fp_octave_label = lv_label_create(s_page_objs[PAGE_MAIN]);
     lv_label_set_text(s_fp_octave_label, "C4");
@@ -195,11 +198,12 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_text_color(s_fp_pitch_label, lv_color_hex(0xFFAA00), 0);
     lv_obj_set_pos(s_fp_pitch_label, LCD_H_RES - 100, LCD_V_RES - 18);
 
-    /* Mode indicator — top-right corner of main screen */
+    /* Mode indicator — top-left, same position as Drum Looper title */
     s_mode_label = lv_label_create(s_page_objs[PAGE_MAIN]);
     lv_label_set_text(s_mode_label, "Free Play");
-    lv_obj_set_style_text_color(s_mode_label, lv_color_hex(0x00FF88), 0);
-    lv_obj_set_pos(s_mode_label, LCD_H_RES - 100, 4);
+    lv_obj_set_style_text_color(s_mode_label, lv_color_hex(0x00FFCC), 0);
+    lv_obj_set_style_text_font(s_mode_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_mode_label, 1, -3);
 
     /* Chord display — center of main screen (Phase 2) */
     s_chord_label = lv_label_create(s_page_objs[PAGE_MAIN]);
@@ -208,7 +212,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_center(s_chord_label);
 
-    /* PAGE_EFFECTS — effects config page (placeholder) */
+    /* PAGE_EFFECTS — effects config page */
     s_page_objs[PAGE_EFFECTS] = lv_obj_create(scr);
     lv_obj_set_size(s_page_objs[PAGE_EFFECTS], LCD_H_RES, LCD_V_RES);
     lv_obj_set_pos(s_page_objs[PAGE_EFFECTS], 0, 0);
@@ -219,8 +223,11 @@ static void create_ui(lv_display_t *disp) {
     {
         lv_obj_t *label = lv_label_create(s_page_objs[PAGE_EFFECTS]);
         lv_label_set_text(label, "Effects");
-        lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_center(label);
+        lv_obj_set_style_text_color(label, lv_color_hex(0x00FFCC), 0);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_width(label, 70);
+        lv_obj_set_pos(label, 341, -3);  /* same as PLAY/PAUSE in Drum Looper */
     }
 
     /* PAGE_MOTOR_ASSIGN — motor assignment page (placeholder) */
@@ -234,8 +241,9 @@ static void create_ui(lv_display_t *disp) {
     {
         lv_obj_t *label = lv_label_create(s_page_objs[PAGE_MOTOR_ASSIGN]);
         lv_label_set_text(label, "Motor Assign");
-        lv_obj_set_style_text_color(label, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_center(label);
+        lv_obj_set_style_text_color(label, lv_color_hex(0x00FFCC), 0);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
+        lv_obj_set_pos(label, 1, -3);
     }
 
     /* PAGE_SETTINGS — scrollable settings list (Phase 1.1) */
@@ -533,18 +541,8 @@ static void update_mode_label(void) {
 
     lv_label_set_text(s_mode_label, synthesizer_app_mode_name(s_current_mode));
 
-    /* Per-mode colour */
-    lv_color_t color;
-    switch (s_current_mode) {
-    case SYNTH_MODE_FREE_PLAY: color = lv_color_hex(0x00FF88); break;  /* green  */
-    case SYNTH_MODE_CHORD:     color = lv_color_hex(0x4488FF); break;  /* blue   */
-    case SYNTH_MODE_LOOPER:    color = lv_color_hex(0xFF8800); break;  /* orange */
-    case SYNTH_MODE_BEAT:      color = lv_color_hex(0xFF4444); break;  /* red    */
-    case SYNTH_MODE_SAMPLER:   color = lv_color_hex(0xFF44FF); break;  /* purple */
-    case SYNTH_MODE_SETTINGS:  color = lv_color_hex(0xCCCCCC); break;  /* grey   */
-    default:                   color = lv_color_hex(0xAAAAAA); break;  /* grey   */
-    }
-    lv_obj_set_style_text_color(s_mode_label, color, 0);
+    /* Consistent teal title — matching Drum Looper */
+    lv_obj_set_style_text_color(s_mode_label, lv_color_hex(0x00FFCC), 0);
 
     lvgl_port_unlock();
 }

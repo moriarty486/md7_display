@@ -15,11 +15,12 @@ static lv_obj_t *s_sfx_index = NULL;
 
 void sfx_page_create(lv_obj_t *parent)
 {
-    /* Title */
+    /* Title — same position/style as Drum Looper */
     s_sfx_title = lv_label_create(parent);
-    lv_label_set_text(s_sfx_title, "Sound FX Browser");
-    lv_obj_set_style_text_color(s_sfx_title, lv_color_hex(0x888888), 0);
-    lv_obj_set_pos(s_sfx_title, 4, 4);
+    lv_label_set_text(s_sfx_title, "Sound FX");
+    lv_obj_set_style_text_color(s_sfx_title, lv_color_hex(0x00FFCC), 0);
+    lv_obj_set_style_text_font(s_sfx_title, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_sfx_title, 1, -3);
 
     /* FX name — large, centered */
     s_sfx_name = lv_label_create(parent);
