@@ -177,7 +177,7 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
      * M1 scrubs to new position, clock continues from there. */
     if (m1_notch != s_last_m1) {
         s_last_m1  = m1_notch;
-        s_cur_step = 15 - m1_notch;
+        s_cur_step = m1_notch % LOOPER_STEPS;
         jog_fire_step(s_cur_step);
         changed = true;
     }
