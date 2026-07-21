@@ -45,9 +45,8 @@ static uint8_t s_m1_value = 0;
 
 static uint16_t key_octave_to_centideg(uint8_t note, int8_t octave)
 {
-    int32_t centre = (int32_t)(-octave) * 7200;
-    int32_t offset = ((int32_t)(60 - note)) * 600;
-    int32_t cd = centre + offset + 3600;
+    /* octave → detent mapping matches Board B: octave*72° = detent centre */
+    int32_t cd = (int32_t)octave * 7200 + ((int32_t)note - 60) * 600;
     while (cd < 0) cd += 36000;
     while (cd >= 36000) cd -= 36000;
     return (uint16_t)cd;
