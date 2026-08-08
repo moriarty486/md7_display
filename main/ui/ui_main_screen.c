@@ -169,7 +169,4 @@ void ui_main_screen_refresh(void) {
             lv_label_set_text_fmt(s_torque_label[i], "T: %d%%", 30);
         }
     }
-    if (s_status_bar) {
-        ui_status_bar_update(s_status_bar, 0, 0);
-    }
 }

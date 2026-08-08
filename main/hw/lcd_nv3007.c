@@ -96,21 +96,7 @@ void pwr_supply_init(void) {
     gpio_config(&led_cfg);
     gpio_set_level(PIN_LED_STRIP, 0);
 
-    gpio_config_t pwr_cfg = {
-        .pin_bit_mask = (1ULL << PIN_5V_EN_AMP) |
-                        (1ULL << PIN_TFT_3V0_EN) | (1ULL << PIN_5V_EN) |
-                        (1ULL << PIN_AVDD_EN),
-        .mode = GPIO_MODE_OUTPUT,
-    };
-    gpio_config(&pwr_cfg);
-
-    /* Set all power supply pins HIGH */
-    gpio_set_level(PIN_5V_EN_AMP, 1);
-    gpio_set_level(PIN_TFT_3V0_EN, 1);
-    gpio_set_level(PIN_5V_EN, 1);
-    gpio_set_level(PIN_AVDD_EN, 1);
-
-    ESP_LOGI(TAG, "Power supply pins initialized (all HIGH)");
+    ESP_LOGI(TAG, "Power supply pins removed — no longer controlled by Board A");
 }
 
 /* ================================================================ */

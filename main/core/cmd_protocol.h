@@ -45,21 +45,21 @@
 #define CMD_LOOPER_CTL         0x38  /* + track(1) + action(1) */
 #define CMD_SET_DRUM_PATTERN   0x39  /* + pattern(1) */
 #define CMD_ALL_NOTES_OFF      0x3A  /* panic */
-#define CMD_SET_MUTE            0x3B  /* + mute(1): 0=unmute, 1=mute local notes */
+#define CMD_SET_MUTE           0x3B  /* + mute(1): 0=unmute, 1=mute local notes */
 #define CMD_SET_SOUND_FX       0x3C  /* + sound_fx_lo(1) + sound_fx_hi(1) — select sound effect (0-257) */
 #define CMD_KEYPRESS_BITS      0x3D  /* + bitmask_lo(1) + bitmask_hi(1) — 12-key bitmask (fire-and-forget) */
 #define CMD_BTN_EVENT          0x3E  /* Board C→A: + btn_id(1) + state(1) */
-#define CMD_SET_SPEAKER_VOL     0x3F  /* + vol_pct(1): speaker volume 0-100 */
-#define CMD_SET_HP_VOL          0x40  /* + vol_pct(1): headphone volume 0-100 */
+#define CMD_SET_SPEAKER_VOL    0x3F  /* + vol_pct(1): speaker volume 0-100 */
+#define CMD_SET_HP_VOL         0x40  /* + vol_pct(1): headphone volume 0-100 */
 
 /* ── SD Card / Sampler File Ops ───────────────── */
-#define CMD_SD_LIST             0x41  /* Board A→C: request file listing */
-#define CMD_SD_LOAD             0x42  /* Board A→C: + bank(1)+preset_idx(1)+fname_len(1)+fname(N) */
-#define CMD_SD_LIST_RESP        0x43  /* Board C→A: file listing entry */
-#define CMD_SD_LOAD_RESP        0x44  /* Board C→A: + bank(1)+result(1)+preset_cnt(1)+name_len(1)+name(N) */
-#define CMD_SD_LIST_PRESETS     0x45  /* Board A→C: + fname_len(1)+fname(N) — list SF2 presets */
-#define CMD_SD_LIST_PRESETS_RESP 0x46 /* Board C→A: + total(1)+[file_idx(1)+name_len(1)+name(N)...] */
-#define CMD_SET_SUSTAIN        0x47  /* Board A→C: + pedal(1): 0=off, 1=on */
+#define CMD_SD_LIST              0x41  /* Board A→C: request file listing */
+#define CMD_SD_LOAD              0x42  /* Board A→C: + bank(1)+preset_idx(1)+fname_len(1)+fname(N) */
+#define CMD_SD_LIST_RESP         0x43  /* Board C→A: file listing entry */
+#define CMD_SD_LOAD_RESP         0x44  /* Board C→A: + bank(1)+result(1)+preset_cnt(1)+name_len(1)+name(N) */
+#define CMD_SD_LIST_PRESETS      0x45  /* Board A→C: + fname_len(1)+fname(N) — list SF2 presets */
+#define CMD_SD_LIST_PRESETS_RESP 0x46  /* Board C→A: + total(1)+[file_idx(1)+name_len(1)+name(N)...] */
+#define CMD_SET_SUSTAIN          0x47  /* Board A→C: + pedal(1): 0=off, 1=on */
 
 /* ── Drum & Sequencer Commands ────────────────── */
 #define CMD_DRUM_NOTE          0x48  /* Board A→C: + drum_note(1) + velocity(1) */

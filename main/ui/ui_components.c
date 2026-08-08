@@ -71,34 +71,7 @@ lv_obj_t *ui_status_bar_create(lv_obj_t *parent) {
     lv_label_set_text(s_i2c_label, "M:- A:-");
     lv_obj_set_style_text_font(s_i2c_label, &lv_font_montserrat_14, 0);
 
-    /* Battery label — store pointer via user_data for update */
-    lv_obj_t *batt_label = lv_label_create(bar);
-    lv_label_set_text(batt_label, "BAT: --%");
-    lv_obj_set_user_data(batt_label, batt_label);
-
     return bar;
-}
-
-void ui_status_bar_update(lv_obj_t *bar, int battery_mv, int battery_pct) {
-    /* Find the battery label */
-    lv_obj_t *child;
-    lv_obj_t *batt_label = NULL;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(bar); i++) {
-        child = lv_obj_get_child(bar, i);
-        if (lv_obj_check_type(child, &lv_label_class)) {
-            const char *txt = lv_label_get_text(child);
-            if (txt && txt[0] == 'B' && txt[1] == 'A' && txt[2] == 'T') {
-                batt_label = child;
-                break;
-            }
-        }
-    }
-    if (batt_label != NULL) {
-        char buf[24];
-        snprintf(buf, sizeof(buf), "BAT: %.2fV %d%%",
-                 battery_mv / 1000.0f, battery_pct);
-        lv_label_set_text(batt_label, buf);
-    }
 }
 
 void ui_status_bar_update_i2c(lv_obj_t *bar, bool motor_ok, bool audio_ok) {

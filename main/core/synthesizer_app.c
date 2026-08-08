@@ -8,7 +8,6 @@
  *   - I²C master bus (to motor/audio boards)
  *   - I²C connection monitor (Board B & C status)
  *   - Piano keyboard scanner
- *   - Battery monitor
  *
  * LCD / NV3007 code copied verbatim from lvgl.c — do not modify.
  */
@@ -28,7 +27,6 @@
 #include "ui/ui_sequencer.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
-#include "input/battery_monitor.h"
 #include "ui/ui_components.h"
 #include "ui/ui_main_screen.h"
 #include "ui_src/include/ui_main_big_screen.h"
@@ -76,7 +74,6 @@ static const char *TAG = "SYNTH";
 
 /* ── UI objects for cross-task updates ─────────── */
 static lv_obj_t *s_status_bar = NULL;
-static lv_obj_t *s_battery_label = NULL;
 static lv_obj_t *s_mode_label = NULL;
 
 /* ── Per-key octave tracking for LED colours ───── */
@@ -116,7 +113,6 @@ static uint32_t s_mode_switch_cooldown_ms = 0;
 /* ── Forward declarations ────────────────────────── */
 static void create_ui(lv_display_t *disp);
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data);
-static void bat_level_handler(int mv, int percent, void *user_data);
 static void synth_octave_poll_task(void *pvParameters);
 
 /* Phase 0.3 forward declarations */
@@ -396,7 +392,56 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 }
 
 /* ── Fn key poll: called from octave poll task ──────── */
+
+/* ── Read button GPIOs and update global state ── */
+static void btn_gpio_poll(void) {
+    static bool s_initialised = false;
+    static const int s_pins[] = {
+        PIN_BTN_C_HIGH, PIN_BTN_FN,    PIN_BTN_AUX1,
+        PIN_BTN_AUX2,  PIN_BTN_AUX3
+    };
+    #define N_BTNS (sizeof(s_pins) / sizeof(s_pins[0]))
+
+    if (!s_initialised) {
+        for (size_t i = 0; i < N_BTNS; i++) {
+            gpio_set_direction((gpio_num_t)s_pins[i], GPIO_MODE_INPUT);
+            gpio_set_pull_mode((gpio_num_t)s_pins[i], GPIO_PULLUP_ONLY);
+        }
+        s_initialised = true;
+    }
+
+    /* Read all 5 pins — active-low: 0 = pressed */
+    bool c_high  = (gpio_get_level((gpio_num_t)PIN_BTN_C_HIGH) == 0);
+    bool fn      = (gpio_get_level((gpio_num_t)PIN_BTN_FN)     == 0);
+    bool aux1    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX1)   == 0);
+    bool aux2    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX2)   == 0);
+    bool aux3    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX3)   == 0);
+
+    /* ── AUX1 press edge (was btn_dispatch_task) ── */
+    if (aux1 && !s_btn_aux1_pressed) {
+        int m = synthesizer_app_get_mode();
+        if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
+        else if (m == SYNTH_MODE_SAMPLER) sampler_handle_aux1();
+    }
+
+    /* ── AUX3 press edge (was btn_dispatch_task) ── */
+    if (aux3 && !s_btn_aux3_pressed) {
+        if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER)
+            looper_handle_aux3();
+    }
+
+    s_btn_fn_pressed     = fn;
+    s_btn_c_high_pressed = c_high;
+    s_btn_aux1_pressed   = aux1;
+    s_btn_aux2_pressed   = aux2;
+    s_btn_aux3_pressed   = aux3;
+    #undef N_BTNS
+}
+
 static void fn_key_poll(void) {
+    /* ── Read GPIOs first so edge detection sees freshest state ── */
+    btn_gpio_poll();
+
     static bool s_prev_fn = false;
     uint32_t now_ms = esp_timer_get_time() / 1000;
 
@@ -501,7 +546,7 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* ── AUX1 & AUX3: dispatched by sound_comm RX on rising edge ── */
+    /* ── AUX1 & AUX3: press-edge actions handled by btn_gpio_poll() ── */
 
     /* ── AUX3: Free Play M1 cycle role ── */
     if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
@@ -791,22 +836,6 @@ static void fn_key_state_update(bool pressed) {
  *  Motors select root + quality; piano keys trigger playback. */
 
 /* ================================================================ */
-static void bat_level_handler(int mv, int percent, void *user_data) {
-    (void)user_data;
-    /* Directly update the cached battery label — bypass the text search.
-     * lvgl_port_lock(0) blocks until the LVGL mutex is available, ensuring
-     * the update is never dropped (even during long SPI flush operations). */
-    if (s_battery_label != NULL && lvgl_port_lock(0)) {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "BAT: %.2fV %d%%",
-                 mv / 1000.0f, percent);
-        lv_label_set_text(s_battery_label, buf);
-        lv_obj_invalidate(s_battery_label);
-        lvgl_port_unlock();
-    }
-}
-
-/* ================================================================ */
 /*  LED strip refresh — called by key handler + octave poll         */
 /*  LEDs 0‑11: per-key colour (locked at press-time octave)         */
 /*  LEDs 12‑13: always show current octave (for new keys)           */
@@ -1062,13 +1091,7 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "Keypress bitmask sender registered");
     boot_bar_set(25);
 
-    /* 8. Battery monitor */
-    ret = battery_monitor_init(bat_level_handler, NULL);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "battery monitor init failed: %s", esp_err_to_name(ret));
-    }
-
-    /* 9. Motor comm (UART to Board B) */
+    /* 8. Motor comm (UART to Board B) */
     ret = motor_comm_init();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Motor comm init failed: %s", esp_err_to_name(ret));

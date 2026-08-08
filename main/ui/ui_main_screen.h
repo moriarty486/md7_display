@@ -10,7 +10,7 @@ extern "C" {
 
 /** Create the main screen on the given LVGL display.
  *  This screen shows:
- *   - status bar (I²C link + battery)
+ *   - status bar (I²C link)
  *   - motor gauges (0 & 1) with torque/speed readouts
  *   - preset quick‑select strip
  *   - navigation buttons to Effects / Motor / Settings pages
