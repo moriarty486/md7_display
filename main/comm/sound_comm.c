@@ -36,6 +36,9 @@ static int64_t s_last_pong_us = 0;
 static uint8_t s_board_c_cpu_load  = 0;
 static uint8_t s_board_c_underrun  = 0;
 
+/* Headphone detect — updated by CMD_HP_STATUS from Board C */
+bool s_hp_plugged = false;
+
 /* ── Keypress ACK tracking (for note-on/off retransmit) ──── */
 static volatile bool    s_ack_received = false;
 static volatile uint8_t s_ack_note     = 0;
@@ -236,6 +239,10 @@ static void sound_comm_rx_task(void *pvParameters)
                 else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {
                     extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
                     looper_on_beat_pulse(buf[1], buf[2]);
+                }
+                else if (cmd == CMD_HP_STATUS && data_idx >= 2) {
+                    s_hp_plugged = (buf[1] != 0);
+                    ESP_LOGD(TAG, "HP %s", s_hp_plugged ? "plugged" : "unplugged");
                 }
                 else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];

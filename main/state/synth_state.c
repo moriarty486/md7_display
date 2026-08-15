@@ -20,6 +20,8 @@ static const char *TAG = "SYNTH_STATE";
 #define NVS_KEY_LED_BRIGHT  "led_bright"
 #define NVS_KEY_SPEAKER_VOL "spk_vol"
 #define NVS_KEY_HP_VOL      "hp_vol"
+#define NVS_KEY_MODE_SPK    "mode_spk_vol"
+#define NVS_KEY_MODE_HP     "mode_hp_vol"
 
 /* Per-preset effect keys: "p0_rev", "p0_cho", "p0_dly", "p0_cut", "p0_res" */
 #define NVS_KEY_FMT_REV     "p%u_rev"
@@ -69,6 +71,10 @@ void synth_state_init(synth_state_t *st) {
     st->led_brightness = 80;
     st->speaker_vol    = 80;
     st->hp_vol         = 60;
+    for (int m = 0; m < SYNTH_MODE_COUNT; m++) {
+        st->mode_spk_vol[m] = 80;
+        st->mode_hp_vol[m]  = 60;
+    }
     ESP_LOGI(TAG, "Synth state initialised (8 presets, octave=0)");
 
     /* Load persisted presets from NVS (overwrites defaults if found) */
@@ -121,6 +127,20 @@ void synth_state_load_presets(synth_state_t *st) {
     err = nvs_get_u8(handle, NVS_KEY_HP_VOL, &val_u8);
     if (err == ESP_OK) st->hp_vol = val_u8;
 
+    /* ── Per-mode volumes (blobs) ────────────────── */
+    {
+        size_t len = sizeof(st->mode_spk_vol);
+        err = nvs_get_blob(handle, NVS_KEY_MODE_SPK, st->mode_spk_vol, &len);
+        if (err != ESP_OK || len != sizeof(st->mode_spk_vol)) {
+            for (int m = 0; m < SYNTH_MODE_COUNT; m++) st->mode_spk_vol[m] = 80;
+        }
+        len = sizeof(st->mode_hp_vol);
+        err = nvs_get_blob(handle, NVS_KEY_MODE_HP, st->mode_hp_vol, &len);
+        if (err != ESP_OK || len != sizeof(st->mode_hp_vol)) {
+            for (int m = 0; m < SYNTH_MODE_COUNT; m++) st->mode_hp_vol[m] = 60;
+        }
+    }
+
     /* ── Per-preset effects ──────────────────────── */
     for (int p = 0; p < 8; p++) {
         char key[16];
@@ -170,6 +190,8 @@ void synth_state_save_presets(const synth_state_t *st) {
     nvs_set_u8(handle, NVS_KEY_LED_BRIGHT, st->led_brightness);
     nvs_set_u8(handle, NVS_KEY_SPEAKER_VOL, st->speaker_vol);
     nvs_set_u8(handle, NVS_KEY_HP_VOL, st->hp_vol);
+    nvs_set_blob(handle, NVS_KEY_MODE_SPK, st->mode_spk_vol, sizeof(st->mode_spk_vol));
+    nvs_set_blob(handle, NVS_KEY_MODE_HP, st->mode_hp_vol, sizeof(st->mode_hp_vol));
 
     /* ── Per-preset effects ──────────────────────── */
     for (int p = 0; p < 8; p++) {
@@ -213,6 +235,8 @@ void synth_state_save_hw_settings(const synth_state_t *st) {
     nvs_set_u8(handle, NVS_KEY_LED_BRIGHT, st->led_brightness);
     nvs_set_u8(handle, NVS_KEY_SPEAKER_VOL, st->speaker_vol);
     nvs_set_u8(handle, NVS_KEY_HP_VOL, st->hp_vol);
+    nvs_set_blob(handle, NVS_KEY_MODE_SPK, st->mode_spk_vol, sizeof(st->mode_spk_vol));
+    nvs_set_blob(handle, NVS_KEY_MODE_HP, st->mode_hp_vol, sizeof(st->mode_hp_vol));
 
     err = nvs_commit(handle);
     if (err != ESP_OK) {

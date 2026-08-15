@@ -111,6 +111,9 @@ bool sound_comm_is_alive(void);
  */
 void sound_comm_get_cached_status(uint8_t *cpu_load_pct, uint8_t *underrun);
 
+/** Headphone plugged flag — updated by CMD_HP_STATUS frames from Board C. */
+extern bool s_hp_plugged;
+
 /* ── SD Card File Operations ─────────────────── */
 
 /** Maximum filename length for SD file listings */

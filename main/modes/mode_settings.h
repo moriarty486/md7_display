@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #ifndef SETTINGS_ITEM_COUNT
-#define SETTINGS_ITEM_COUNT 5
+#define SETTINGS_ITEM_COUNT 3
 #endif
 
 /* ── Shared state (extern for synthesizer_app.c + board_led.c) ── */
@@ -47,10 +47,6 @@ void settings_handle_c_high(void);
 
 /** Returns true if calibration is currently active. */
 bool settings_is_calibrating(void);
-
-/** Get current speaker/hp volume (used when saving to NVS). */
-uint8_t settings_get_speaker_vol(void);
-uint8_t settings_get_hp_vol(void);
 
 #ifdef __cplusplus
 }

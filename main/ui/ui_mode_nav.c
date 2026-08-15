@@ -29,6 +29,10 @@ static lv_obj_t    *s_page       = NULL;
 static lv_obj_t    *s_rows[SYNTH_MODE_COUNT]   = { NULL };
 static lv_obj_t    *s_labels[SYNTH_MODE_COUNT] = { NULL };
 
+/* Right-side volume display (blank area next to the bars) */
+static lv_obj_t *s_vol_kind = NULL;  /* "SPK" / "HP" */
+static lv_obj_t *s_vol_val  = NULL;  /* "80%" */
+
 /* ── Repaint row colours for current selection ──
  *  Callers run from the octave-poll task (no LVGL lock held). */
 static void nav_refresh(void)
@@ -64,10 +68,29 @@ void mode_nav_page_create(lv_obj_t *parent)
     lv_obj_set_pos(title, 1, -3);  /* same as Drum Looper / mode title */
 
     lv_obj_t *hint = lv_label_create(parent);
-    lv_label_set_text(hint, "turn M0 · release FN to enter");
+    lv_label_set_text(hint, "M0 mode · M1 volume");
     lv_obj_set_style_text_color(hint, lv_color_hex(C_TEXT_IDLE), 0);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
     lv_obj_set_pos(hint, 110, -3);
+
+    /* Volume display — right-hand side, in the blank area */
+    lv_obj_t *vol_title = lv_label_create(parent);
+    lv_label_set_text(vol_title, "VOL");
+    lv_obj_set_style_text_color(vol_title, lv_color_hex(C_TEXT_IDLE), 0);
+    lv_obj_set_style_text_font(vol_title, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(vol_title, 330, -3);
+
+    s_vol_kind = lv_label_create(parent);
+    lv_label_set_text(s_vol_kind, "SPK");
+    lv_obj_set_style_text_color(s_vol_kind, lv_color_hex(C_TEXT_SEL), 0);
+    lv_obj_set_style_text_font(s_vol_kind, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_vol_kind, 310, 16);
+
+    s_vol_val = lv_label_create(parent);
+    lv_label_set_text(s_vol_val, "80%");
+    lv_obj_set_style_text_color(s_vol_val, lv_color_hex(0xCCCCCC), 0);
+    lv_obj_set_style_text_font(s_vol_val, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_vol_val, 310, 40);
 
     for (int i = 0; i < SYNTH_MODE_COUNT; i++) {
         s_rows[i] = lv_obj_create(parent);
@@ -131,4 +154,39 @@ void mode_nav_step(int8_t dir)
     if (idx >= SYNTH_MODE_COUNT) idx = 0;
     s_selection = (synth_mode_t)idx;
     nav_refresh();
+}
+
+void mode_nav_set_selection(synth_mode_t mode)
+{
+    if (mode >= SYNTH_MODE_COUNT) return;
+    if (s_selection == mode) return;
+    s_selection = mode;
+    nav_refresh();
+}
+
+void mode_nav_update_volume(uint8_t vol, bool is_hp)
+{
+    if (!s_page || !s_vol_kind || !s_vol_val) return;
+    if (!lvgl_port_lock(0)) return;
+
+    lv_label_set_text(s_vol_kind, is_hp ? "HP" : "SPK");
+    lv_obj_set_style_text_color(s_vol_kind,
+                                lv_color_hex(is_hp ? 0xFFAA00 : C_TEXT_SEL), 0);
+    lv_label_set_text_fmt(s_vol_val, "%d%%", (int)vol);
+
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
+}
+
+void mode_nav_update_volume_none(void)
+{
+    if (!s_page || !s_vol_kind || !s_vol_val) return;
+    if (!lvgl_port_lock(0)) return;
+
+    lv_label_set_text(s_vol_kind, "—");
+    lv_obj_set_style_text_color(s_vol_kind, lv_color_hex(C_TEXT_IDLE), 0);
+    lv_label_set_text(s_vol_val, "—");
+
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
 }

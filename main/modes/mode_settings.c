@@ -22,16 +22,31 @@ static bool s_settings_editing = false;
 bool   s_calibration_active = false;
 
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "Bluetooth", "LED Bright", "Speaker Vol", "HP Volume", "Calibration"
+    "Bluetooth", "LED Bright", "Calibration"
 };
 
-/* ── UI labels (set by settings_page_create) ────── */
-struct _lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT] = { NULL };
+/* ── UI objects (set by settings_page_create) ────── */
+struct _lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT] = { NULL };  /* name labels */
 struct _lv_obj_t *s_settings_title = NULL;
 
+/* ── Nav-style row bars (matches ui_mode_nav.c) ── */
+#define SET_ROW_H    18
+#define SET_ROW_Y0   16
+#define SET_ROW_W    200
+
+#define C_ROW_BG       0x14161C
+#define C_ROW_SEL_BG   0x123A2C
+#define C_ROW_BORDER   0x2A2E38
+#define C_ROW_SEL_BOR  0x00FFCC
+#define C_TEXT_IDLE    0x7A7F8C
+#define C_TEXT_SEL     0x00FFCC
+#define C_AMBER        0xFFD700
+
+static lv_obj_t *s_settings_bars[SETTINGS_ITEM_COUNT] = { NULL };
+static lv_obj_t *s_settings_vals[SETTINGS_ITEM_COUNT] = { NULL };
+static lv_obj_t *s_settings_status = NULL;
+
 /* ── Settings values ────────────────────────────── */
-static uint8_t s_speaker_vol  = 80;
-static uint8_t s_hp_vol       = 60;
 uint8_t s_setting_brightness  = 80;
 
 /* ── Motor tracking ─────────────────────────────── */
@@ -47,30 +62,53 @@ extern synth_state_t s_synth_state;
 
 void settings_page_create(lv_obj_t *parent)
 {
-    /* Title bar */
+    /* Title — same position/style as Mode Nav / Drum Looper */
     s_settings_title = lv_label_create(parent);
-    lv_label_set_text(s_settings_title, "DiskL:choose  DiskR:value  Fn:exit");
-    lv_obj_set_style_text_color(s_settings_title, lv_color_hex(0x888888), 0);
-    lv_obj_set_pos(s_settings_title, 4, 2);
+    lv_label_set_text(s_settings_title, "Settings");
+    lv_obj_set_style_text_color(s_settings_title, lv_color_hex(C_TEXT_SEL), 0);
+    lv_obj_set_style_text_font(s_settings_title, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_settings_title, 1, -3);
+
+    /* Status line — right side, same spot as nav hint */
+    s_settings_status = lv_label_create(parent);
+    lv_label_set_text(s_settings_status, "M0 select · M1 adjust");
+    lv_obj_set_style_text_color(s_settings_status, lv_color_hex(C_TEXT_IDLE), 0);
+    lv_obj_set_style_text_font(s_settings_status, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_settings_status, 110, -3);
 
     for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
-        s_settings_labels[i] = lv_label_create(parent);
-        char buf[128];
-        snprintf(buf, sizeof(buf), "  %s", s_settings_names[i]);
-        lv_label_set_text(s_settings_labels[i], buf);
-        lv_obj_set_style_text_color(s_settings_labels[i], lv_color_hex(0xAAAAAA), 0);
-        lv_obj_set_pos(s_settings_labels[i], 4, 22 + i * 24);
+        s_settings_bars[i] = lv_obj_create(parent);
+        lv_obj_set_size(s_settings_bars[i], SET_ROW_W, SET_ROW_H);
+        lv_obj_set_pos(s_settings_bars[i], 4, SET_ROW_Y0 + i * SET_ROW_H);
+        lv_obj_set_style_bg_color(s_settings_bars[i], lv_color_hex(C_ROW_BG), 0);
+        lv_obj_set_style_bg_opa(s_settings_bars[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_settings_bars[i], 1, 0);
+        lv_obj_set_style_border_color(s_settings_bars[i], lv_color_hex(C_ROW_BORDER), 0);
+        lv_obj_set_style_pad_all(s_settings_bars[i], 0, 0);
+        lv_obj_set_style_radius(s_settings_bars[i], 4, 0);
+        lv_obj_clear_flag(s_settings_bars[i], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollbar_mode(s_settings_bars[i], LV_SCROLLBAR_MODE_OFF);
+
+        /* Name (left inside bar) */
+        s_settings_labels[i] = lv_label_create(s_settings_bars[i]);
+        lv_label_set_text(s_settings_labels[i], s_settings_names[i]);
+        lv_obj_set_style_text_color(s_settings_labels[i], lv_color_hex(C_TEXT_IDLE), 0);
+        lv_obj_set_style_text_font(s_settings_labels[i], &lv_font_montserrat_14, 0);
+        lv_obj_align(s_settings_labels[i], LV_ALIGN_LEFT_MID, 8, 0);
+
+        /* Value (right inside bar) */
+        s_settings_vals[i] = lv_label_create(s_settings_bars[i]);
+        lv_label_set_text(s_settings_vals[i], "");
+        lv_obj_set_style_text_color(s_settings_vals[i], lv_color_hex(C_TEXT_IDLE), 0);
+        lv_obj_set_style_text_font(s_settings_vals[i], &lv_font_montserrat_14, 0);
+        lv_obj_align(s_settings_vals[i], LV_ALIGN_RIGHT_MID, -8, 0);
     }
-    /* Enable recolor on calibration label for yellow "C" */
-    lv_label_set_recolor(s_settings_labels[4], true);
 }
 
 void settings_mode_enter(void)
 {
     s_settings_cursor = 0;
     s_settings_editing = false;
-    s_speaker_vol = s_synth_state.speaker_vol;
-    s_hp_vol = s_synth_state.hp_vol;
     s_setting_brightness = s_synth_state.led_brightness;
     s_calibration_active = false;
     s_last_m0_detent = -1;
@@ -94,7 +132,7 @@ bool settings_handle_fn_short_press(void)
 
 void settings_handle_c_high(void)
 {
-    if (s_settings_cursor == 4 && !s_calibration_active) {
+    if (s_settings_cursor == 2 && !s_calibration_active) {
         s_calibration_active = true;
         motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
         motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
@@ -108,41 +146,52 @@ bool settings_is_calibrating(void)
     return s_calibration_active;
 }
 
-uint8_t settings_get_speaker_vol(void) { return s_speaker_vol; }
-uint8_t settings_get_hp_vol(void)     { return s_hp_vol; }
-
 void settings_refresh_ui(void)
 {
     /* Guard: only refresh if settings page is visible */
     if (!lvgl_port_lock(0)) return;
 
     for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
-        if (s_settings_labels[i] == NULL) continue;
+        if (s_settings_labels[i] == NULL || s_settings_bars[i] == NULL) continue;
+
+        bool sel = (i == s_settings_cursor);
 
         char val_buf[16];
         const char *val_str = "";
-
         switch (i) {
         case 0: val_str = "---"; break;
         case 1: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness); val_str = val_buf; break;
-        case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_speaker_vol); val_str = val_buf; break;
-        case 3: snprintf(val_buf, sizeof(val_buf), "%d%%", s_hp_vol); val_str = val_buf; break;
-        case 4: val_str = s_calibration_active ? "Rotate Disks to Set Zero, Press Fn to Save" : "#FFD700 C# key to start"; break;
+        case 2: val_str = s_calibration_active ? "set zero" : "C# start"; break;
         }
+        lv_label_set_text(s_settings_vals[i], val_str);
 
-        lv_label_set_text_fmt(s_settings_labels[i],
-                 "%c%s: %s",
-                 (i == s_settings_cursor) ? '>' : ' ',
-                 s_settings_names[i], val_str);
+        /* Bar colours — same palette as mode nav */
+        lv_obj_set_style_bg_color(s_settings_bars[i],
+                                  lv_color_hex(sel ? C_ROW_SEL_BG : C_ROW_BG), 0);
+        lv_obj_set_style_border_color(s_settings_bars[i],
+                                      lv_color_hex(sel ? C_ROW_SEL_BOR : C_ROW_BORDER), 0);
+        lv_obj_set_style_text_color(s_settings_labels[i],
+                                    lv_color_hex(sel ? C_TEXT_SEL : C_TEXT_IDLE), 0);
 
-        if (i == s_settings_cursor) {
-            lv_obj_set_style_text_color(s_settings_labels[i],
-                lv_color_hex(0x00FF88), 0);
-        } else {
-            lv_obj_set_style_text_color(s_settings_labels[i],
-                lv_color_hex(0xAAAAAA), 0);
+        /* Calibration row: amber accents while active */
+        uint32_t val_col = sel ? C_TEXT_SEL : C_TEXT_IDLE;
+        if (i == 2 && s_calibration_active) {
+            val_col = C_AMBER;
+            lv_obj_set_style_border_color(s_settings_bars[i], lv_color_hex(C_AMBER), 0);
         }
+        lv_obj_set_style_text_color(s_settings_vals[i], lv_color_hex((int)val_col), 0);
     }
+
+    /* Status line */
+    if (s_settings_status) {
+        lv_label_set_text(s_settings_status,
+                          s_calibration_active
+                          ? "rotate disks · Fn save"
+                          : "M0 select · M1 adjust");
+        lv_obj_set_style_text_color(s_settings_status,
+                                    lv_color_hex(s_calibration_active ? C_AMBER : C_TEXT_IDLE), 0);
+    }
+
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
 }
@@ -165,18 +214,6 @@ void settings_update_notches(uint8_t m0_notch, uint8_t m1_notch)
                 led_strip_set_brightness(new_val);
                 s_synth_state.led_brightness = new_val;
                 ESP_LOGI(TAG, "LED brightness → %u%%", new_val);
-                synth_state_save_hw_settings(&s_synth_state);
-                break;
-        case 2: s_speaker_vol = new_val;
-                s_synth_state.speaker_vol = new_val;
-                ESP_LOGI(TAG, "Speaker vol → %u%%", new_val);
-                sound_comm_set_speaker_vol(new_val);
-                synth_state_save_hw_settings(&s_synth_state);
-                break;
-        case 3: s_hp_vol = new_val;
-                s_synth_state.hp_vol = new_val;
-                ESP_LOGI(TAG, "HP vol → %u%%", new_val);
-                sound_comm_set_hp_vol(new_val);
                 synth_state_save_hw_settings(&s_synth_state);
                 break;
         default: break;

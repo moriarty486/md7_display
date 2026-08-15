@@ -107,11 +107,70 @@ static synthesizer_page_t s_current_page = PAGE_MAIN;
 
 /* ── Fn key mode navigation ────────────────────── */
 #define FN_COOLDOWN_MS       300   /* debounce after a mode switch */
-#define NAV_NOTCH_SETTLE_MS  250   /* ignore M0 notches while Board B reconfigures */
 static uint32_t s_mode_switch_cooldown_ms = 0;
-static bool     s_nav_have_base        = false;
-static uint8_t  s_nav_last_m0_notch    = 0;
-static uint32_t s_nav_open_ms          = 0;
+static uint8_t  s_nav_last_m1_notch    = 0xFF;  /* 0xFF = unset */
+static uint8_t  s_nav_shown_hp         = 0xFF;  /* 1=HP shown, 0=SPK shown */
+static int      s_nav_vol_mode         = -1;    /* mode whose volume is displayed */
+
+/* Per-mode M0 home angle (centideg) — the disc jumps here on nav open
+ * and returns here on nav close. Each is i × 360°/7 (rounded to
+ * centideg), splitting the circle perfectly into 7 equal segments. */
+static const uint16_t s_nav_m0_home_cd[SYNTH_MODE_COUNT] = {
+    [SYNTH_MODE_FREE_PLAY]    = 0,      /* 0.0°   = 0 × 360/7 */
+    [SYNTH_MODE_CHORD]        = 5143,   /* 51.4°  = 1 × 360/7 */
+    [SYNTH_MODE_LOOPER]       = 10286,  /* 102.9° = 2 × 360/7 */
+    [SYNTH_MODE_BEAT_SAMPLER] = 15429,  /* 154.3° = 3 × 360/7 */
+    [SYNTH_MODE_SEQUENCER]    = 20571,  /* 205.7° = 4 × 360/7 */
+    [SYNTH_MODE_DJ_MIXER]     = 25714,  /* 257.1° = 5 × 360/7 */
+    [SYNTH_MODE_SETTINGS]     = 30857,  /* 308.6° = 6 × 360/7 */
+};
+
+/* M0 snap-on-open and restore-on-close state. */
+#define NAV_SNAP_RETRY_MS    150   /* re-send SET_ANGLE while a snap is in flight */
+static uint16_t s_nav_m0_orig_centideg     = 0;  /* captured at Fn press */
+static bool     s_nav_m0_snap_pending      = false;
+static uint32_t s_nav_m0_snap_start_ms     = 0;
+static uint16_t s_nav_m0_snap_target_cd    = 0;
+static uint32_t s_nav_m0_snap_last_send_ms = 0;
+static bool     s_nav_m0_restore_pending   = false;
+static uint32_t s_nav_m0_restore_start_ms  = 0;
+static uint32_t s_nav_m0_restore_last_send_ms = 0;
+
+/* M1 snap-once-then-release: SET_ANGLE spring-holds the disc toward the
+ * volume angle; re-sending DETENT mode after transit clears the hold so
+ * the user can turn the knob freely from there. */
+#define NAV_SNAP_SETTLE_MS   800
+static bool     s_nav_m1_snap_pending  = false;
+static uint32_t s_nav_m1_snap_start_ms = 0;
+
+/* Modes with a dedicated volume knob (Sequencer & Settings excluded) */
+static bool mode_has_volume(synth_mode_t m)
+{
+    return m == SYNTH_MODE_FREE_PLAY ||
+           m == SYNTH_MODE_CHORD ||
+           m == SYNTH_MODE_LOOPER ||
+           m == SYNTH_MODE_BEAT_SAMPLER ||
+           m == SYNTH_MODE_DJ_MIXER;
+}
+
+/* Snap M1 once toward vol% and arm the release timer. */
+static void nav_m1_snap(uint8_t vol)
+{
+    motor_comm_set_angle(1, (uint16_t)((uint32_t)vol * 356));
+    s_nav_m1_snap_pending  = true;
+    s_nav_m1_snap_start_ms = esp_timer_get_time() / 1000;
+    s_nav_last_m1_notch    = 0xFF;  /* discard in-flight notch frames */
+}
+
+/* Snap M0 once toward the given angle and arm the release timer. */
+static void nav_m0_snap(uint16_t centideg)
+{
+    motor_comm_set_angle(0, centideg);
+    s_nav_m0_snap_target_cd    = centideg;
+    s_nav_m0_snap_pending      = true;
+    s_nav_m0_snap_start_ms     = esp_timer_get_time() / 1000;
+    s_nav_m0_snap_last_send_ms = s_nav_m0_snap_start_ms;
+}
 
 /* ── Forward declarations ────────────────────────── */
 static void create_ui(lv_display_t *disp);
@@ -785,6 +844,17 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         break;
     }
 
+    /* Apply this mode's dedicated volume to Board C (skip Sequencer/Settings) */
+    if (mode_has_volume(mode)) {
+        s_synth_state.speaker_vol = s_synth_state.mode_spk_vol[mode];
+        s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[mode];
+        sound_comm_set_speaker_vol(s_synth_state.speaker_vol);
+        sound_comm_set_hp_vol(s_synth_state.hp_vol);
+        ESP_LOGI(TAG, "Mode volume [%s]: SPK=%u%% HP=%u%%",
+                 synthesizer_app_mode_name(mode),
+                 s_synth_state.speaker_vol, s_synth_state.hp_vol);
+    }
+
     /* Persist current mode to NVS */
     nvs_handle_t nvs_h;
     if (nvs_open("synth", NVS_READWRITE, &nvs_h) == ESP_OK) {
@@ -818,25 +888,69 @@ static void fn_key_state_update(bool pressed) {
         /* Enter the navigation overlay */
         mode_nav_open(s_current_mode);
 
-        /* M0 becomes a 6-detent traversal knob (one click per mode) */
+        /* Exit per-mode motor behaviours that would fight nav's M0/M1.
+         * Drum Looper's M0→M1 cascade would drag M1 while M0 traverses. */
+        if (s_current_mode == SYNTH_MODE_LOOPER) {
+            motor_comm_set_looper_cascade(false);
+            ESP_LOGI(TAG, "Nav open: looper cascade disabled");
+        }
+
+        /* M0 becomes a 7-detent traversal knob (one click per mode) */
         motor_comm_set_mode(0, MOTOR_MODE_DETENT);
         motor_comm_set_detents(0, (uint8_t)SYNTH_MODE_COUNT);
 
-        s_nav_have_base     = false;
-        s_nav_last_m0_notch = 0;
-        s_nav_open_ms       = now_ms;
-        ESP_LOGI(TAG, "Fn DOWN → mode nav (M0: %d detents)", (int)SYNTH_MODE_COUNT);
+        /* M1 becomes a 101-detent volume knob (SPK or HP, auto by detect) */
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(1, 101);
+
+        /* Capture the pre-nav angle ONLY when the disc is settled. If a
+         * previous restore is still in flight, keep its target instead —
+         * re-capturing a mid-flight angle would make the next restore
+         * land on the wrong position/mode on rapid press cycles. */
+        if (!s_nav_m0_restore_pending) {
+            uint16_t m0_deg = 0;
+            motor_comm_get_angle(0, &m0_deg);
+            s_nav_m0_orig_centideg = (uint16_t)((uint32_t)m0_deg * 100);
+        }
+        s_nav_m0_restore_pending  = false;   /* cancelled — re-armed on release */
+        s_nav_m0_restore_start_ms = 0;
+        nav_m0_snap(s_nav_m0_home_cd[s_current_mode]);
+
+        s_nav_last_m1_notch = 0xFF;
+        s_nav_vol_mode      = -1;
+
+        /* Show the current mode's volume + snap M1 once (then release) */
+        if (mode_has_volume(s_current_mode)) {
+            uint8_t v0 = s_hp_plugged ? s_synth_state.mode_hp_vol[s_current_mode]
+                                      : s_synth_state.mode_spk_vol[s_current_mode];
+            mode_nav_update_volume(v0, s_hp_plugged);
+            nav_m1_snap(v0);
+        } else {
+            mode_nav_update_volume_none();
+        }
+        s_nav_shown_hp  = s_hp_plugged ? 1 : 0;
+        s_nav_vol_mode  = (int)s_current_mode;
+        ESP_LOGI(TAG, "Fn DOWN → mode nav (M0: %d det, M1: vol)", (int)SYNTH_MODE_COUNT);
     } else {
         if (!mode_nav_is_active()) return;
 
         synth_mode_t sel = mode_nav_get_selection();
-        mode_nav_close();
 
+        /* Switch the underlying page FIRST, while the nav overlay still
+         * covers it. show_page() hides all pages including the overlay,
+         * so once the new page is shown we only then clear nav state.
+         * Hiding the overlay first would let LVGL paint one frame of the
+         * previous mode's content — the classic release flicker. */
         if (sel != s_current_mode) {
             synthesizer_app_set_mode(sel);
         } else {
             /* Same mode — restore motor config manually */
             apply_motor_table(sel);
+
+            /* Looper: nav disabled the M0→M1 cascade — re-enable it */
+            if (sel == SYNTH_MODE_LOOPER) {
+                motor_comm_set_looper_cascade(true);
+            }
 
             /* SFX browser was open on top: exit it and restore main page */
             if (sfx_mode_is_active()) {
@@ -850,6 +964,17 @@ static void fn_key_state_update(bool pressed) {
                 }
             }
         }
+
+        /* Clear nav state last — new page is already in place underneath */
+        mode_nav_close();
+
+        /* Restore M0 to the angle it had BEFORE entering nav: snap now,
+         * release via poll task after transit. */
+        motor_comm_set_angle(0, s_nav_m0_orig_centideg);
+        s_nav_m0_restore_pending   = true;
+        s_nav_m0_restore_start_ms  = esp_timer_get_time() / 1000;
+        s_nav_m0_restore_last_send_ms = s_nav_m0_restore_start_ms;
+
         ESP_LOGI(TAG, "Fn UP → jump to %s", synthesizer_app_mode_name(sel));
     }
 }
@@ -915,8 +1040,11 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Deferred sequencer UI refresh (avoids LVGL calls from RX task) ── */
         sequencer_process_deferred();
 
-        /* ── Looper nudge clock (sends CCW nudge at BPM rate during PLAY) ── */
-        looper_play_tick();
+        /* ── Looper nudge clock (sends CCW nudge at BPM rate during PLAY) ──
+         *  Skipped while nav is open — the nudge torque would fight M0. */
+        if (!mode_nav_is_active()) {
+            looper_play_tick();
+        }
 
         /* ── M0 cycling timer (Free Play only, runs at poll rate) ── */
         if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active() &&
@@ -939,30 +1067,107 @@ static void synth_octave_poll_task(void *pvParameters)
             motor_comm_set_detents(1, tbl->m[1].detents);
         }
 
-        /* ── Notch routing: mode nav consumes M0, else table callback ── */
+        /* ── Notch routing: mode nav consumes M0+M1, else table callback ── */
         if (mode_nav_is_active()) {
-            uint8_t m0_notch;
-            if (motor_comm_poll_notches(&m0_notch, NULL)) {
-                uint32_t now_ms2 = esp_timer_get_time() / 1000;
-                if (!s_nav_have_base || (now_ms2 - s_nav_open_ms) < NAV_NOTCH_SETTLE_MS) {
-                    /* Settling: keep re-baselining while Board B re-maps detents */
-                    s_nav_have_base     = true;
-                    s_nav_last_m0_notch = m0_notch;
-                } else {
-                    /* Shortest circular delta across SYNTH_MODE_COUNT detents */
-                    int d = (int)m0_notch - (int)s_nav_last_m0_notch;
-                    if (d > 3) d -= (int)SYNTH_MODE_COUNT;
-                    if (d < -3) d += (int)SYNTH_MODE_COUNT;
-                    if (d != 0) {
-                        s_nav_last_m0_notch = m0_notch;
-                        mode_nav_step(d > 0 ? 1 : -1);
+            uint8_t m0_notch = 0, m1_notch = 0;
+            if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
+                /* ── M0: ABSOLUTE angle mapping — notch 0..6 = mode index ── */
+                if (s_nav_m0_snap_pending) {
+                    /* Disc is self-moving toward its home angle — ignore
+                     * transient notch frames so modes don't flicker. */
+                } else if (m0_notch < (uint8_t)SYNTH_MODE_COUNT) {
+                    mode_nav_set_selection((synth_mode_t)m0_notch);
+                }
+
+                /* ── M1: absolute volume knob for the highlighted mode ── */
+                if (s_nav_m1_snap_pending) {
+                    /* Disc is self-moving toward its snap target — only
+                     * re-baseline so the first user turn reads cleanly. */
+                    s_nav_last_m1_notch = m1_notch;
+                } else if (m1_notch != s_nav_last_m1_notch) {
+                    s_nav_last_m1_notch = m1_notch;
+                    synth_mode_t sel_v = mode_nav_get_selection();
+                    if (mode_has_volume(sel_v)) {
+                        uint8_t v = m1_notch > 100 ? 100 : m1_notch;
+                        bool hp = s_hp_plugged;
+                        if (hp) {
+                            s_synth_state.mode_hp_vol[sel_v] = v;
+                            sound_comm_set_hp_vol(v);
+                        } else {
+                            s_synth_state.mode_spk_vol[sel_v] = v;
+                            sound_comm_set_speaker_vol(v);
+                        }
+                        synth_state_save_hw_settings(&s_synth_state);
+                        mode_nav_update_volume(v, hp);
+                        s_nav_shown_hp = hp ? 1 : 0;
+                        ESP_LOGI(TAG, "Nav volume [%s]: %s → %u%%",
+                                 synthesizer_app_mode_name(sel_v), hp ? "HP" : "SPK", v);
                     }
+                }
+            }
+
+            /* ── Snap release: after transit, drop back to detent mode
+             *  so the spring-hold clears and the disc turns freely. ── */
+            if (s_nav_m1_snap_pending &&
+                (esp_timer_get_time() / 1000 - s_nav_m1_snap_start_ms) >= NAV_SNAP_SETTLE_MS) {
+                s_nav_m1_snap_pending = false;
+                motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+                motor_comm_set_detents(1, 101);
+                s_nav_last_m1_notch = 0xFF;
+            }
+
+            /* ── M0 snap: re-send every 150ms in case Board B dropped the
+             *  first SET_ANGLE (manual-override cooldown). After transit,
+             *  release the hold so the disc turns freely at home. ── */
+            if (s_nav_m0_snap_pending) {
+                uint32_t t_snap = esp_timer_get_time() / 1000;
+                if (t_snap - s_nav_m0_snap_last_send_ms >= NAV_SNAP_RETRY_MS) {
+                    s_nav_m0_snap_last_send_ms = t_snap;
+                    motor_comm_set_angle(0, s_nav_m0_snap_target_cd);
+                }
+                if (t_snap - s_nav_m0_snap_start_ms >= NAV_SNAP_SETTLE_MS) {
+                    s_nav_m0_snap_pending = false;
+                    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+                    motor_comm_set_detents(0, (uint8_t)SYNTH_MODE_COUNT);
+                }
+            }
+
+            /* ── Volume display tracks highlighted mode + HP plug state ──
+             *  Same logic as settings brightness: the M1 disc stays free;
+             *  turning it writes the value via absolute notch reads. */
+            synth_mode_t sel_d = mode_nav_get_selection();
+            uint8_t hp_now = s_hp_plugged ? 1 : 0;
+            if ((int)sel_d != s_nav_vol_mode || hp_now != s_nav_shown_hp) {
+                s_nav_vol_mode = (int)sel_d;
+                s_nav_shown_hp = hp_now;
+                if (mode_has_volume(sel_d)) {
+                    uint8_t v = s_hp_plugged ? s_synth_state.mode_hp_vol[sel_d]
+                                             : s_synth_state.mode_spk_vol[sel_d];
+                    mode_nav_update_volume(v, s_hp_plugged);
+                    nav_m1_snap(v);  /* sync disc, then release */
+                } else {
+                    mode_nav_update_volume_none();
                 }
             }
         } else if (tbl->on_notches && !sfx_mode_is_active()) {
             uint8_t m0_notch, m1_notch;
             if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
                 tbl->on_notches(m0_notch, m1_notch);
+            }
+        }
+
+        /* ── M0 restore-to-home after nav exit: re-send the snap every
+         *  150ms in case Board B dropped it, then release the spring hold
+         *  by re-applying the mode table after transit. ── */
+        if (s_nav_m0_restore_pending && !mode_nav_is_active()) {
+            uint32_t t_rest = esp_timer_get_time() / 1000;
+            if (t_rest - s_nav_m0_restore_last_send_ms >= NAV_SNAP_RETRY_MS) {
+                s_nav_m0_restore_last_send_ms = t_rest;
+                motor_comm_set_angle(0, s_nav_m0_orig_centideg);
+            }
+            if (t_rest - s_nav_m0_restore_start_ms >= NAV_SNAP_SETTLE_MS) {
+                s_nav_m0_restore_pending = false;
+                apply_motor_table(s_current_mode);
             }
         }
 
@@ -1290,6 +1495,10 @@ esp_err_t synthesizer_app_init(void) {
 
     /* Apply persisted hardware settings to Board C (ES8388 volumes) */
     if (c_ready) {
+        if (mode_has_volume(s_current_mode)) {
+            s_synth_state.speaker_vol = s_synth_state.mode_spk_vol[s_current_mode];
+            s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[s_current_mode];
+        }
         ESP_LOGI(TAG, "Applying boot volume: SPK=%d%% HP=%d%%",
                  s_synth_state.speaker_vol, s_synth_state.hp_vol);
         sound_comm_set_speaker_vol(s_synth_state.speaker_vol);

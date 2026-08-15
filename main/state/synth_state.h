@@ -8,6 +8,7 @@
 #include "state/note_mapper.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
+#include "core/synthesizer_app.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -41,8 +42,10 @@ typedef struct {
     uint8_t          master_volume; /* 0–127 */
     int8_t           current_octave; /* -2 … +2, from Board B haptic knob */
     uint8_t          led_brightness; /* 0–100, persisted to NVS */
-    uint8_t          speaker_vol;    /* 0–100, persisted to NVS */
-    uint8_t          hp_vol;         /* 0–100, persisted to NVS */
+    uint8_t          speaker_vol;    /* 0–100, persisted to NVS (active-mode mirror) */
+    uint8_t          hp_vol;         /* 0–100, persisted to NVS (active-mode mirror) */
+    uint8_t          mode_spk_vol[SYNTH_MODE_COUNT]; /* per-mode speaker volume */
+    uint8_t          mode_hp_vol[SYNTH_MODE_COUNT];  /* per-mode headphone volume */
 } synth_state_t;
 
 /* ── Lifecycle ─────────────────────────────────── */

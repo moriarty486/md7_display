@@ -32,6 +32,15 @@ synth_mode_t mode_nav_get_selection(void);
 /** Move the highlight by ±1 with wrap-around. */
 void mode_nav_step(int8_t dir);
 
+/** Set the highlighted mode directly (absolute M0 notch mapping). */
+void mode_nav_set_selection(synth_mode_t mode);
+
+/** Update the right-side volume display (vol 0-100, is_hp selects SPK/HP). */
+void mode_nav_update_volume(uint8_t vol, bool is_hp);
+
+/** Show "—" for modes without a dedicated volume (Sequencer / Settings). */
+void mode_nav_update_volume_none(void);
+
 #ifdef __cplusplus
 }
 #endif
