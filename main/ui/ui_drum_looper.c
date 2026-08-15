@@ -1,13 +1,13 @@
 /*
- * ui_sequencer.c — Drum Sequencer LVGL page (16-step × 7-voice, 3-mode)
+ * ui_drum_looper.c — Drum Sequencer LVGL page (16-step × 7-voice, 3-mode)
  *
  * Visual grid with colored block cells (no text for status):
  *   Green block  = note active
  *   Dark block   = empty
  *   Bright green = active + current step
  */
-#include "ui_sequencer.h"
-#include "modes/mode_looper.h"
+#include "ui_drum_looper.h"
+#include "modes/mode_drum_looper.h"
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
 #include <stdio.h>

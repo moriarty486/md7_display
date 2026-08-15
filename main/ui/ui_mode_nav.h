@@ -1,0 +1,37 @@
+/*
+ * ui_mode_nav.h — Fn mode-navigation overlay (Board A)
+ *
+ * Hold Fn → overlay lists all 7 synth modes.
+ * M0 disc (Board B) traverses the list; releasing Fn jumps to
+ * the highlighted mode.
+ */
+#pragma once
+
+#include "core/synthesizer_app.h"
+#include "lvgl.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Create the overlay UI objects under the given parent (called with LVGL lock held). */
+void mode_nav_page_create(lv_obj_t *parent);
+
+/** Show the overlay with the given mode highlighted. */
+void mode_nav_open(synth_mode_t initial);
+
+/** Hide the overlay. */
+void mode_nav_close(void);
+
+/** True while the overlay is visible (Fn held). */
+bool mode_nav_is_active(void);
+
+/** Currently highlighted mode. */
+synth_mode_t mode_nav_get_selection(void);
+
+/** Move the highlight by ±1 with wrap-around. */
+void mode_nav_step(int8_t dir);
+
+#ifdef __cplusplus
+}
+#endif

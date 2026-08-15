@@ -96,25 +96,12 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=16,        .snap_on_enter=false },
         }
     },
-    /* ── Beat ──────────────────────────────────── */
-    [SYNTH_MODE_BEAT] = {
-        .mode_name = "Beat",
+    /* ── Beat & Sampler (merged) ──────────────── */
+    [SYNTH_MODE_BEAT_SAMPLER] = {
+        .mode_name = "Beat & Sampler",
         .track_octave = false,
         .on_angles = NULL,
-        .on_notches = NULL,
-        .m = {
-            { .label="Pattern",  .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=8,        .snap_on_enter=false },
-            { .label="Tempo",    .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=16,       .snap_on_enter=false },
-        }
-    },
-    /* ── Sampler ───────────────────────────────── */
-    [SYNTH_MODE_SAMPLER] = {
-        .mode_name = "Sampler",
-        .track_octave = false,
-        .on_angles = NULL,
-        .on_notches = mode_sampler_notches,
+        .on_notches = mode_beat_sampler_notches,
         .m = {
             /* M0: sample bank selector (Piano, Drums, SFX, Custom) */
             { .label="Bank",     .role=MOTOR_ROLE_DETENT_SELECTOR,
@@ -122,6 +109,28 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
             /* M1: octave shift */
             { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=5,        .snap_on_enter=false },
+        }
+    },
+    /* ── Sequencer (placeholder) ───────────────── */
+    [SYNTH_MODE_SEQUENCER] = {
+        .mode_name = "Sequencer",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = NULL,
+        .m = {
+            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
+            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
+        }
+    },
+    /* ── DJ Mixer (placeholder) ────────────────── */
+    [SYNTH_MODE_DJ_MIXER] = {
+        .mode_name = "DJ Mixer",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = NULL,
+        .m = {
+            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
+            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
         }
     },
     /* ── Settings ──────────────────────────────── */

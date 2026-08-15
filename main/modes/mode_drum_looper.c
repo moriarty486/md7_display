@@ -1,14 +1,14 @@
 /*
- * mode_looper.c — Drum Sequencer (16-step × 7-voice, 3-mode)
+ * mode_drum_looper.c — Drum Sequencer (16-step × 7-voice, 3-mode)
  *
  * M0/M1 cascade: M0=sub-zone(4 det), M1=zone(4 det)
  * Combined step = M1×4 + M0 → 0..15
  * M0 wrap-around (3→0) advances M1 by 1 notch.
  */
-#include "mode_looper.h"
+#include "mode_drum_looper.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
-#include "ui/ui_sequencer.h"
+#include "ui/ui_drum_looper.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
 #include "esp_timer.h"

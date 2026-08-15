@@ -23,6 +23,9 @@ typedef enum {
     PAGE_SETTINGS,
     PAGE_SFX,          /* Sound FX browser overlay */
     PAGE_LOOPER,       /* Drum sequencer */
+    PAGE_SEQUENCER,    /* Sequencer placeholder */
+    PAGE_DJ_MIXER,     /* DJ Mixer placeholder */
+    PAGE_MODE_NAV,     /* Fn mode-navigation overlay */
     PAGE_COUNT
 } synthesizer_page_t;
 
@@ -31,8 +34,9 @@ typedef enum {
     SYNTH_MODE_FREE_PLAY = 0,
     SYNTH_MODE_CHORD,
     SYNTH_MODE_LOOPER,
-    SYNTH_MODE_BEAT,
-    SYNTH_MODE_SAMPLER,
+    SYNTH_MODE_BEAT_SAMPLER,  /* merged Beat & Sampler */
+    SYNTH_MODE_SEQUENCER,     /* placeholder page */
+    SYNTH_MODE_DJ_MIXER,      /* placeholder page */
     SYNTH_MODE_SETTINGS,  /* always last for Fn-cycle wrap */
     SYNTH_MODE_COUNT
 } synth_mode_t;

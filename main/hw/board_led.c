@@ -5,7 +5,7 @@
 #include "hw/board_led.h"
 #include "core/pin_config_a.h"
 #include "state/synth_state.h"
-#include "modes/mode_looper.h"
+#include "modes/mode_drum_looper.h"
 #include "esp_log.h"
 #include "led_strip.h"
 #include "led_strip_spi.h"

@@ -205,7 +205,8 @@ static void motor_comm_rx_task(void *pvParameters)
                     }
                     /* ── Looper: direct dispatch for instant response ── */
                     extern int synthesizer_app_get_mode(void);
-                    if (synthesizer_app_get_mode() == 2) {
+                    extern bool mode_nav_is_active(void);
+                    if (synthesizer_app_get_mode() == 2 && !mode_nav_is_active()) {
                         extern void looper_update_notches(uint8_t, uint8_t);
                         looper_update_notches(s_m0_notch, s_m1_notch);
                     }

@@ -1,5 +1,5 @@
 /*
- * ui_sequencer.h — Drum Sequencer LVGL page
+ * ui_drum_looper.h — Drum Sequencer LVGL page
  */
 #pragma once
 

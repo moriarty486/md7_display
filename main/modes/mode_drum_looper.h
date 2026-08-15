@@ -1,5 +1,5 @@
 /*
- * mode_looper.h — Drum Sequencer (16-step × 7-voice, 3-mode)
+ * mode_drum_looper.h — Drum Sequencer (16-step × 7-voice, 3-mode)
  *
  *  ── Voices ──────────────────────────────────
  *  Low C → High C white keys toggle 7 drum voices.

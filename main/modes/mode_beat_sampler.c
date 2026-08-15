@@ -1,8 +1,8 @@
 /*
- * mode_sampler.c — Sampler mode (SD file browser + preset picker)
+ * mode_beat_sampler.c — Beat & Sampler mode (SD file browser + preset picker)
  * Extracted from synthesizer_app.c
  */
-#include "mode_sampler.h"
+#include "mode_beat_sampler.h"
 #include "mode_chord.h"       /* s_chord_label */
 #include "mode_freeplay.h"    /* s_fp_engine_label, s_fp_octave_label */
 #include "comm/sound_comm.h"
@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static const char *TAG = "SYNTH";
+static const char *TAG = "BEAT_SMP";
 
 /* ── Global state (extern'd via mode_chord.h / mode_freeplay.h) ── */
 // s_chord_label   — used for file/preset listings
@@ -56,12 +56,12 @@ extern bool s_btn_aux2_pressed;
  *  Public API
  * ═══════════════════════════════════════════════════ */
 
-bool sampler_is_file_explorer_active(void)
+bool beat_sampler_is_file_explorer_active(void)
 {
     return s_file_explorer_active;
 }
 
-void sampler_mode_enter(void)
+void beat_sampler_mode_enter(void)
 {
     piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
@@ -73,13 +73,13 @@ void sampler_mode_enter(void)
     s_file_cursor = 0;
 }
 
-void sampler_mode_exit(void)
+void beat_sampler_mode_exit(void)
 {
     s_file_explorer_active = false;
     s_file_list_loaded = false;
 }
 
-void sampler_handle_aux1(void)
+void beat_sampler_handle_aux1(void)
 {
     /* ── PICK_PRESET: load the selected preset ── */
     if (s_sampler_ui == SAMPLER_UI_PICK_PRESET && s_sampler_preset_count > 0) {
@@ -147,7 +147,7 @@ void sampler_handle_aux1(void)
     }
 }
 
-void sampler_handle_aux2(void)
+void beat_sampler_handle_aux2(void)
 {
     /* ── Back from preset picker ── */
     if (s_sampler_ui == SAMPLER_UI_PICK_PRESET) {
@@ -161,7 +161,7 @@ void sampler_handle_aux2(void)
     }
 }
 
-void sampler_poll(void)
+void beat_sampler_poll(void)
 {
     int count = 0;
     uint8_t loaded_bank = 0xFF;
@@ -247,7 +247,7 @@ void sampler_poll(void)
     }
 }
 
-void sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
+void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
     /* ── File explorer mode: M0 angle navigates file list ── */
     if (s_file_explorer_active && s_file_list_loaded && s_file_count > 0) {

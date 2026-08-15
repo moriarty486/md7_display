@@ -19,12 +19,15 @@
 #include "comm/sound_comm.h"
 #include "modes/mode_chord.h"
 #include "modes/mode_freeplay.h"
-#include "modes/mode_sampler.h"
+#include "modes/mode_beat_sampler.h"
 #include "modes/mode_settings.h"
 #include "modes/mode_sfx.h"
-#include "modes/mode_looper.h"
+#include "modes/mode_drum_looper.h"
 #include "ui/ui_sfx.h"
-#include "ui/ui_sequencer.h"
+#include "ui/ui_drum_looper.h"
+#include "ui/ui_mode_nav.h"
+#include "ui/ui_sequencer_mode.h"
+#include "ui/ui_dj_mixer.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "ui/ui_components.h"
@@ -37,7 +40,7 @@
 /* Per-mode forward declarations (must precede motor_table.h) */
 static void mode_freeplay_angles(float m0, float m1, int8_t oct);
 static void mode_chord_notches(uint8_t m0n, uint8_t m1n);
-static void mode_sampler_notches(uint8_t m0n, uint8_t m1n);
+static void mode_beat_sampler_notches(uint8_t m0n, uint8_t m1n);
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 
 #include "core/motor_table.h"
@@ -99,16 +102,16 @@ synth_state_t s_synth_state;
 
 /* ── Mode & page state (Phase 0.3) ─────────────── */
 synth_mode_t     s_current_mode = SYNTH_MODE_FREE_PLAY;  /* non-static for led_strip.c */
-static synth_mode_t s_prev_mode = SYNTH_MODE_FREE_PLAY;
 static lv_obj_t        *s_page_objs[PAGE_COUNT] = { NULL };
 static synthesizer_page_t s_current_page = PAGE_MAIN;
 
-/* ── Fn key state for mode switching ───────────── */
-static bool     s_fn_long_press_pending = false;
-static uint32_t s_fn_press_start_ms     = 0;
-#define FN_LONG_PRESS_MS   400   /* hold duration for settings toggle */
-#define FN_COOLDOWN_MS     300   /* debounce after mode switch */
+/* ── Fn key mode navigation ────────────────────── */
+#define FN_COOLDOWN_MS       300   /* debounce after a mode switch */
+#define NAV_NOTCH_SETTLE_MS  250   /* ignore M0 notches while Board B reconfigures */
 static uint32_t s_mode_switch_cooldown_ms = 0;
+static bool     s_nav_have_base        = false;
+static uint8_t  s_nav_last_m0_notch    = 0;
+static uint32_t s_nav_open_ms          = 0;
 
 /* ── Forward declarations ────────────────────────── */
 static void create_ui(lv_display_t *disp);
@@ -276,6 +279,38 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_add_flag(s_page_objs[PAGE_LOOPER], LV_OBJ_FLAG_HIDDEN);
     sequencer_page_create(s_page_objs[PAGE_LOOPER]);
 
+    /* PAGE_SEQUENCER — placeholder page */
+    s_page_objs[PAGE_SEQUENCER] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_SEQUENCER], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_SEQUENCER], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_SEQUENCER], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_SEQUENCER], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_SEQUENCER], 0, 0);
+    lv_obj_add_flag(s_page_objs[PAGE_SEQUENCER], LV_OBJ_FLAG_HIDDEN);
+    sequencer_mode_page_create(s_page_objs[PAGE_SEQUENCER]);
+
+    /* PAGE_DJ_MIXER — placeholder page */
+    s_page_objs[PAGE_DJ_MIXER] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_DJ_MIXER], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_DJ_MIXER], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_DJ_MIXER], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_DJ_MIXER], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_DJ_MIXER], 0, 0);
+    lv_obj_add_flag(s_page_objs[PAGE_DJ_MIXER], LV_OBJ_FLAG_HIDDEN);
+    dj_mixer_page_create(s_page_objs[PAGE_DJ_MIXER]);
+
+    /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
+    s_page_objs[PAGE_MODE_NAV] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_MODE_NAV], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_MODE_NAV], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_MODE_NAV], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MODE_NAV], LV_OPA_90, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_MODE_NAV], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_MODE_NAV], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MODE_NAV], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_MODE_NAV], LV_OBJ_FLAG_HIDDEN);
+    mode_nav_page_create(s_page_objs[PAGE_MODE_NAV]);
+
     s_current_page = PAGE_BOOT;
 
     /* One-shot screen capture after 3 seconds — disabled for now */
@@ -308,6 +343,9 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 
     int idx = (int)note - 60;  /* C4=60 → index 0, B4=71 → index 11 */
     if (idx < 0 || idx >= NUM_KEYS) return;
+
+    /* ── Mode navigation active (Fn held): suppress key actions ── */
+    if (mode_nav_is_active()) return;
 
     /* ── Settings mode: keys muted, motors control menus ── */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
@@ -418,14 +456,14 @@ static void btn_gpio_poll(void) {
     bool aux3    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX3)   == 0);
 
     /* ── AUX1 press edge (was btn_dispatch_task) ── */
-    if (aux1 && !s_btn_aux1_pressed) {
+    if (aux1 && !s_btn_aux1_pressed && !mode_nav_is_active()) {
         int m = synthesizer_app_get_mode();
         if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
-        else if (m == SYNTH_MODE_SAMPLER) sampler_handle_aux1();
+        else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
     }
 
     /* ── AUX3 press edge (was btn_dispatch_task) ── */
-    if (aux3 && !s_btn_aux3_pressed) {
+    if (aux3 && !s_btn_aux3_pressed && !mode_nav_is_active()) {
         if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER)
             looper_handle_aux3();
     }
@@ -443,7 +481,6 @@ static void fn_key_poll(void) {
     btn_gpio_poll();
 
     static bool s_prev_fn = false;
-    uint32_t now_ms = esp_timer_get_time() / 1000;
 
     /* Edge-triggered: press / release */
     if (s_btn_fn_pressed != s_prev_fn) {
@@ -451,32 +488,13 @@ static void fn_key_poll(void) {
         fn_key_state_update(s_btn_fn_pressed);
     }
 
-    /* Level-triggered: fire long-press immediately when threshold
-     * is crossed while the key is STILL HELD, not waiting for release. */
-    if (s_btn_fn_pressed && s_fn_long_press_pending) {
-        uint32_t held_ms = now_ms - s_fn_press_start_ms;
-        if (held_ms >= FN_LONG_PRESS_MS) {
-            /* Fire the long-press action once */
-            s_fn_long_press_pending = false;
-            if (s_current_mode == SYNTH_MODE_SETTINGS) {
-                synthesizer_app_set_mode(s_prev_mode);
-                ESP_LOGI(TAG, "Fn LONG HOLD → exit Settings → %s",
-                         synthesizer_app_mode_name(s_current_mode));
-            } else if (s_current_mode == SYNTH_MODE_LOOPER) {
-                /* Looper: FN long-press does nothing — short press cycles modes */
-                ESP_LOGI(TAG, "Fn LONG HOLD → ignored in Looper mode");
-            } else {
-                synthesizer_app_set_mode(SYNTH_MODE_SETTINGS);
-                ESP_LOGI(TAG, "Fn LONG HOLD → enter Settings");
-            }
-        }
-    }
-
     /* C_HIGH: sends sound in all modes, motor tracking in freeplay */
     static bool s_prev_c_high = false;
     if (s_btn_c_high_pressed != s_prev_c_high) {
         s_prev_c_high = s_btn_c_high_pressed;
-        if (s_btn_c_high_pressed) {
+        if (mode_nav_is_active()) {
+            /* Nav overlay active — skip C_HIGH action */
+        } else if (s_btn_c_high_pressed) {
             int8_t oct = s_synth_state.current_octave;
             s_btn_c_high_octave = oct;  /* save for matching note-off */
             int midi_note = 72 + (int)oct * 12;
@@ -505,7 +523,7 @@ static void fn_key_poll(void) {
         static bool s_prev_aux2_global = false;
         if (s_btn_aux2_pressed != s_prev_aux2_global) {
             s_prev_aux2_global = s_btn_aux2_pressed;
-            if (s_btn_aux2_pressed) {
+            if (s_btn_aux2_pressed && !mode_nav_is_active()) {
                 if (s_current_mode == SYNTH_MODE_LOOPER) {
                     looper_cycle_bpm();
                 } else if (sfx_mode_is_active()) {
@@ -549,11 +567,11 @@ static void fn_key_poll(void) {
     /* ── AUX1 & AUX3: press-edge actions handled by btn_gpio_poll() ── */
 
     /* ── AUX3: Free Play M1 cycle role ── */
-    if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !sampler_is_file_explorer_active()) {
+    if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !beat_sampler_is_file_explorer_active()) {
         static bool s_prev_aux3 = false;
         if (s_btn_aux3_pressed != s_prev_aux3) {
             s_prev_aux3 = s_btn_aux3_pressed;
-            if (s_btn_aux3_pressed) {
+            if (s_btn_aux3_pressed && !mode_nav_is_active()) {
                 m1_cycle_role();
             }
         }
@@ -573,8 +591,9 @@ const char *synthesizer_app_mode_name(synth_mode_t mode) {
     case SYNTH_MODE_FREE_PLAY: return "Free Play";
     case SYNTH_MODE_CHORD:     return "Chord";
     case SYNTH_MODE_LOOPER:    return "Looper";
-    case SYNTH_MODE_BEAT:      return "Beat";
-    case SYNTH_MODE_SAMPLER:   return "Sampler";
+    case SYNTH_MODE_BEAT_SAMPLER: return "Beat & Sampler";
+    case SYNTH_MODE_SEQUENCER: return "Sequencer";
+    case SYNTH_MODE_DJ_MIXER:  return "DJ Mixer";
     case SYNTH_MODE_SETTINGS:  return "Settings";
     default:                   return "Unknown";
     }
@@ -664,8 +683,8 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     }
 
     /* Close file explorer when leaving sampler mode */
-    if (s_current_mode == SYNTH_MODE_SAMPLER && mode != SYNTH_MODE_SAMPLER) {
-        sampler_mode_exit();
+    if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER && mode != SYNTH_MODE_BEAT_SAMPLER) {
+        beat_sampler_mode_exit();
         /* Hide the chord label — sampler uses it for file/preset UI,
          * other modes use it for their own purposes. */
         if (lvgl_port_lock(0)) {
@@ -678,7 +697,6 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
              synthesizer_app_mode_name(s_current_mode),
              synthesizer_app_mode_name(mode));
 
-    s_prev_mode = s_current_mode;
     s_current_mode = mode;
     s_mode_switch_cooldown_ms = esp_timer_get_time() / 1000;
 
@@ -741,12 +759,15 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         }
         looper_mode_enter();
         break;
-    case SYNTH_MODE_BEAT:
+    case SYNTH_MODE_BEAT_SAMPLER:
         synthesizer_app_show_page(PAGE_MAIN);
+        beat_sampler_mode_enter();
         break;
-    case SYNTH_MODE_SAMPLER:
-        synthesizer_app_show_page(PAGE_MAIN);
-        sampler_mode_enter();
+    case SYNTH_MODE_SEQUENCER:
+        synthesizer_app_show_page(PAGE_SEQUENCER);
+        break;
+    case SYNTH_MODE_DJ_MIXER:
+        synthesizer_app_show_page(PAGE_DJ_MIXER);
         break;
     case SYNTH_MODE_SETTINGS:
         /* Show page FIRST so user sees the settings UI while motors snap */
@@ -773,61 +794,63 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     }
 }
 
-/* ── Fn key state tracking ────────────────────────
- *  Called on press AND release edges by fn_key_poll().
- *  Long-press is handled by the level-triggered timer
- *  in fn_key_poll() itself — this function only handles
- *  the short-press (mode cycle) on release.            */
+/* ── Fn key mode navigation ────────────────────────
+ *  Press   → open mode-nav overlay, M0 becomes a 6-detent selector
+ *  Release → jump to the highlighted mode               */
 static void fn_key_state_update(bool pressed) {
     uint32_t now_ms = esp_timer_get_time() / 1000;
 
-    /* Cooldown: ignore Fn key for a short window after mode switch */
-    if ((now_ms - s_mode_switch_cooldown_ms) < FN_COOLDOWN_MS) {
-        return;
-    }
-
     if (pressed) {
-        /* Fn pressed — start long-press timer */
-        if (!s_fn_long_press_pending) {
-            s_fn_press_start_ms = now_ms;
-            s_fn_long_press_pending = true;
-            ESP_LOGI(TAG, "Fn key DOWN — hold %dms for Settings",
-                     FN_LONG_PRESS_MS);
+        /* Cooldown: ignore Fn for a short window after a mode switch */
+        if ((now_ms - s_mode_switch_cooldown_ms) < FN_COOLDOWN_MS) {
+            return;
         }
-    } else {
-        /* Fn released — if still pending, it was a short press */
-        if (s_fn_long_press_pending) {
-            s_fn_long_press_pending = false;
-            uint32_t held_ms = now_ms - s_fn_press_start_ms;
 
-            if (held_ms < FN_LONG_PRESS_MS) {
-                /* Short press */
-                if (s_current_mode == SYNTH_MODE_SETTINGS && settings_is_calibrating()) {
-                    /* Confirm calibration: save zero point */
-                    settings_handle_fn_short_press();
-                    /* Restore from table */
-                    apply_motor_table(SYNTH_MODE_SETTINGS);
-                    ESP_LOGI(TAG, "Calibration: saved → restored knob mode");
-                    settings_refresh_ui();
-                } else if (s_current_mode == SYNTH_MODE_SETTINGS) {
-                    /* Short press in settings → exit to previous mode */
-                    synthesizer_app_set_mode(s_prev_mode);
-                    ESP_LOGI(TAG, "Fn SHORT press → exit Settings → %s",
-                             synthesizer_app_mode_name(s_current_mode));
-                } else {
-                    synth_mode_t next = s_current_mode;
-                    do {
-                        next = (synth_mode_t)((int)next + 1);
-                        if (next >= SYNTH_MODE_SETTINGS) next = SYNTH_MODE_FREE_PLAY;
-                    } while (next == SYNTH_MODE_SETTINGS);
-                    synthesizer_app_set_mode(next);
-                    ESP_LOGI(TAG, "Fn SHORT press → cycle to %s",
-                             synthesizer_app_mode_name(s_current_mode));
+        /* Calibration confirm kept as-is: Fn saves the zero point */
+        if (s_current_mode == SYNTH_MODE_SETTINGS && settings_is_calibrating()) {
+            settings_handle_fn_short_press();
+            apply_motor_table(SYNTH_MODE_SETTINGS);
+            ESP_LOGI(TAG, "Calibration: saved → restored knob mode");
+            settings_refresh_ui();
+            return;
+        }
+
+        /* Enter the navigation overlay */
+        mode_nav_open(s_current_mode);
+
+        /* M0 becomes a 6-detent traversal knob (one click per mode) */
+        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(0, (uint8_t)SYNTH_MODE_COUNT);
+
+        s_nav_have_base     = false;
+        s_nav_last_m0_notch = 0;
+        s_nav_open_ms       = now_ms;
+        ESP_LOGI(TAG, "Fn DOWN → mode nav (M0: %d detents)", (int)SYNTH_MODE_COUNT);
+    } else {
+        if (!mode_nav_is_active()) return;
+
+        synth_mode_t sel = mode_nav_get_selection();
+        mode_nav_close();
+
+        if (sel != s_current_mode) {
+            synthesizer_app_set_mode(sel);
+        } else {
+            /* Same mode — restore motor config manually */
+            apply_motor_table(sel);
+
+            /* SFX browser was open on top: exit it and restore main page */
+            if (sfx_mode_is_active()) {
+                sfx_mode_exit();
+                if (lvgl_port_lock(0)) {
+                    if (s_page_objs[PAGE_SFX])
+                        lv_obj_add_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
+                    if (s_page_objs[PAGE_MAIN])
+                        lv_obj_remove_flag(s_page_objs[PAGE_MAIN], LV_OBJ_FLAG_HIDDEN);
+                    lvgl_port_unlock();
                 }
             }
-            /* Long-press was already handled by the level-triggered
-             * timer in fn_key_poll() — nothing to do here. */
         }
+        ESP_LOGI(TAG, "Fn UP → jump to %s", synthesizer_app_mode_name(sel));
     }
 }
 
@@ -853,8 +876,8 @@ static void mode_chord_notches(uint8_t m0n, uint8_t m1n) {
     chord_update_notches(m0n, m1n);
 }
 
-static void mode_sampler_notches(uint8_t m0n, uint8_t m1n) {
-    sampler_update_notches(m0n, m1n);
+static void mode_beat_sampler_notches(uint8_t m0n, uint8_t m1n) {
+    beat_sampler_update_notches(m0n, m1n);
 }
 
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n) {
@@ -867,7 +890,7 @@ static void mode_settings_notches(uint8_t m0n, uint8_t m1n) {
 static void synth_octave_poll_task(void *pvParameters)
 {
     (void)pvParameters;
-    ESP_LOGI(TAG, "Octave poll task started (50 ms interval)");
+    ESP_LOGI(TAG, "Octave poll task started (10 ms interval)");
 
     /* Init per‑key state and set initial LED colours */
     for (int i = 0; i < NUM_KEYS; i++) s_key_octave[i] = -99;
@@ -879,8 +902,8 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Read current mode table ────────────── */
         const mode_motor_table_t *tbl = &s_motor_table[s_current_mode];
 
-        /* ── Octave tracking (only if mode uses it, skip during SFX browser) ── */
-        if (tbl->track_octave && !sfx_mode_is_active()) {
+        /* ── Octave tracking (only if mode uses it, skip during SFX/nav) ── */
+        if (tbl->track_octave && !sfx_mode_is_active() && !mode_nav_is_active()) {
             bool fwd = (s_current_mode != SYNTH_MODE_FREE_PLAY);
             if (synth_state_poll_octave(&s_synth_state, fwd)) led_dirty = true;
             if (led_dirty) { led_refresh(); led_dirty = false; }
@@ -896,7 +919,8 @@ static void synth_octave_poll_task(void *pvParameters)
         looper_play_tick();
 
         /* ── M0 cycling timer (Free Play only, runs at poll rate) ── */
-        if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active() &&
+            !mode_nav_is_active()) {
             freeplay_cycle_tick();
         }
 
@@ -906,6 +930,7 @@ static void synth_octave_poll_task(void *pvParameters)
         if (s_current_mode == SYNTH_MODE_SETTINGS &&
             !settings_is_calibrating() &&
             !sfx_mode_is_active() &&
+            !mode_nav_is_active() &&
             (now_ms - s_last_mode_send_ms) >= 500) {
             s_last_mode_send_ms = now_ms;
             motor_comm_set_mode(0, MOTOR_MODE_DETENT);
@@ -914,16 +939,35 @@ static void synth_octave_poll_task(void *pvParameters)
             motor_comm_set_detents(1, tbl->m[1].detents);
         }
 
-        /* ── Dispatch notches via table callback (skip during SFX browser) ── */
-        if (tbl->on_notches && !sfx_mode_is_active()) {
+        /* ── Notch routing: mode nav consumes M0, else table callback ── */
+        if (mode_nav_is_active()) {
+            uint8_t m0_notch;
+            if (motor_comm_poll_notches(&m0_notch, NULL)) {
+                uint32_t now_ms2 = esp_timer_get_time() / 1000;
+                if (!s_nav_have_base || (now_ms2 - s_nav_open_ms) < NAV_NOTCH_SETTLE_MS) {
+                    /* Settling: keep re-baselining while Board B re-maps detents */
+                    s_nav_have_base     = true;
+                    s_nav_last_m0_notch = m0_notch;
+                } else {
+                    /* Shortest circular delta across SYNTH_MODE_COUNT detents */
+                    int d = (int)m0_notch - (int)s_nav_last_m0_notch;
+                    if (d > 3) d -= (int)SYNTH_MODE_COUNT;
+                    if (d < -3) d += (int)SYNTH_MODE_COUNT;
+                    if (d != 0) {
+                        s_nav_last_m0_notch = m0_notch;
+                        mode_nav_step(d > 0 ? 1 : -1);
+                    }
+                }
+            }
+        } else if (tbl->on_notches && !sfx_mode_is_active()) {
             uint8_t m0_notch, m1_notch;
             if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
                 tbl->on_notches(m0_notch, m1_notch);
             }
         }
 
-        /* ── Dispatch angles via table callback (skip during SFX browser) ── */
-        if (tbl->on_angles && !sfx_mode_is_active()) {
+        /* ── Dispatch angles via table callback (skip during SFX/nav) ── */
+        if (tbl->on_angles && !sfx_mode_is_active() && !mode_nav_is_active()) {
             float m0_deg, m1_deg;
             if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
                 tbl->on_angles(m0_deg, m1_deg, s_synth_state.current_octave);
@@ -940,7 +984,7 @@ static void synth_octave_poll_task(void *pvParameters)
 #endif
 
         /* ── SFX browser poll (M0 angle → FX selection) ── */
-        if (sfx_mode_is_active()) {
+        if (sfx_mode_is_active() && !mode_nav_is_active()) {
             sfx_mode_poll();
             static uint16_t s_last_sfx_disp = 0xFFFF;
             uint16_t fx = sfx_get_current_fx();
@@ -951,8 +995,11 @@ static void synth_octave_poll_task(void *pvParameters)
         }
 
         /* ── Poll SD card responses (file list & load confirm) ── */
-        sampler_poll();
+        beat_sampler_poll();
 
+        /* CONFIG_FREERTOS_HZ=100 → 1 tick = 10 ms. Must stay ≥1 tick:
+         * a 0-tick delay returns immediately and busy-loops this task,
+         * starving IDLE0 and tripping the task watchdog. */
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
@@ -968,7 +1015,9 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_MOTOR_ASSIGN ? "MotorAssign" :
              page == PAGE_SETTINGS ? "Settings" :
              page == PAGE_SFX ? "SFX" :
-             page == PAGE_LOOPER ? "Looper" : "?");
+             page == PAGE_LOOPER ? "Looper" :
+             page == PAGE_SEQUENCER ? "Sequencer" :
+             page == PAGE_DJ_MIXER ? "DJ Mixer" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;
@@ -1021,6 +1070,7 @@ esp_err_t synthesizer_app_init(void) {
     port_cfg.task_priority = 7;
     port_cfg.task_stack     = 16384;
     port_cfg.task_affinity  = 1;   /* LVGL on Core 1 — isolated from UI/main on Core 0 */
+    port_cfg.task_max_sleep_ms = 5;  /* never idle-sleep long — responsive rendering */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
     ESP_LOGI(TAG, "Creating LVGL display (428x142, dual-buffer, PARTIAL, 40MHz DMA)");
@@ -1226,8 +1276,8 @@ esp_err_t synthesizer_app_init(void) {
      * is restored from NVS and no mode switch occurs.
      * Must run AFTER show_page(PAGE_MAIN) so sampler doesn't
      * steal the boot-bar animation. */
-    if (b_ready && s_current_mode == SYNTH_MODE_SAMPLER) {
-        sampler_mode_enter();
+    if (b_ready && s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
+        beat_sampler_mode_enter();
     }
     if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
         /* Free Play uses per-note CMD_NOTE_ON — suppress bitmask sender */
