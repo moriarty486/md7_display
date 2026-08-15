@@ -73,8 +73,8 @@
 #define PIN_BTN_C_HIGH   4
 #define PIN_BTN_FN       5
 #define PIN_BTN_AUX1     6
-#define PIN_BTN_AUX3     1
-#define PIN_BTN_AUX2     7
+#define PIN_BTN_AUX2     1
+#define PIN_BTN_AUX3     7
 
 #define NUM_PIANO_KEYS  12
 

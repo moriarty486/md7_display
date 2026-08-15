@@ -56,6 +56,17 @@ void freeplay_set_patch(uint16_t fx_id);
 /** Cycle M1 expression role (AUX3 button). */
 void m1_cycle_role(void);
 
+/* ── UI lifecycle (vibrant Free Play decoration) ── */
+
+/** Create Free Play UI objects under the page (called with LVGL lock held). */
+void freeplay_ui_create(lv_obj_t *parent);
+
+/** Show Free Play UI (mode entered). */
+void freeplay_ui_enter(void);
+
+/** Hide Free Play UI (mode exited). */
+void freeplay_ui_exit(void);
+
 #ifdef __cplusplus
 }
 #endif

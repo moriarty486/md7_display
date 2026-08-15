@@ -237,24 +237,14 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_pad_all(s_page_objs[PAGE_MAIN], 0, 0);
     lv_obj_add_flag(s_page_objs[PAGE_MAIN], LV_OBJ_FLAG_HIDDEN);  /* hidden until init done */
 
-    /* Phase 1.2: Free Play dynamic overlay (no old Figma UI) */
-    s_fp_engine_label = lv_label_create(s_page_objs[PAGE_MAIN]);
-    lv_label_set_text(s_fp_engine_label, "Engine: --");
-    lv_obj_set_style_text_color(s_fp_engine_label, lv_color_hex(0x00FFCC), 0);
-    lv_obj_set_style_text_font(s_fp_engine_label, &lv_font_montserrat_14, 0);
-  //  lv_obj_set_style_text_align(s_fp_engine_label, LV_TEXT_ALIGN_CENTER, 0);
-  //  lv_obj_set_width(s_fp_engine_label, 70);
-    lv_obj_set_pos(s_fp_engine_label, 280, -3);  /* same as PLAY/PAUSE in Drum Looper */
+    /* Phase 1.2: Free Play dynamic overlay (vibrant UI) */
+    freeplay_ui_create(s_page_objs[PAGE_MAIN]);
 
     s_fp_octave_label = lv_label_create(s_page_objs[PAGE_MAIN]);
     lv_label_set_text(s_fp_octave_label, "C4");
-    lv_obj_set_style_text_color(s_fp_octave_label, lv_color_hex(0x8888FF), 0);
-    lv_obj_set_pos(s_fp_octave_label, 4, LCD_V_RES - 18);
-
-    s_fp_pitch_label = lv_label_create(s_page_objs[PAGE_MAIN]);
-    lv_label_set_text(s_fp_pitch_label, "Bend: --");
-    lv_obj_set_style_text_color(s_fp_pitch_label, lv_color_hex(0xFFAA00), 0);
-    lv_obj_set_pos(s_fp_pitch_label, LCD_H_RES - 100, LCD_V_RES - 18);
+    lv_obj_set_style_text_color(s_fp_octave_label, lv_color_hex(0x66CCFF), 0);
+    lv_obj_set_style_text_font(s_fp_octave_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_fp_octave_label, 4, 54);
 
     /* Mode indicator — top-left, same position as Drum Looper title */
     s_mode_label = lv_label_create(s_page_objs[PAGE_MAIN]);
@@ -667,6 +657,34 @@ static void update_mode_label(void) {
     /* Consistent teal title — matching Drum Looper */
     lv_obj_set_style_text_color(s_mode_label, lv_color_hex(0x00FFCC), 0);
 
+    /* Title persists in other modes; Free Play hides it via its timer */
+    if (s_current_mode != SYNTH_MODE_FREE_PLAY) {
+        lv_obj_remove_flag(s_mode_label, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lvgl_port_unlock();
+}
+
+/* ── Free Play: auto-hide the mode title 3s after entering ── */
+static lv_timer_t *s_fp_mode_lbl_timer = NULL;
+
+static void fp_mode_lbl_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    s_fp_mode_lbl_timer = NULL;
+    if (s_mode_label) lv_obj_add_flag(s_mode_label, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void freeplay_mode_label_auto_hide(void)
+{
+    if (!lvgl_port_lock(0)) return;
+    if (s_mode_label) lv_obj_remove_flag(s_mode_label, LV_OBJ_FLAG_HIDDEN);
+    if (s_fp_mode_lbl_timer) {
+        lv_timer_delete(s_fp_mode_lbl_timer);
+        s_fp_mode_lbl_timer = NULL;
+    }
+    s_fp_mode_lbl_timer = lv_timer_create(fp_mode_lbl_timer_cb, 3000, NULL);
+    if (s_fp_mode_lbl_timer) lv_timer_set_repeat_count(s_fp_mode_lbl_timer, 1);
     lvgl_port_unlock();
 }
 
@@ -729,6 +747,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (s_current_mode == SYNTH_MODE_FREE_PLAY && mode != SYNTH_MODE_FREE_PLAY) {
         /* Leaving Free Play — re-enable bitmask sender for other modes */
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+        freeplay_ui_exit();
     }
     if (s_current_mode == SYNTH_MODE_CHORD) {
         chord_note_off();
@@ -775,6 +794,8 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     switch (mode) {
     case SYNTH_MODE_FREE_PLAY:
         synthesizer_app_show_page(PAGE_MAIN);
+        freeplay_ui_enter();
+        freeplay_mode_label_auto_hide();
         /* Free Play uses per-note CMD_NOTE_ON with absolute MIDI notes —
          * disable bitmask sender to avoid double-triggering Board C. */
         piano_keyboard_set_bitmask_sender(NULL);
@@ -1487,6 +1508,9 @@ esp_err_t synthesizer_app_init(void) {
     if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
         /* Free Play uses per-note CMD_NOTE_ON — suppress bitmask sender */
         piano_keyboard_set_bitmask_sender(NULL);
+        /* Booted straight into Free Play (set_mode never ran) — show UI */
+        freeplay_ui_enter();
+        freeplay_mode_label_auto_hide();
     }
 
     /* Enable LED strip now that init is complete */

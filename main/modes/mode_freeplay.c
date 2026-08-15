@@ -39,6 +39,34 @@ static m1_role_t s_m1_role = M1_BEND;
 static const char *s_m1_role_names[M1_ROLE_COUNT] = {"BEND","MOD","FILTER","RES"};
 static uint8_t s_m1_value = 0;
 
+/* ── Vibrant UI objects ────────────────────────── */
+static lv_obj_t *s_fp_ui_root      = NULL;   /* hidden outside Free Play */
+static lv_obj_t *s_fp_engine_chip  = NULL;   /* patch chip (shared w/ sampler) */
+static lv_obj_t *s_fp_patch_lbl    = NULL;   /* "#123" inside chip */
+static lv_obj_t *s_fp_role_chip    = NULL;   /* M1 role chip */
+static lv_obj_t *s_fp_oct_cap      = NULL;   /* "OCT" caption */
+static lv_obj_t *s_fp_oct_seg[5]   = { NULL };  /* octave meter segments */
+static lv_obj_t *s_fp_val_bar      = NULL;   /* M1 value bar */
+static lv_obj_t *s_fp_val_txt      = NULL;   /* M1 value text */
+static lv_obj_t *s_fp_accent       = NULL;   /* bottom accent line */
+static int8_t    s_fp_last_octave  = -99;
+static uint32_t  s_fp_accent_color = 0x00FFCC;
+
+/* Per-role vibrant colours: BEND amber, MOD magenta, FILTER cyan, RES purple */
+static const uint32_t s_fp_role_colors[M1_ROLE_COUNT] = {
+    0xFFAA00, 0xFF55CC, 0x55CCFF, 0xAA88FF
+};
+/* Patch accent palette — cycles with the patch number */
+static const uint32_t s_fp_patch_accents[6] = {
+    0x00FFCC, 0xFFAA00, 0xFF55CC, 0x55CCFF, 0x88FF66, 0xAA88FF
+};
+
+/* Octave meter colours — match WS2812 `octave_to_rgb()` in board_led.c
+ * (-2 purple, -1 deep blue, 0 white, +1 yellow, +2 orange); inactive = black */
+static const uint32_t s_fp_oct_colors[5] = {
+    0x640064, 0x001EB4, 0x787878, 0xB4B400, 0xC83C00
+};
+
 /* ── Helpers ───────────────────────────────────── */
 
 static uint16_t key_octave_to_centideg(uint8_t note, int8_t octave)
@@ -88,6 +116,179 @@ static void m0_update_cycling(void)
 
 /* ── Public API ─────────────────────────────────── */
 
+/* ── UI helpers ─────────────────────────────────── */
+
+static lv_obj_t *fp_make_rect(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
+                              lv_coord_t w, lv_coord_t h, uint32_t bg,
+                              uint32_t bord)
+{
+    lv_obj_t *r = lv_obj_create(parent);
+    lv_obj_set_size(r, w, h);
+    lv_obj_set_pos(r, x, y);
+    lv_obj_set_style_bg_color(r, lv_color_hex((int)bg), 0);
+    lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(r, 1, 0);
+    lv_obj_set_style_border_color(r, lv_color_hex((int)bord), 0);
+    lv_obj_set_style_pad_all(r, 0, 0);
+    lv_obj_set_style_radius(r, 6, 0);
+    lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(r, LV_SCROLLBAR_MODE_OFF);
+    return r;
+}
+
+/* Recolour octave meter with WS2812 colours (LVGL lock held) */
+static void fp_ui_oct_segments_locked(void)
+{
+    for (int i = 0; i < 5; i++) {
+        if (!s_fp_oct_seg[i]) continue;
+        bool act = (i == (int)s_fp_last_octave + 2);
+        lv_obj_set_style_bg_color(s_fp_oct_seg[i],
+            lv_color_hex((int)(act ? s_fp_oct_colors[i] : 0x000000)), 0);
+        lv_obj_set_style_border_color(s_fp_oct_seg[i],
+            lv_color_hex(act ? 0xFFFFFF : 0x2A3448), 0);
+    }
+}
+
+/* Recolour octave meter + accent elements (LVGL lock held) */
+static void fp_ui_apply_accent_locked(void)
+{
+    s_fp_accent_color = s_fp_patch_accents[s_current_patch % 6];
+    if (s_fp_engine_chip)
+        lv_obj_set_style_border_color(s_fp_engine_chip,
+                                      lv_color_hex((int)s_fp_accent_color), 0);
+    if (s_fp_accent)
+        lv_obj_set_style_bg_color(s_fp_accent,
+                                  lv_color_hex((int)s_fp_accent_color), 0);
+}
+
+/* Recolour role chip / value bar for the active M1 role (locks LVGL) */
+static void freeplay_ui_refresh_role(void)
+{
+    uint32_t c = s_fp_role_colors[s_m1_role];
+    if (lvgl_port_lock(0)) {
+        if (s_fp_role_chip)
+            lv_obj_set_style_border_color(s_fp_role_chip, lv_color_hex((int)c), 0);
+        if (s_fp_pitch_label) {
+            lv_label_set_text(s_fp_pitch_label, s_m1_role_names[s_m1_role]);
+            lv_obj_set_style_text_color(s_fp_pitch_label, lv_color_hex((int)c), 0);
+        }
+        if (s_fp_val_bar)
+            lv_obj_set_style_bg_color(s_fp_val_bar, lv_color_hex((int)c), LV_PART_INDICATOR);
+        if (s_fp_val_txt)
+            lv_obj_set_style_text_color(s_fp_val_txt, lv_color_hex((int)c), 0);
+        lvgl_port_unlock();
+    }
+}
+
+void freeplay_ui_create(lv_obj_t *parent)
+{
+    /* Engine chip — centred horizontally (always visible) */
+    s_fp_engine_chip = fp_make_rect(parent, 109, 0, 210, 20, 0x141B2A,
+                                    s_fp_accent_color);
+
+    /* Patch name — child of chip, centred, ellipsised if too long */
+    s_fp_engine_label = lv_label_create(s_fp_engine_chip);
+    lv_label_set_text(s_fp_engine_label, "Engine: --");
+    lv_obj_set_style_text_color(s_fp_engine_label, lv_color_hex(0x00FFCC), 0);
+    lv_obj_set_style_text_font(s_fp_engine_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_fp_engine_label, 160);  /* leaves a gap before #patch */
+    lv_label_set_long_mode(s_fp_engine_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_anim_duration(s_fp_engine_label, 10000, 0);  /* slower scroll */
+    lv_obj_set_style_text_align(s_fp_engine_label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_pad_all(s_fp_engine_label, 0, 0);
+    lv_obj_align(s_fp_engine_label, LV_ALIGN_LEFT_MID, 8, 0);  /* same Y as #patch */
+
+    s_fp_patch_lbl = lv_label_create(s_fp_engine_chip);
+    lv_label_set_text(s_fp_patch_lbl, "#0");
+    lv_obj_set_style_text_color(s_fp_patch_lbl, lv_color_hex(0x7A7F8C), 0);
+    lv_obj_set_style_text_font(s_fp_patch_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_align(s_fp_patch_lbl, LV_ALIGN_RIGHT_MID, -8, 0);
+
+    /* Free Play-only decorations live under this transparent root */
+    s_fp_ui_root = lv_obj_create(parent);
+    lv_obj_set_size(s_fp_ui_root, 428, 142);
+    lv_obj_set_pos(s_fp_ui_root, 0, 0);
+    lv_obj_set_style_bg_opa(s_fp_ui_root, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_fp_ui_root, 0, 0);
+    lv_obj_set_style_pad_all(s_fp_ui_root, 0, 0);
+    lv_obj_clear_flag(s_fp_ui_root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(s_fp_ui_root, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
+
+    /* OCT caption + 5-segment octave meter */
+    s_fp_oct_cap = lv_label_create(s_fp_ui_root);
+    lv_label_set_text(s_fp_oct_cap, "OCT");
+    lv_obj_set_style_text_color(s_fp_oct_cap, lv_color_hex(0x556077), 0);
+    lv_obj_set_style_text_font(s_fp_oct_cap, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_fp_oct_cap, 4, 30);
+
+    for (int i = 0; i < 5; i++) {
+        s_fp_oct_seg[i] = fp_make_rect(s_fp_ui_root, 36 + i * 34, 30, 30, 16,
+                                       0x000000, 0x2A3448);
+    }
+
+    /* M1 role chip — slim, stuck to the right edge */
+    s_fp_role_chip = fp_make_rect(s_fp_ui_root, 334, 0, 90, 20, 0x1E1428,
+                                  s_fp_role_colors[s_m1_role]);
+    s_fp_pitch_label = lv_label_create(s_fp_role_chip);
+    lv_label_set_text(s_fp_pitch_label, s_m1_role_names[s_m1_role]);
+    lv_obj_set_style_text_color(s_fp_pitch_label,
+                                lv_color_hex((int)s_fp_role_colors[s_m1_role]), 0);
+    lv_obj_set_style_text_font(s_fp_pitch_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_fp_pitch_label, 90);   /* full chip width → always centred */
+    lv_obj_set_style_text_align(s_fp_pitch_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_all(s_fp_pitch_label, 0, 0);
+    lv_obj_center(s_fp_pitch_label);
+
+    /* M1 value bar + text */
+    s_fp_val_bar = lv_bar_create(s_fp_ui_root);
+    lv_obj_set_size(s_fp_val_bar, 176, 12);
+    lv_obj_set_pos(s_fp_val_bar, 36, 86);
+    lv_bar_set_range(s_fp_val_bar, 0, 127);
+    lv_bar_set_value(s_fp_val_bar, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_fp_val_bar, lv_color_hex(0x141B2A), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_fp_val_bar,
+                              lv_color_hex((int)s_fp_role_colors[s_m1_role]),
+                              LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_fp_val_bar, 6, 0);
+    lv_obj_set_style_border_width(s_fp_val_bar, 1, 0);
+    lv_obj_set_style_border_color(s_fp_val_bar, lv_color_hex(0x2A3448), 0);
+
+    s_fp_val_txt = lv_label_create(s_fp_ui_root);
+    lv_label_set_text(s_fp_val_txt, "0");
+    lv_obj_set_style_text_color(s_fp_val_txt,
+                                lv_color_hex((int)s_fp_role_colors[s_m1_role]), 0);
+    lv_obj_set_style_text_font(s_fp_val_txt, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_fp_val_txt, 220, 84);
+
+    /* Bottom accent line */
+    s_fp_accent = fp_make_rect(s_fp_ui_root, 4, 118, 420, 2, s_fp_accent_color,
+                               s_fp_accent_color);
+}
+
+void freeplay_ui_enter(void)
+{
+    if (!s_fp_ui_root) return;
+    if (lvgl_port_lock(0)) {
+        lv_obj_remove_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
+        fp_ui_apply_accent_locked();  /* paint chip/accent with current patch accent */
+        fp_ui_oct_segments_locked();  /* paint meter with WS2812 octave colours */
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        lvgl_port_unlock();
+    }
+    freeplay_ui_refresh_role();
+}
+
+void freeplay_ui_exit(void)
+{
+    if (!s_fp_ui_root) return;
+    if (lvgl_port_lock(0)) {
+        lv_obj_add_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        lvgl_port_unlock();
+    }
+}
+
 void freeplay_patch_next(void) {
     if (s_current_patch < NUM_PATCHES - 1) s_current_patch++;
     else s_current_patch = 0;
@@ -107,6 +308,7 @@ void m1_cycle_role(void)
                                               : MOTOR_MODE_FREE_SPIN;
     motor_comm_set_mode(1, foc);
     s_m1_value = 0;
+    freeplay_ui_refresh_role();
     ESP_LOGI(TAG, "M1 role → %s (FOC=%s)", s_m1_role_names[s_m1_role],
              (foc == MOTOR_MODE_SPRING_RETURN) ? "spring" : "free");
 }
@@ -190,6 +392,10 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                 const char *name = (s_current_patch < NUM_PATCHES) ? s_patch_names[s_current_patch] : "?";
                 lv_label_set_text(s_fp_engine_label, name);
             }
+            if (s_fp_patch_lbl) {
+                lv_label_set_text_fmt(s_fp_patch_lbl, "#%d", (int)s_current_patch);
+            }
+            fp_ui_apply_accent_locked();
             lvgl_port_unlock();
         }
     }
@@ -230,22 +436,19 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         }
 
         if (lvgl_port_lock(0)) {
-            if (s_fp_pitch_label) {
-                char pbuf[24];
-                int bar = (s_m1_value * 10) / 128;
-                snprintf(pbuf, sizeof(pbuf), "%s ", s_m1_role_names[s_m1_role]);
-                for (int i = 0; i < 10; i++) pbuf[5+i] = (i < bar) ? '#' : '-';
-                pbuf[15] = '\0';
-                lv_label_set_text(s_fp_pitch_label, pbuf);
+            if (s_fp_val_bar) {
+                lv_bar_set_value(s_fp_val_bar, s_m1_value, LV_ANIM_OFF);
+            }
+            if (s_fp_val_txt) {
+                lv_label_set_text_fmt(s_fp_val_txt, "%d", (int)s_m1_value);
             }
             lvgl_port_unlock();
         }
     }
 
-    /* ── Octave display ── */
-    static int8_t s_last_disp_octave = -99;
-    if (octave != s_last_disp_octave) {
-        s_last_disp_octave = octave;
+    /* ── Octave display + meter ── */
+    if (octave != s_fp_last_octave) {
+        s_fp_last_octave = octave;
         if (lvgl_port_lock(0)) {
             if (s_fp_octave_label) {
                 char obuf[24];
@@ -256,6 +459,8 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                     snprintf(obuf, sizeof(obuf), "C%d", oct_num);
                 lv_label_set_text(s_fp_octave_label, obuf);
             }
+            /* Recolour meter with WS2812 octave colours */
+            fp_ui_oct_segments_locked();
             lvgl_port_unlock();
         }
     }
