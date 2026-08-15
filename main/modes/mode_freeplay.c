@@ -27,10 +27,8 @@ static int16_t  s_last_sound_fx  = -1;
 
 /* ── M0 auto-positioning state ─────────────────── */
 bool    s_m0_manual_override = false;
-static bool s_m0_auto_active = false;
 int     s_held_note_count = 0;
 static uint8_t s_held_midi_notes[12] = {0};
-static int64_t s_last_key_activity_us = 0;
 int64_t s_m0_cycle_dwell_us = 300000;
 int     s_m0_cycle_idx = 0;
 int64_t s_last_cycle_us = -1;
@@ -57,7 +55,6 @@ static void m0_update_position(uint8_t note, int8_t octave)
     if (s_m0_manual_override) return;
     uint16_t cd = key_octave_to_centideg(note, octave);
     motor_comm_set_angle_fast(0, cd);
-    s_m0_auto_active = true;
 }
 
 static void m0_update_cycling(void)
@@ -148,7 +145,6 @@ void freeplay_note_on(uint8_t note, int8_t octave)
         }
     }
     s_held_note_count++;
-    s_last_key_activity_us = esp_timer_get_time();
     if (s_held_note_count == 1) s_m0_cycle_idx = 0;
     s_m0_manual_override = false;
     m0_update_position(note, octave);
@@ -164,7 +160,6 @@ void freeplay_note_off(uint8_t idx)
             break;
         }
     }
-    s_last_key_activity_us = esp_timer_get_time();
 }
 
 void freeplay_cycle_tick(void)
