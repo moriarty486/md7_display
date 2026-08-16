@@ -77,7 +77,6 @@ static const char *TAG = "SYNTH";
 
 /* ── UI objects for cross-task updates ─────────── */
 static lv_obj_t *s_status_bar = NULL;
-static lv_obj_t *s_mode_label = NULL;
 
 /* ── Per-key octave tracking for LED colours ───── */
 int8_t s_key_octave[NUM_KEYS];  /* non-static for board_led.c */
@@ -245,13 +244,6 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_text_color(s_fp_octave_label, lv_color_hex(0x66CCFF), 0);
     lv_obj_set_style_text_font(s_fp_octave_label, &lv_font_montserrat_14, 0);
     lv_obj_set_pos(s_fp_octave_label, 4, 54);
-
-    /* Mode indicator — top-left, same position as Drum Looper title */
-    s_mode_label = lv_label_create(s_page_objs[PAGE_MAIN]);
-    lv_label_set_text(s_mode_label, "Free Play");
-    lv_obj_set_style_text_color(s_mode_label, lv_color_hex(0x00FFCC), 0);
-    lv_obj_set_style_text_font(s_mode_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_mode_label, 1, -3);
 
     /* Chord display — center of main screen (Phase 2) */
     s_chord_label = lv_label_create(s_page_objs[PAGE_MAIN]);
@@ -648,46 +640,6 @@ const char *synthesizer_app_mode_name(synth_mode_t mode) {
     }
 }
 
-static void update_mode_label(void) {
-    if (s_mode_label == NULL) return;
-    if (!lvgl_port_lock(0)) return;
-
-    lv_label_set_text(s_mode_label, synthesizer_app_mode_name(s_current_mode));
-
-    /* Consistent teal title — matching Drum Looper */
-    lv_obj_set_style_text_color(s_mode_label, lv_color_hex(0x00FFCC), 0);
-
-    /* Title persists in other modes; Free Play hides it via its timer */
-    if (s_current_mode != SYNTH_MODE_FREE_PLAY) {
-        lv_obj_remove_flag(s_mode_label, LV_OBJ_FLAG_HIDDEN);
-    }
-
-    lvgl_port_unlock();
-}
-
-/* ── Free Play: auto-hide the mode title 3s after entering ── */
-static lv_timer_t *s_fp_mode_lbl_timer = NULL;
-
-static void fp_mode_lbl_timer_cb(lv_timer_t *t)
-{
-    (void)t;
-    s_fp_mode_lbl_timer = NULL;
-    if (s_mode_label) lv_obj_add_flag(s_mode_label, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void freeplay_mode_label_auto_hide(void)
-{
-    if (!lvgl_port_lock(0)) return;
-    if (s_mode_label) lv_obj_remove_flag(s_mode_label, LV_OBJ_FLAG_HIDDEN);
-    if (s_fp_mode_lbl_timer) {
-        lv_timer_delete(s_fp_mode_lbl_timer);
-        s_fp_mode_lbl_timer = NULL;
-    }
-    s_fp_mode_lbl_timer = lv_timer_create(fp_mode_lbl_timer_cb, 3000, NULL);
-    if (s_fp_mode_lbl_timer) lv_timer_set_repeat_count(s_fp_mode_lbl_timer, 1);
-    lvgl_port_unlock();
-}
-
 /* ── Apply motor config from the master table ─────
  *  Called on every mode switch.  Reads s_motor_table
  *  and sends the correct mode + detent count to Board B.
@@ -787,15 +739,11 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         tbl = apply_motor_table(mode);
     }
 
-    /* ── Update mode label instantly (before blocking motor ops) ── */
-    update_mode_label();
-
     /* ── Mode-specific init ────────────────────── */
     switch (mode) {
     case SYNTH_MODE_FREE_PLAY:
         synthesizer_app_show_page(PAGE_MAIN);
         freeplay_ui_enter();
-        freeplay_mode_label_auto_hide();
         /* Free Play uses per-note CMD_NOTE_ON with absolute MIDI notes —
          * disable bitmask sender to avoid double-triggering Board C. */
         piano_keyboard_set_bitmask_sender(NULL);
@@ -1334,9 +1282,6 @@ esp_err_t synthesizer_app_init(void) {
 
     boot_bar_set(5);  /* LCD + LVGL ready */
 
-    /* Initial mode label (default: Free Play) */
-    update_mode_label();
-
     /* 4b. Start octave poll task IMMEDIATELY after LVGL —
      *     before any I2C/UART/NVS init that might crash.  */
     xTaskCreate(synth_octave_poll_task, "octave_poll", 8192, NULL, 4, NULL);
@@ -1426,7 +1371,6 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "NVS: restored sound_fx=%d", sfx_get_current_fx());
     sound_comm_set_sound_fx(sfx_get_current_fx());
     freeplay_set_patch(sfx_get_current_fx());  /* sync freeplay module */
-    update_mode_label();
 
     /* Wait for Boards B & C to be ready before showing synth UI */
     ESP_LOGI(TAG, "Waiting for Board B (motor) & Board C (sound)...");
@@ -1510,7 +1454,6 @@ esp_err_t synthesizer_app_init(void) {
         piano_keyboard_set_bitmask_sender(NULL);
         /* Booted straight into Free Play (set_mode never ran) — show UI */
         freeplay_ui_enter();
-        freeplay_mode_label_auto_hide();
     }
 
     /* Enable LED strip now that init is complete */

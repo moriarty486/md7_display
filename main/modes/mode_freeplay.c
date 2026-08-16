@@ -48,7 +48,6 @@ static lv_obj_t *s_fp_oct_cap      = NULL;   /* "OCT" caption */
 static lv_obj_t *s_fp_oct_seg[5]   = { NULL };  /* octave meter segments */
 static lv_obj_t *s_fp_val_bar      = NULL;   /* M1 value bar */
 static lv_obj_t *s_fp_val_txt      = NULL;   /* M1 value text */
-static lv_obj_t *s_fp_accent       = NULL;   /* bottom accent line */
 static int8_t    s_fp_last_octave  = -99;
 static uint32_t  s_fp_accent_color = 0x00FFCC;
 
@@ -149,16 +148,13 @@ static void fp_ui_oct_segments_locked(void)
     }
 }
 
-/* Recolour octave meter + accent elements (LVGL lock held) */
+/* Recolour engine chip border with patch accent (LVGL lock held) */
 static void fp_ui_apply_accent_locked(void)
 {
     s_fp_accent_color = s_fp_patch_accents[s_current_patch % 6];
     if (s_fp_engine_chip)
         lv_obj_set_style_border_color(s_fp_engine_chip,
                                       lv_color_hex((int)s_fp_accent_color), 0);
-    if (s_fp_accent)
-        lv_obj_set_style_bg_color(s_fp_accent,
-                                  lv_color_hex((int)s_fp_accent_color), 0);
 }
 
 /* Recolour role chip / value bar for the active M1 role (locks LVGL) */
@@ -240,10 +236,10 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(s_fp_pitch_label, 0, 0);
     lv_obj_center(s_fp_pitch_label);
 
-    /* M1 value bar + text */
+    /* M1 value bar + text — same size as role chip, directly under it */
     s_fp_val_bar = lv_bar_create(s_fp_ui_root);
-    lv_obj_set_size(s_fp_val_bar, 176, 12);
-    lv_obj_set_pos(s_fp_val_bar, 36, 86);
+    lv_obj_set_size(s_fp_val_bar, 90, 20);
+    lv_obj_set_pos(s_fp_val_bar, 334, 22);
     lv_bar_set_range(s_fp_val_bar, 0, 127);
     lv_bar_set_value(s_fp_val_bar, 0, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_fp_val_bar, lv_color_hex(0x141B2A), LV_PART_MAIN);
@@ -251,19 +247,16 @@ void freeplay_ui_create(lv_obj_t *parent)
                               lv_color_hex((int)s_fp_role_colors[s_m1_role]),
                               LV_PART_INDICATOR);
     lv_obj_set_style_radius(s_fp_val_bar, 6, 0);
+    lv_obj_set_style_radius(s_fp_val_bar, 6, LV_PART_INDICATOR);
     lv_obj_set_style_border_width(s_fp_val_bar, 1, 0);
     lv_obj_set_style_border_color(s_fp_val_bar, lv_color_hex(0x2A3448), 0);
 
-    s_fp_val_txt = lv_label_create(s_fp_ui_root);
+    s_fp_val_txt = lv_label_create(s_fp_val_bar);
     lv_label_set_text(s_fp_val_txt, "0");
     lv_obj_set_style_text_color(s_fp_val_txt,
                                 lv_color_hex((int)s_fp_role_colors[s_m1_role]), 0);
     lv_obj_set_style_text_font(s_fp_val_txt, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_fp_val_txt, 220, 84);
-
-    /* Bottom accent line */
-    s_fp_accent = fp_make_rect(s_fp_ui_root, 4, 118, 420, 2, s_fp_accent_color,
-                               s_fp_accent_color);
+    lv_obj_center(s_fp_val_txt);
 }
 
 void freeplay_ui_enter(void)
@@ -271,7 +264,7 @@ void freeplay_ui_enter(void)
     if (!s_fp_ui_root) return;
     if (lvgl_port_lock(0)) {
         lv_obj_remove_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
-        fp_ui_apply_accent_locked();  /* paint chip/accent with current patch accent */
+        fp_ui_apply_accent_locked();  /* paint chip border with current patch accent */
         fp_ui_oct_segments_locked();  /* paint meter with WS2812 octave colours */
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
@@ -441,6 +434,13 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
             }
             if (s_fp_val_txt) {
                 lv_label_set_text_fmt(s_fp_val_txt, "%d", (int)s_m1_value);
+                /* Contrast flip: once the fill reaches the centred text,
+                 * switch to the dark bar-bg colour so it stays readable */
+                uint32_t txt_col = (s_m1_value >= 64)
+                                       ? 0x141B2A
+                                       : s_fp_role_colors[s_m1_role];
+                lv_obj_set_style_text_color(s_fp_val_txt,
+                                            lv_color_hex((int)txt_col), 0);
             }
             lvgl_port_unlock();
         }
