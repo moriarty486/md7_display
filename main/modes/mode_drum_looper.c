@@ -116,6 +116,9 @@ void looper_mode_enter(void)
 
     /* Board B handles all motor config via CMD_LOOPER_CASCADE */
     motor_comm_set_looper_cascade(true);
+    /* Restore the GM drum kit on Board C — it may have been torn down by a
+     * previous play/pause (i10V0) or superseded by another mode's FX. */
+    sound_comm_drums_on();
     ESP_LOGI(TAG, "Looper 16×7 entered | mode=EDIT | BPM=%d | cascade=ON", s_bpm);
 }
 

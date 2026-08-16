@@ -523,6 +523,12 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct)
     return sound_comm_send_frame(CMD_SET_HP_VOL, data, sizeof(data));
 }
 
+esp_err_t sound_comm_pitch_bend(uint16_t value)
+{
+    uint8_t data[2] = { (uint8_t)(value & 0x7F), (uint8_t)((value >> 7) & 0x7F) };
+    return sound_comm_send_frame(CMD_PITCH_BEND, data, sizeof(data));
+}
+
 /* ═══════════════════════════════════════════════
  *  SD Card File Operations
  * ═══════════════════════════════════════════════ */

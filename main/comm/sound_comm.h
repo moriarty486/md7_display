@@ -88,6 +88,10 @@ esp_err_t sound_comm_set_speaker_vol(uint8_t pct);
  *  pct: 0–100                                            */
 esp_err_t sound_comm_set_hp_vol(uint8_t pct);
 
+/** Send a 14-bit pitch bend to Board C.
+ *  value: 0..16383, centre = 8192 (no bend), ±2 semitones full range. */
+esp_err_t sound_comm_pitch_bend(uint16_t value);
+
 /**
  * Send a heartbeat ping to Board C (CMD_PING, 0xFF).
  * Returns ESP_OK if UART link is up.

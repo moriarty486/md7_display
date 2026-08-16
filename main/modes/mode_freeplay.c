@@ -262,6 +262,9 @@ void freeplay_ui_create(lv_obj_t *parent)
 void freeplay_ui_enter(void)
 {
     if (!s_fp_ui_root) return;
+    /* Force patch re-send — another mode (sampler/SFX/drum looper) may have
+     * changed Board C's active FX while we were away. */
+    s_last_sound_fx = -1;
     if (lvgl_port_lock(0)) {
         lv_obj_remove_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
         fp_ui_apply_accent_locked();  /* paint chip border with current patch accent */
@@ -414,8 +417,7 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                     int16_t bend = (int16_t)((norm - 0.5f) * 2.0f * 8192.0f);
                     if (bend < -8192) bend = -8192;
                     if (bend > 8191) bend = 8191;
-                    uint8_t pb[2] = { (uint8_t)(bend & 0x7F), (uint8_t)((bend >> 7) & 0x7F) };
-                    sound_comm_send(CMD_SET_PARAM, pb, 2);
+                    sound_comm_pitch_bend((uint16_t)(bend + 8192));
                     break;
                 }
                 case M1_MOD:   param_id = PARAM_FX_TYPE;  goto send_param;
