@@ -25,6 +25,7 @@
 #include "modes/mode_drum_looper.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
+#include "ui/ui_chord_mode.h"
 #include "ui/ui_mode_nav.h"
 #include "ui/ui_sequencer_mode.h"
 #include "ui/ui_dj_mixer.h"
@@ -80,9 +81,6 @@ static lv_obj_t *s_status_bar = NULL;
 
 /* ── Per-key octave tracking for LED colours ───── */
 int8_t s_key_octave[NUM_KEYS];  /* non-static for board_led.c */
-
-/* ── Chord mode overlay (Phase 2) ──────────────── */
-lv_obj_t *s_chord_label = NULL;
 
 /* ── Boot logo label ── */
 static lv_obj_t *s_boot_logo = NULL;
@@ -245,12 +243,8 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_text_font(s_fp_octave_label, &lv_font_montserrat_14, 0);
     lv_obj_set_pos(s_fp_octave_label, 4, 54);
 
-    /* Chord display — center of main screen (Phase 2) */
-    s_chord_label = lv_label_create(s_page_objs[PAGE_MAIN]);
-    lv_label_set_text(s_chord_label, "");
-    lv_obj_set_style_text_color(s_chord_label, lv_color_hex(0x4488FF), 0);
-    lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_center(s_chord_label);
+    /* Chord mode UI — own patch chip + centered chord display */
+    chord_ui_create(s_page_objs[PAGE_MAIN]);
 
     /* PAGE_EFFECTS — effects config page */
     s_page_objs[PAGE_EFFECTS] = lv_obj_create(scr);
@@ -701,26 +695,13 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
         freeplay_ui_exit();
     }
-    if (s_current_mode == SYNTH_MODE_CHORD) {
-        chord_note_off();
-        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
-        if (lvgl_port_lock(0)) {
-            if (s_chord_label) {
-                lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
-            }
-            lvgl_port_unlock();
-        }
+    if (s_current_mode == SYNTH_MODE_CHORD && mode != SYNTH_MODE_CHORD) {
+        chord_mode_exit();
     }
 
     /* Close file explorer when leaving sampler mode */
     if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER && mode != SYNTH_MODE_BEAT_SAMPLER) {
         beat_sampler_mode_exit();
-        /* Hide the chord label — sampler uses it for file/preset UI,
-         * other modes use it for their own purposes. */
-        if (lvgl_port_lock(0)) {
-            if (s_chord_label) lv_obj_add_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
-            lvgl_port_unlock();
-        }
     }
 
     ESP_LOGI(TAG, "Mode switch: %s → %s",
@@ -759,13 +740,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         break;
     case SYNTH_MODE_CHORD:
         synthesizer_app_show_page(PAGE_MAIN);
-        piano_keyboard_set_bitmask_sender(NULL);
-        sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
-        s_chord_active = false;
-        if (lvgl_port_lock(0)) {
-            if (s_chord_label) lv_obj_remove_flag(s_chord_label, LV_OBJ_FLAG_HIDDEN);
-            lvgl_port_unlock();
-        }
+        chord_mode_enter();
         if (tbl && (tbl->m[0].snap_on_enter || tbl->m[1].snap_on_enter)) {
             uint8_t snap_mask = 0;
             if (tbl->m[0].snap_on_enter) snap_mask |= 0x01;

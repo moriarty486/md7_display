@@ -265,6 +265,7 @@ void freeplay_ui_enter(void)
     /* Force patch re-send — another mode (sampler/SFX/drum looper) may have
      * changed Board C's active FX while we were away. */
     s_last_sound_fx = -1;
+    freeplay_ui_hide_shared(false);  /* make sure chip + octave label visible */
     if (lvgl_port_lock(0)) {
         lv_obj_remove_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
         fp_ui_apply_accent_locked();  /* paint chip border with current patch accent */
@@ -283,6 +284,21 @@ void freeplay_ui_exit(void)
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
     }
+}
+
+void freeplay_ui_hide_shared(bool hidden)
+{
+    if (!lvgl_port_lock(0)) return;
+    if (s_fp_engine_chip) {
+        if (hidden) lv_obj_add_flag(s_fp_engine_chip, LV_OBJ_FLAG_HIDDEN);
+        else        lv_obj_remove_flag(s_fp_engine_chip, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_fp_octave_label) {
+        if (hidden) lv_obj_add_flag(s_fp_octave_label, LV_OBJ_FLAG_HIDDEN);
+        else        lv_obj_remove_flag(s_fp_octave_label, LV_OBJ_FLAG_HIDDEN);
+    }
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
 }
 
 void freeplay_patch_next(void) {

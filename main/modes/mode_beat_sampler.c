@@ -3,8 +3,6 @@
  * Extracted from synthesizer_app.c
  */
 #include "mode_beat_sampler.h"
-#include "mode_chord.h"       /* s_chord_label */
-#include "mode_freeplay.h"    /* s_fp_engine_label, s_fp_octave_label */
 #include "comm/sound_comm.h"
 #include "comm/motor_comm.h"
 #include "core/cmd_protocol.h"
@@ -15,11 +13,6 @@
 #include <string.h>
 
 static const char *TAG = "BEAT_SMP";
-
-/* ── Global state (extern'd via mode_chord.h / mode_freeplay.h) ── */
-// s_chord_label   — used for file/preset listings
-// s_fp_engine_label — shows loaded sample name
-// s_fp_octave_label  — shows sampler octave
 
 /* ═══════════════════════════════════════════════════
  *  Sampler mode state

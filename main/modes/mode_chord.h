@@ -1,22 +1,18 @@
 /*
- * mode_chord.h — Chord mode handler (extracted from synthesizer_app.c)
+ * mode_chord.h — Chord mode handler (logic only)
  *
  * Motor 0 selects chord quality; Motor 1 selects octave shift.
  * Piano keys trigger the selected chord.
+ * All UI lives in ui/ui_chord_mode.c — nothing shared with Free Play.
  */
 #pragma once
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "lvgl.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* ── Shared state (LVGL label used by sampler too) ─ */
-extern lv_obj_t *s_chord_label;
-extern bool      s_chord_active;
 
 /* ── Public API ────────────────────────────────── */
 
@@ -28,6 +24,14 @@ void chord_note_on(uint8_t note, uint8_t velocity);
 
 /** Stop chord on key release. */
 void chord_note_off(void);
+
+/** Enter chord mode — reset state, silence Board C, disable the keyboard
+ *  bitmask sender, and show the chord UI (patch chip + chord display). */
+void chord_mode_enter(void);
+
+/** Exit chord mode — stop any active chord, restore the keyboard bitmask
+ *  sender, and hide the chord UI. */
+void chord_mode_exit(void);
 
 #ifdef __cplusplus
 }

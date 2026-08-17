@@ -67,6 +67,10 @@ void freeplay_ui_enter(void);
 /** Hide Free Play UI (mode exited). */
 void freeplay_ui_exit(void);
 
+/** Hide/show Free Play's always-visible shared objects (patch chip +
+ *  octave label) so other modes sharing PAGE_MAIN can own the space. */
+void freeplay_ui_hide_shared(bool hidden);
+
 #ifdef __cplusplus
 }
 #endif
