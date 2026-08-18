@@ -86,9 +86,6 @@ uint32_t looper_get_drum_highlight(uint8_t voice_idx);
 /** Beat sync pulse from Board C (PLAY mode only). */
 void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
 
-/** Local nudge clock tick — call from poll loop. */
-void looper_play_tick(void);
-
 #ifdef __cplusplus
 }
 #endif

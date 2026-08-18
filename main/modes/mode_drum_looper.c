@@ -77,12 +77,9 @@ static int s_last_m1 = -1;
 
 /* ── Transport ─────────────────────────────── */
 static uint16_t s_bpm = 120;
-static int64_t  s_play_next_tick_us = 0;
-static uint32_t s_step_interval_us  = 0;
 
 /* ── Forward ────────────────────────────────── */
 static void jog_fire_step(uint8_t step);
-static void looper_sync_clock(void);
 static void schedule_full_pattern(void);
 static void clear_sequencer(void);
 
@@ -119,6 +116,11 @@ void looper_mode_enter(void)
     /* Restore the GM drum kit on Board C — it may have been torn down by a
      * previous play/pause (i10V0) or superseded by another mode's FX. */
     sound_comm_drums_on();
+    /* Board C's AMY sequencer is the master clock: sync tempo + 16-step
+     * pattern length, then start it so beat pulses drive M1 stepping. */
+    sound_comm_set_bpm(s_bpm);
+    sound_comm_set_pattern_len(LOOPER_STEPS);
+    sound_comm_sequencer_run(true);
     ESP_LOGI(TAG, "Looper 16×7 entered | mode=EDIT | BPM=%d | cascade=ON", s_bpm);
 }
 
@@ -126,6 +128,7 @@ void looper_mode_exit(void)
 {
     motor_comm_set_looper_cascade(false);
     clear_sequencer();
+    sound_comm_sequencer_run(false);  /* stop beat pulses to other modes */
     s_playing = false;
     ESP_LOGI(TAG, "Looper mode exit | cascade=OFF");
 }
@@ -163,9 +166,13 @@ uint8_t looper_get_step(uint8_t step)
 }
 
 /* ═══════════════════════════════════════════════
- *  Motors: M1=16 steps (0-15), M0=4 beat bar indicator
- *  M0 auto-tracks step%4 so it shows which beat in the bar.
- *  M1 directly selects the step.
+ *  Step model — encoder is the ONLY authority:
+ *    • every encoder notch change → step = notch → play sound
+ *    • Board B's motor always tries to advance one notch per beat,
+ *      even while the user grabs the disc
+ *    • grab: notch stops changing → step frozen (motor keeps pushing)
+ *    • release: motor catches up → notch moves → steps resume
+ *    • rotate left/right: notch decrements/increments → step + sound
  * ═══════════════════════════════════════════════ */
 
 void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
@@ -175,13 +182,12 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 
     bool changed = false;
 
-    /* M1 = scrub wheel.  Always updates UI position.
-     * PAUSE/EDIT: M1 drives step + audio.  PLAY: clock drives audio,
-     * M1 scrubs to new position, clock continues from there. */
+    /* The encoder notch drives the step in every mode: play beats move
+     * the motor (motor → notch → step), and manual rotation scrubs. */
     if (m1_notch != s_last_m1) {
-        s_last_m1  = m1_notch;
+        s_last_m1 = m1_notch;
         s_cur_step = m1_notch % LOOPER_STEPS;
-        jog_fire_step(s_cur_step);
+        jog_fire_step(s_cur_step);   /* every step change plays sound */
         changed = true;
     }
     if (m0_notch != s_last_m0) {
@@ -294,49 +300,16 @@ void looper_handle_aux3(void)
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
     } else if (s_mode == LOOPER_MODE_PAUSE) {
-        /* Local clock fires notes at BPM. M1 is a natural detent scrub wheel. */
+        /* Board C's sequencer is the master clock — beat pulses command
+         * M1 to advance, and the encoder notch drives the steps. */
         sound_comm_drums_on();
-        looper_sync_clock();
+        sound_comm_set_bpm(s_bpm);
         s_mode      = LOOPER_MODE_PLAY;
         s_playing   = true;
     }
     /* EDIT mode: AUX3 does nothing */
     ESP_LOGI(TAG, "AUX3 → %s", s_playing ? "PLAY" : "PAUSE");
     sequencer_page_refresh();
-}
-
-/* ── Local nudge clock — call from poll loop ── */
-void looper_play_tick(void)
-{
-    if (!s_playing || s_step_interval_us == 0) return;
-
-    int64_t now = esp_timer_get_time();
-    if (now >= s_play_next_tick_us) {
-        s_play_next_tick_us += s_step_interval_us;
-        if (s_play_next_tick_us <= now) {
-            s_play_next_tick_us = now + s_step_interval_us;
-        }
-        s_cur_step = (s_cur_step + 1) % LOOPER_STEPS;
-        jog_fire_step(s_cur_step);
-        sequencer_request_refresh();
-    }
-}
-
-static void looper_sync_clock(void)
-{
-    if (!s_playing) return;
-    uint32_t new_interval = 60000000UL / (uint32_t)s_bpm / LOOPER_STEPS;
-    if (s_step_interval_us > 0 && new_interval != s_step_interval_us) {
-        /* Smooth BPM transition: scale remaining time in current step */
-        int64_t last_start = s_play_next_tick_us - (int64_t)s_step_interval_us;
-        int64_t elapsed = esp_timer_get_time() - last_start;
-        if (elapsed < 0) elapsed = 0;
-        if (elapsed > (int64_t)s_step_interval_us) elapsed = s_step_interval_us;
-        int64_t remaining = (int64_t)s_step_interval_us - elapsed;
-        remaining = remaining * (int64_t)new_interval / (int64_t)s_step_interval_us;
-        s_play_next_tick_us = esp_timer_get_time() + remaining;
-    }
-    s_step_interval_us = new_interval;
 }
 
 /* ── BPM cycle ──────────────────────────────── */
@@ -352,7 +325,8 @@ void looper_cycle_bpm(void)
             break;
         }
     }
-    looper_sync_clock();
+    /* Master clock lives on Board C — push the new tempo immediately */
+    sound_comm_set_bpm(s_bpm);
     ESP_LOGI(TAG, "BPM → %d", s_bpm);
     sequencer_page_refresh();
 }
@@ -387,14 +361,13 @@ static void clear_sequencer(void)
 void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
 {
     if (s_mode != LOOPER_MODE_PLAY) return;
-    if (step >= LOOPER_STEPS) step = LOOPER_STEPS - 1;
 
-    /* M1 is the step authority — beat only moves the motor.
-     * s_cur_step follows M1 via looper_update_notches(). */
-
-    /* Forward beat to Board B so M1 tracks */
+    /* The motor always tries to advance one notch per beat — even while
+     * the user grabs the disc.  The ENCODER is the only step authority:
+     * steps fire in looper_update_notches when the notch actually moves. */
     uint8_t vel = (step % 4 == 0) ? 100 : 40;
     motor_comm_send_beat_pulse(step, vel);
 
     sequencer_request_refresh();
 }
+

@@ -766,6 +766,12 @@ esp_err_t sound_comm_sequencer_run(bool on)
     return sound_comm_send_frame_fast(CMD_SEQUENCER_RUN, data, sizeof(data));
 }
 
+esp_err_t sound_comm_set_pattern_len(uint8_t len)
+{
+    uint8_t data[1] = { len };
+    return sound_comm_send_frame_fast(CMD_SET_PATTERN_LEN, data, sizeof(data));
+}
+
 esp_err_t sound_comm_sequencer_clear(void)
 {
     return sound_comm_send_frame_fast(CMD_SEQUENCER_CLEAR, NULL, 0);
