@@ -12,8 +12,9 @@ extern "C" {
 /** Create the sequencer page under `parent`. */
 void sequencer_page_create(lv_obj_t *parent);
 
-/** Refresh the sequencer display with current pattern state. */
-void sequencer_page_refresh(void);
+/** Refresh the sequencer display with current pattern state.
+ *  Returns false if the LVGL lock was busy — retry later. */
+bool sequencer_page_refresh(void);
 
 /** Called when the sequencer page is shown — forces a full grid repaint. */
 void sequencer_page_enter(void);

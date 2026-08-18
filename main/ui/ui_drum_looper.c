@@ -26,9 +26,11 @@ void sequencer_process_deferred(void)
         s_refresh_requested = false;
         return;
     }
-    /* ── Refresh timer callback — runs from LVGL timer (Core 1) ── */
+    /* Paint the changed step.  If LVGL is busy (try-lock failed), keep the
+     * request pending and retry next tick — clearing the flag before the
+     * paint is what made the step highlight skip at high BPM. */
+    if (!sequencer_page_refresh()) return;
     s_refresh_requested = false;
-    sequencer_page_refresh();
 }
 
 #define NAME_W   48
@@ -202,11 +204,12 @@ static void update_column(int col, uint8_t cur_step, uint8_t cur_voice)
     }
 }
 
-void sequencer_page_refresh(void)
+bool sequencer_page_refresh(void)
 {
-    /* Try-lock: if LVGL is busy rendering, skip this refresh — retry next tick.
-     * All callers (timer, button dispatch, mode switch, note handlers) are safe. */
-    if (!lvgl_port_lock(0)) return;
+    /* Try-lock: if LVGL is busy rendering, skip this refresh — the caller
+     * retries next tick.  All callers (timer, button dispatch, mode switch,
+     * note handlers) are safe. */
+    if (!lvgl_port_lock(0)) return false;
 
     uint8_t cur_step  = looper_get_cur_step();
     uint8_t cur_voice = looper_get_cur_voice();
@@ -241,17 +244,22 @@ void sequencer_page_refresh(void)
         }
     }
 
-    /* Voice row names — always update (cheap, 7 labels, catches reassignments) */
-    if (cur_voice != s_prev_voice) {
-        s_prev_voice = cur_voice;
-    }
+    /* Voice row names — only repaint when the name or colour actually
+     * changed.  Re-setting all 7 labels on every refresh doubled the dirty
+     * area at high BPM and starved the render task. */
+    s_prev_voice = cur_voice;
+    extern uint32_t looper_get_drum_color(uint8_t voice_idx);
+    static const char *s_prev_name_txt[LOOPER_VOICES] = {NULL};
+    static uint32_t    s_prev_name_col[LOOPER_VOICES] = {0};
     for (int v = 0; v < LOOPER_VOICES; v++) {
-        if (s_name_lbls[v]) {
-            lv_label_set_text(s_name_lbls[v], looper_drum_names[v]);
-            extern uint32_t looper_get_drum_color(uint8_t voice_idx);
-            lv_obj_set_style_text_color(s_name_lbls[v],
-                lv_color_hex((int)looper_get_drum_color((uint8_t)v)), 0);
-        }
+        if (!s_name_lbls[v]) continue;
+        const char *nm  = looper_drum_names[v];
+        uint32_t    col = looper_get_drum_color((uint8_t)v);
+        if (nm == s_prev_name_txt[v] && col == s_prev_name_col[v]) continue;
+        s_prev_name_txt[v] = nm;
+        s_prev_name_col[v] = col;
+        lv_label_set_text(s_name_lbls[v], nm);
+        lv_obj_set_style_text_color(s_name_lbls[v], lv_color_hex((int)col), 0);
     }
 
     /* Columns — full paint on first call (s_prev_step == 0xFF), incremental otherwise */
@@ -278,6 +286,8 @@ void sequencer_page_refresh(void)
 
     extern void led_refresh(void);
     led_refresh();
+
+    return true;
 }
 
 /* ── Called when the sequencer page is shown — forces a full grid repaint ── */
