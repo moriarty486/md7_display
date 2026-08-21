@@ -75,9 +75,9 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .on_angles = NULL,
         .on_notches = mode_chord_notches,
         .m = {
-            /* M0: chord quality (Maj, Min, Dim, Aug, Dom7, Maj7, Min7, Min7b5) */
-            { .label="Quality",  .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=8,        .snap_on_enter=true  },
+            /* M0: unused — chord colour now lives on the black keys */
+            { .label="--",       .role=MOTOR_ROLE_NONE,
+              .detents=0,        .snap_on_enter=false },
             /* M1: octave shift */
             { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=5,        .snap_on_enter=false },

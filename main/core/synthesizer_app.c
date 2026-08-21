@@ -409,16 +409,9 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         return;
     }
 
-    /* ── Chord mode: any key triggers the selected chord ── */
+    /* ── Chord mode: white keys play chords, black keys toggle modifiers ── */
     if (s_current_mode == SYNTH_MODE_CHORD) {
-        static int s_chord_key_count = 0;
-        if (on) {
-            if (s_chord_key_count == 0) chord_note_on(note, velocity);
-            s_chord_key_count++;
-        } else {
-            if (s_chord_key_count > 0) s_chord_key_count--;
-            if (s_chord_key_count == 0) chord_note_off();
-        }
+        chord_key_event(note, velocity, on);
         led_refresh();
         return;
     }
@@ -523,12 +516,15 @@ static void fn_key_poll(void) {
         fn_key_state_update(s_btn_fn_pressed);
     }
 
-    /* C_HIGH: sends sound in all modes, motor tracking in freeplay */
+    /* C_HIGH: sends sound in all modes, motor tracking in freeplay.
+     * In chord mode it cycles the accidental instead (no note sent). */
     static bool s_prev_c_high = false;
     if (s_btn_c_high_pressed != s_prev_c_high) {
         s_prev_c_high = s_btn_c_high_pressed;
         if (mode_nav_is_active()) {
             /* Nav overlay active — skip C_HIGH action */
+        } else if (s_current_mode == SYNTH_MODE_CHORD) {
+            if (s_btn_c_high_pressed) chord_accidental_toggle();
         } else if (s_btn_c_high_pressed) {
             int8_t oct = s_synth_state.current_octave;
             s_btn_c_high_octave = oct;  /* save for matching note-off */

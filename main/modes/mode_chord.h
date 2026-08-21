@@ -1,8 +1,13 @@
 /*
  * mode_chord.h — Chord mode handler (logic only)
  *
- * Motor 0 selects chord quality; Motor 1 selects octave shift.
- * Piano keys trigger the selected chord.
+ * White keys (C–B) trigger chords on their root note.
+ * C_HIGH button cycles the accidental: Natural → Sharp → Flat.
+ * Black keys toggle chord colours:
+ *   C#: 3rd (Maj ↔ Min)       D#: 7th (Dom7 → Maj7 → Off)
+ *   F#: 5th (b5 → #5 → P5)    G#: Sus (Sus2 → Sus4 → Off)
+ *   A#: Ext (Add9 → #9 → Off)
+ * Motor 1 (disc) shifts the octave.  Motor 0 is unused in this mode.
  * All UI lives in ui/ui_chord_mode.c — nothing shared with Free Play.
  */
 #pragma once
@@ -16,17 +21,20 @@ extern "C" {
 
 /* ── Public API ────────────────────────────────── */
 
-/** Motor notch handler — update quality + octave from knob positions. */
+/** Motor notch handler — M0 ignored, M1 selects octave shift. */
 void chord_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 
-/** Trigger chord playback on key press. */
-void chord_note_on(uint8_t note, uint8_t velocity);
+/** Keyboard event router:
+ *  white key press  → play chord rooted at that key
+ *  white key release→ stop when all white keys are up
+ *  black key press  → cycle that key's modifier (release ignored) */
+void chord_key_event(uint8_t note, uint8_t velocity, bool on);
 
-/** Stop chord on key release. */
-void chord_note_off(void);
+/** C_HIGH button: cycle the accidental state Natural → Sharp → Flat. */
+void chord_accidental_toggle(void);
 
-/** Enter chord mode — reset state, silence Board C, disable the keyboard
- *  bitmask sender, and show the chord UI (patch chip + chord display). */
+/** Enter chord mode — reset to default (Major triad, Natural), silence
+ *  Board C, disable the keyboard bitmask sender, and show the chord UI. */
 void chord_mode_enter(void);
 
 /** Exit chord mode — stop any active chord, restore the keyboard bitmask

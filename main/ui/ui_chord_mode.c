@@ -15,7 +15,11 @@ static lv_obj_t *s_ui_root      = NULL;   /* hidden outside chord mode */
 static lv_obj_t *s_patch_chip   = NULL;   /* patch chip (Free Play design) */
 static lv_obj_t *s_patch_name   = NULL;   /* patch name inside chip */
 static lv_obj_t *s_patch_hash   = NULL;   /* "#123" inside chip */
-static lv_obj_t *s_chord_label  = NULL;   /* centered chord display */
+static lv_obj_t *s_chord_name   = NULL;   /* centered chord symbol */
+static lv_obj_t *s_acc_chip     = NULL;   /* accidental state (C_HIGH) */
+static lv_obj_t *s_acc_label    = NULL;   /* "ACC n" inside the chip */
+static lv_obj_t *s_key_chips[5] = {NULL}; /* C# D# F# G# A# status */
+static lv_obj_t *s_key_labels[5] = {NULL};
 
 /* Patch accent palette — mirrors mode_freeplay.c (cycles with patch #) */
 static const uint32_t s_patch_accents[6] = {
@@ -61,6 +65,29 @@ static void chord_ui_refresh_patch_locked(void)
 
 /* ── Public API ─────────────────────────────────── */
 
+/* ── Status text tables (ASCII accidentals — the bundled font has no
+ *   U+266D/E/F glyphs) ───────────────────────────── */
+static const char *s_third_names[2]   = {"3rd Maj", "3rd Min"};
+static const char *s_seventh_names[3] = {"7th Off", "7th Dom7", "7th Maj7"};
+static const char *s_fifth_names[3]   = {"5th P5",  "5th b5",   "5th aug"};
+static const char *s_sus_names[3]     = {"Sus Off", "Sus2",     "Sus4"};
+static const char *s_ext_names[3]     = {"Ext Off", "Add9",     "#9"};
+
+/* Accidental chip colours: Natural=green, Sharp=amber, Flat=blue */
+static const uint32_t s_acc_colors[3] = { 0x00FF44, 0xFFAA00, 0x4488FF };
+static const char *s_acc_names[3]     = { "ACC n", "ACC #", "ACC b" };
+
+#define KEY_CHIP_W   82
+#define KEY_CHIP_H   24
+#define KEY_CHIP_GAP 3
+#define KEY_ROW_Y    112
+
+static const uint32_t KEY_CHIP_BG    = 0x141B2A;
+static const uint32_t KEY_CHIP_BORDER_ON  = 0x4A5A78;
+static const uint32_t KEY_CHIP_BORDER_OFF = 0x26303F;
+static const uint32_t KEY_TEXT_ON    = 0x00FFCC;
+static const uint32_t KEY_TEXT_OFF   = 0x5A6478;
+
 void chord_ui_create(lv_obj_t *parent)
 {
     /* Transparent full-screen root — hidden outside chord mode */
@@ -97,12 +124,39 @@ void chord_ui_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_patch_hash, &lv_font_montserrat_14, 0);
     lv_obj_align(s_patch_hash, LV_ALIGN_RIGHT_MID, -8, 0);
 
-    /* Chord display — centered */
-    s_chord_label = lv_label_create(s_ui_root);
-    lv_label_set_text(s_chord_label, "");
-    lv_obj_set_style_text_color(s_chord_label, lv_color_hex(0x4488FF), 0);
-    lv_obj_set_style_text_font(s_chord_label, &lv_font_montserrat_14, 0);
-    lv_obj_center(s_chord_label);
+    /* Chord name — centered, single line */
+    s_chord_name = lv_label_create(s_ui_root);
+    lv_label_set_text(s_chord_name, "C");
+    lv_obj_set_style_text_color(s_chord_name, lv_color_hex(0x00FFCC), 0);
+    lv_obj_set_style_text_font(s_chord_name, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_chord_name, 428);
+    lv_obj_set_style_text_align(s_chord_name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_chord_name, 0, 34);
+
+    /* Accidental chip (C_HIGH state) — centered under the chord name */
+    s_acc_chip = chord_make_rect(s_ui_root, 164, 64, 100, 22,
+                                 0x141B2A, s_acc_colors[0]);
+    s_acc_label = lv_label_create(s_acc_chip);
+    lv_label_set_text(s_acc_label, "ACC n");
+    lv_obj_set_style_text_color(s_acc_label,
+                                lv_color_hex((int)s_acc_colors[0]), 0);
+    lv_obj_set_style_text_font(s_acc_label, &lv_font_montserrat_14, 0);
+    lv_obj_center(s_acc_label);
+
+    /* Five black-key status chips: C# D# F# G# A# */
+    lv_coord_t row_x = (lv_coord_t)((428 - (5 * KEY_CHIP_W + 4 * KEY_CHIP_GAP)) / 2);
+    for (int k = 0; k < 5; k++) {
+        lv_coord_t x = (lv_coord_t)(row_x + k * (KEY_CHIP_W + KEY_CHIP_GAP));
+        s_key_chips[k] = chord_make_rect(s_ui_root, x, KEY_ROW_Y,
+                                         KEY_CHIP_W, KEY_CHIP_H,
+                                         KEY_CHIP_BG, KEY_CHIP_BORDER_OFF);
+        s_key_labels[k] = lv_label_create(s_key_chips[k]);
+        lv_label_set_text(s_key_labels[k], "Off");
+        lv_obj_set_style_text_color(s_key_labels[k],
+                                    lv_color_hex((int)KEY_TEXT_OFF), 0);
+        lv_obj_set_style_text_font(s_key_labels[k], &lv_font_montserrat_14, 0);
+        lv_obj_center(s_key_labels[k]);
+    }
 }
 
 void chord_ui_enter(void)
@@ -130,11 +184,44 @@ void chord_ui_exit(void)
     }
 }
 
-void chord_ui_set_chord_text(const char *text)
+/* Set one black-key status chip (k = 0..4) to active/inactive look. */
+static void chord_ui_set_key_status(int k, const char *text, bool active)
 {
-    if (!s_chord_label) return;
-    if (lvgl_port_lock(0)) {
-        lv_label_set_text(s_chord_label, text ? text : "");
-        lvgl_port_unlock();
+    if (!s_key_chips[k] || !s_key_labels[k]) return;
+    lv_obj_set_style_border_color(s_key_chips[k],
+        lv_color_hex((int)(active ? KEY_CHIP_BORDER_ON : KEY_CHIP_BORDER_OFF)), 0);
+    lv_obj_set_style_text_color(s_key_labels[k],
+        lv_color_hex((int)(active ? KEY_TEXT_ON : KEY_TEXT_OFF)), 0);
+    lv_label_set_text(s_key_labels[k], text ? text : "--");
+}
+
+void chord_ui_update(const char *name, uint8_t acc, uint8_t third,
+                     uint8_t seventh, uint8_t fifth, uint8_t sus,
+                     uint8_t ext)
+{
+    if (acc > 2 || third > 1 || seventh > 2 || fifth > 2 ||
+        sus > 2 || ext > 2) return;
+
+    if (!lvgl_port_lock(0)) return;
+
+    if (s_chord_name) lv_label_set_text(s_chord_name, name ? name : "");
+
+    if (s_acc_chip) {
+        lv_obj_set_style_border_color(s_acc_chip,
+                                      lv_color_hex((int)s_acc_colors[acc]), 0);
     }
+    if (s_acc_label) {
+        lv_label_set_text(s_acc_label, s_acc_names[acc]);
+        lv_obj_set_style_text_color(s_acc_label,
+                                    lv_color_hex((int)s_acc_colors[acc]), 0);
+    }
+
+    chord_ui_set_key_status(0, s_third_names[third], third != 0);
+    chord_ui_set_key_status(1, s_seventh_names[seventh], seventh != 0);
+    chord_ui_set_key_status(2, s_fifth_names[fifth], fifth != 0);
+    chord_ui_set_key_status(3, s_sus_names[sus], sus != 0);
+    chord_ui_set_key_status(4, s_ext_names[ext], ext != 0);
+
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
 }
