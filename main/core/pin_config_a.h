@@ -69,15 +69,10 @@
 #define PIN_KEY_11      21   /* A#  — BUTTON_10 LED5*/
 #define PIN_KEY_12      2    /* B   — BUTTON_11 LED8*/
 
-/* ── EXTRA BUTTONS (moved from Board C) ───────────── */
 #define PIN_BTN_C_HIGH   4
 #define PIN_BTN_FN       5
-#define PIN_BTN_AUX1     6
-#define PIN_BTN_AUX2     1
-#define PIN_BTN_AUX3     7
+#define PIN_BTN_AUX1     6 //Left Button
+#define PIN_BTN_AUX2     1 //Middle Button
+#define PIN_BTN_AUX3     7 //Right Button
 
 #define NUM_PIANO_KEYS  12
-
-/* ── BATTERY MONITOR (per MD §2.1) ─────────────
- * Removed — Board A no longer has battery monitoring.
- */

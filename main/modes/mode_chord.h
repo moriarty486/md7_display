@@ -33,6 +33,12 @@ void chord_key_event(uint8_t note, uint8_t velocity, bool on);
 /** C_HIGH button: cycle the accidental state Natural → Sharp → Flat. */
 void chord_accidental_toggle(void);
 
+/** AUX1 button: cycle the M0 role (placeholder for now). */
+void chord_cycle_m0_role(void);
+
+/** AUX3 button: cycle the M1 role (placeholder for now). */
+void chord_cycle_m1_role(void);
+
 /** Enter chord mode — reset to default (Major triad, Natural), silence
  *  Board C, disable the keyboard bitmask sender, and show the chord UI. */
 void chord_mode_enter(void);

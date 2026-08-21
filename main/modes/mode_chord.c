@@ -37,11 +37,18 @@ static uint8_t     s_ext      = 0;  /* 0=Off, 1=Add9, 2=#9 */
 static int8_t      s_octave   = 0;  /* M1 disc: -2..+2 */
 
 static bool     s_active        = false;
-static uint8_t  s_sounding_root = 0;      /* semitone 0-11 */
+static uint8_t  s_sounding_key  = 0;      /* white key MIDI note in use */
+static uint8_t  s_sounding_base = 0;      /* absolute MIDI note of root */
+static uint8_t  s_sounding_root = 0;      /* pitch class 0-11 (name/log) */
 static int8_t   s_sounding_intervals[5] = {0};
 static uint8_t  s_sounding_count = 0;
-static int8_t   s_sounding_octave = 0;    /* octave used at play time */
 static uint8_t  s_key_count = 0;          /* white keys currently held */
+
+/* M0/M1 role placeholders (AUX1 / AUX3) — display-only for now */
+#define CHORD_M0_ROLE_COUNT 3
+#define CHORD_M1_ROLE_COUNT 3
+static uint8_t s_m0_role = 0;
+static uint8_t s_m1_role = 0;
 
 /* ── Name tables ───────────────────────────────── */
 static const char *s_root_names[12] = {
@@ -73,13 +80,18 @@ static void chord_build_intervals(int8_t *out, uint8_t *count)
     *count = c;
 }
 
-/* Build the chord symbol, e.g. "Cm7", "F#aug", "G7sus4", "Bdim". */
+/* Build the chord symbol, e.g. "Cm7", "F#aug", "G7sus4", "Bdim".
+ * When no key is held, no chord name is shown at all. */
 static void chord_build_name(char *buf, size_t len)
 {
-    /* Root shown = chord currently sounding, or the chord that pressing
-     * C would produce (machine root state = accidental). */
-    int semitone = s_active ? (int)s_sounding_root : 0;
-    semitone = (semitone + acc_offset() + 12) % 12;
+    if (!s_active) {
+        buf[0] = '\0';
+        return;
+    }
+
+    /* Root shown = pitch class of the sounding base note (the accidental
+     * is already baked into the base). */
+    int semitone = (int)s_sounding_root;
 
     snprintf(buf, len, "%s", s_root_names[semitone]);
     size_t pos = strlen(buf);
@@ -112,16 +124,27 @@ static void chord_refresh_ui(void)
     char name[32];
     chord_build_name(name, sizeof(name));
     chord_ui_update(name, (uint8_t)s_acc, s_third, s_seventh,
-                    s_fifth, s_sus, s_ext);
+                    s_fifth, s_sus, s_ext, s_m0_role, s_m1_role);
 }
 
-/* Stop the sounding chord with the intervals + octave it was played at. */
+/* Stop the sounding chord with the base + intervals it was played at. */
 static void chord_stop_notes(void)
 {
     if (!s_active) return;
-    sound_comm_stop_chord_notes(s_sounding_root, s_sounding_intervals,
-                                s_sounding_count, s_sounding_octave);
+    sound_comm_stop_chord_notes(s_sounding_base, s_sounding_intervals,
+                                s_sounding_count);
     s_active = false;
+}
+
+/* Compute the absolute MIDI root note for a white key, current accidental
+ * and octave.  The accidental shifts the NOTE (±1), not just the pitch
+ * class — so C♭ sits one semitone BELOW C, never a B an octave up. */
+static uint8_t chord_base_for_key(uint8_t note)
+{
+    int base = 60 + ((int)note - 60) + ((int)s_octave * 12) + (int)acc_offset();
+    if (base < 0) base = 0;
+    if (base > 115) base = 115;
+    return (uint8_t)base;
 }
 
 /* (Re)start the chord with current modifiers, accidental and octave. */
@@ -129,16 +152,27 @@ static void chord_start(uint8_t note, uint8_t velocity)
 {
     chord_stop_notes();
 
-    uint8_t key_root = (uint8_t)(note - 60);          /* 0,2,4,5,7,9,11 */
-    int     semitone = ((int)key_root + acc_offset() + 12) % 12;
-    s_sounding_root  = (uint8_t)semitone;
-    s_sounding_octave = s_octave;
+    s_sounding_key  = note;
+    s_sounding_base = chord_base_for_key(note);
+    s_sounding_root = (uint8_t)(s_sounding_base % 12);
     chord_build_intervals(s_sounding_intervals, &s_sounding_count);
 
-    ESP_LOGI(TAG, "Chord ON: key=%u → semitone=%d oct=%d (%s)",
-             note, semitone, (int)s_octave, s_root_names[semitone]);
-    sound_comm_play_chord_notes(s_sounding_root, s_sounding_intervals,
-                                s_sounding_count, s_octave, velocity);
+    /* Log every played MIDI note — same math as sound_comm_play_chord_notes */
+    int base = (int)s_sounding_base;
+    char notes[48] = "";
+    int pos = 0;
+    for (uint8_t i = 0; i < s_sounding_count; i++) {
+        int n = base + (int)s_sounding_intervals[i];
+        if (n < 0) n = 0;
+        if (n > 127) n = 127;
+        pos += snprintf(notes + pos, sizeof(notes) - pos, "%s%d",
+                        i == 0 ? "" : " ", n);
+    }
+
+    ESP_LOGI(TAG, "Chord ON: key=%u → base=%d (%s) oct=%d notes=%s",
+             note, base, s_root_names[s_sounding_root], (int)s_octave, notes);
+    sound_comm_play_chord_notes(s_sounding_base, s_sounding_intervals,
+                                s_sounding_count, velocity);
     s_active = true;
     chord_refresh_ui();
 }
@@ -148,12 +182,16 @@ static void chord_revoice(void)
 {
     if (!s_active) { chord_refresh_ui(); return; }
 
-    sound_comm_stop_chord_notes(s_sounding_root, s_sounding_intervals,
-                                s_sounding_count, s_sounding_octave);
+    sound_comm_stop_chord_notes(s_sounding_base, s_sounding_intervals,
+                                s_sounding_count);
+
+    /* Accidental / octave may have changed — recompute the absolute base. */
+    s_sounding_base = chord_base_for_key(s_sounding_key);
+    s_sounding_root = (uint8_t)(s_sounding_base % 12);
     chord_build_intervals(s_sounding_intervals, &s_sounding_count);
-    s_sounding_octave = s_octave;
-    sound_comm_play_chord_notes(s_sounding_root, s_sounding_intervals,
-                                s_sounding_count, s_octave, 100);
+
+    sound_comm_play_chord_notes(s_sounding_base, s_sounding_intervals,
+                                s_sounding_count, 100);
     chord_refresh_ui();
 }
 
@@ -212,6 +250,20 @@ void chord_accidental_toggle(void)
              s_acc == CHORD_ACC_SHARP   ? "sharp" : "flat");
     if (s_active) chord_revoice();   /* morph the held chord live */
     else chord_refresh_ui();
+}
+
+void chord_cycle_m0_role(void)
+{
+    s_m0_role = (uint8_t)((s_m0_role + 1) % CHORD_M0_ROLE_COUNT);
+    ESP_LOGI(TAG, "M0 role → %d", (int)s_m0_role);
+    chord_refresh_ui();
+}
+
+void chord_cycle_m1_role(void)
+{
+    s_m1_role = (uint8_t)((s_m1_role + 1) % CHORD_M1_ROLE_COUNT);
+    ESP_LOGI(TAG, "M1 role → %d", (int)s_m1_role);
+    chord_refresh_ui();
 }
 
 void chord_mode_enter(void)

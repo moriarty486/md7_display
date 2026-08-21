@@ -81,15 +81,14 @@ esp_err_t sound_comm_play_chord(uint8_t root, uint8_t quality,
 esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality, int8_t octave);
 
 /** Play a chord from explicit semitone intervals (chord machine).
- *  root: 0=C..11=B, intervals: semitone offsets from root (max 6),
- *  octave: applied to root, velocity: 0-127. */
-esp_err_t sound_comm_play_chord_notes(uint8_t root, const int8_t *intervals,
-                                      uint8_t count, int8_t octave,
-                                      uint8_t velocity);
+ *  base_note: absolute MIDI note of the chord root (0-127, clamped 0-115),
+ *  intervals: semitone offsets from the root (max 6), velocity: 0-127. */
+esp_err_t sound_comm_play_chord_notes(uint8_t base_note, const int8_t *intervals,
+                                      uint8_t count, uint8_t velocity);
 
-/** Stop a chord played via play_chord_notes — same root/intervals/octave. */
-esp_err_t sound_comm_stop_chord_notes(uint8_t root, const int8_t *intervals,
-                                      uint8_t count, int8_t octave);
+/** Stop a chord played via play_chord_notes — same base/intervals. */
+esp_err_t sound_comm_stop_chord_notes(uint8_t base_note, const int8_t *intervals,
+                                      uint8_t count);
 
 /** Set speaker output volume on Board C (ES8388 ROUT2/LOUT2).
  *  pct: 0–100                                            */

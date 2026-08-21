@@ -511,15 +511,14 @@ esp_err_t sound_comm_stop_chord(uint8_t root, uint8_t quality, int8_t octave)
 
 /* ── Arbitrary-interval chord (chord machine: sus / 7th / 5th / 9th) ── */
 
-esp_err_t sound_comm_play_chord_notes(uint8_t root, const int8_t *intervals,
-                                      uint8_t count, int8_t octave,
-                                      uint8_t velocity)
+esp_err_t sound_comm_play_chord_notes(uint8_t base_note, const int8_t *intervals,
+                                      uint8_t count, uint8_t velocity)
 {
-    if (root > 11 || !intervals || count == 0 || count > 6) {
+    if (!intervals || count == 0 || count > 6) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    int base = 60 + (int)root + ((int)octave * 12);
+    int base = (int)base_note;
     if (base < 0) base = 0;
     if (base > 115) base = 115;
 
@@ -532,14 +531,14 @@ esp_err_t sound_comm_play_chord_notes(uint8_t root, const int8_t *intervals,
     return ESP_OK;
 }
 
-esp_err_t sound_comm_stop_chord_notes(uint8_t root, const int8_t *intervals,
-                                      uint8_t count, int8_t octave)
+esp_err_t sound_comm_stop_chord_notes(uint8_t base_note, const int8_t *intervals,
+                                      uint8_t count)
 {
-    if (root > 11 || !intervals || count == 0 || count > 6) {
+    if (!intervals || count == 0 || count > 6) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    int base = 60 + (int)root + ((int)octave * 12);
+    int base = (int)base_note;
     if (base < 0) base = 0;
     if (base > 115) base = 115;
 

@@ -488,12 +488,15 @@ static void btn_gpio_poll(void) {
         int m = synthesizer_app_get_mode();
         if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
+        else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
     }
 
     /* ── AUX3 press edge (was btn_dispatch_task) ── */
     if (aux3 && !s_btn_aux3_pressed && !mode_nav_is_active()) {
         if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER)
             looper_handle_aux3();
+        else if (synthesizer_app_get_mode() == SYNTH_MODE_CHORD)
+            chord_cycle_m1_role();
     }
 
     s_btn_fn_pressed     = fn;
@@ -1352,6 +1355,15 @@ esp_err_t synthesizer_app_init(void) {
         wait_ms += 50;
 
         if (!b_ready) {
+            /* The single pre-loop ping is usually sent before Board B's
+             * UART is up — re-ping periodically or is_alive() never
+             * becomes true and the motor table is never applied. */
+            static uint32_t s_last_ping_ms = 0;
+            uint32_t now_ms = esp_timer_get_time() / 1000;
+            if (now_ms - s_last_ping_ms >= 500) {
+                s_last_ping_ms = now_ms;
+                motor_comm_ping();
+            }
             b_ready = motor_comm_is_alive();
             if (b_ready) ESP_LOGI(TAG, "Board B ready after %d ms", wait_ms);
         }
@@ -1406,19 +1418,59 @@ esp_err_t synthesizer_app_init(void) {
     /* All subsystems ready — switch from boot logo to main UI */
     synthesizer_app_show_page(PAGE_MAIN);
 
-    /* Run mode-specific init that normally happens in
-     * synthesizer_app_set_mode() — needed when the mode
-     * is restored from NVS and no mode switch occurs.
-     * Must run AFTER show_page(PAGE_MAIN) so sampler doesn't
-     * steal the boot-bar animation. */
+    /* Run the mode-specific init that normally happens in
+     * synthesizer_app_set_mode() — needed when the mode is restored from
+     * NVS and no mode switch occurs.  Without this, the restored mode's
+     * page/UI is never shown until the user manually switches modes.
+     * Must run AFTER show_page(PAGE_MAIN) so sampler doesn't steal the
+     * boot-bar animation. */
     if (b_ready && s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
         beat_sampler_mode_enter();
     }
-    if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+    switch (s_current_mode) {
+    case SYNTH_MODE_FREE_PLAY:
         /* Free Play uses per-note CMD_NOTE_ON — suppress bitmask sender */
         piano_keyboard_set_bitmask_sender(NULL);
         /* Booted straight into Free Play (set_mode never ran) — show UI */
         freeplay_ui_enter();
+        break;
+    case SYNTH_MODE_CHORD:
+        chord_mode_enter();
+        break;
+    case SYNTH_MODE_LOOPER:
+        synthesizer_app_show_page(PAGE_LOOPER);
+        sequencer_page_refresh();
+        piano_keyboard_set_bitmask_sender(NULL);
+        looper_mode_enter();
+        break;
+    case SYNTH_MODE_SEQUENCER:
+        synthesizer_app_show_page(PAGE_SEQUENCER);
+        break;
+    case SYNTH_MODE_DJ_MIXER:
+        synthesizer_app_show_page(PAGE_DJ_MIXER);
+        break;
+    case SYNTH_MODE_SETTINGS:
+        synthesizer_app_show_page(PAGE_SETTINGS);
+        settings_refresh_ui();
+        settings_mode_enter();
+        piano_keyboard_set_bitmask_sender(NULL);
+        synth_state_set_mute(&s_synth_state, true);
+        led_strip_all_off();
+        break;
+    default:
+        break;
+    }
+
+    /* Motor roles must follow the restored mode as well — the set_mode()
+     * path applies the table on every entry; mirror that here after the
+     * mode-specific init so the motors land on the page's roles even if
+     * the early apply_motor_table() above was skipped (Board B not yet
+     * responding).  Looper's table (M0=4, M1=16) matches the cascade
+     * config, so this is safe for every mode. */
+    if (b_ready) {
+        apply_motor_table(s_current_mode);
+        ESP_LOGI(TAG, "Boot: applied motor table for mode %s",
+                 synthesizer_app_mode_name(s_current_mode));
     }
 
     /* Enable LED strip now that init is complete */

@@ -31,10 +31,12 @@ void chord_ui_exit(void);
  *  seventh — 0=Off, 1=Dom7, 2=Maj7  (D# key)
  *  fifth   — 0=P5, 1=b5, 2=#5       (F# key)
  *  sus     — 0=Off, 1=Sus2, 2=Sus4  (G# key)
- *  ext     — 0=Off, 1=Add9, 2=#9    (A# key) */
+ *  ext     — 0=Off, 1=Add9, 2=#9    (A# key)
+ *  m0_role — M0 role index (AUX1 placeholder)
+ *  m1_role — M1 role index (AUX3 placeholder) */
 void chord_ui_update(const char *name, uint8_t acc, uint8_t third,
                      uint8_t seventh, uint8_t fifth, uint8_t sus,
-                     uint8_t ext);
+                     uint8_t ext, uint8_t m0_role, uint8_t m1_role);
 
 #ifdef __cplusplus
 }
