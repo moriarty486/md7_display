@@ -46,7 +46,8 @@ static lv_obj_t *s_fp_patch_lbl    = NULL;   /* "#123" inside chip */
 static lv_obj_t *s_fp_role_chip    = NULL;   /* M1 role chip */
 static lv_obj_t *s_fp_oct_cap      = NULL;   /* "OCT" caption */
 static lv_obj_t *s_fp_oct_seg[5]   = { NULL };  /* octave meter segments */
-static lv_obj_t *s_fp_val_bar      = NULL;   /* M1 value bar */
+static lv_obj_t *s_fp_val_bar      = NULL;   /* M1 value meter track */
+static lv_obj_t *s_fp_val_fill     = NULL;   /* M1 value meter fill */
 static lv_obj_t *s_fp_val_txt      = NULL;   /* M1 value text */
 static int8_t    s_fp_last_octave  = -99;
 static uint32_t  s_fp_accent_color = 0x00FFCC;
@@ -168,8 +169,8 @@ static void freeplay_ui_refresh_role(void)
             lv_label_set_text(s_fp_pitch_label, s_m1_role_names[s_m1_role]);
             lv_obj_set_style_text_color(s_fp_pitch_label, lv_color_hex((int)c), 0);
         }
-        if (s_fp_val_bar)
-            lv_obj_set_style_bg_color(s_fp_val_bar, lv_color_hex((int)c), LV_PART_INDICATOR);
+        if (s_fp_val_fill)
+            lv_obj_set_style_bg_color(s_fp_val_fill, lv_color_hex((int)c), 0);
         if (s_fp_val_txt)
             lv_obj_set_style_text_color(s_fp_val_txt, lv_color_hex((int)c), 0);
         lvgl_port_unlock();
@@ -237,22 +238,20 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(s_fp_pitch_label, 0, 0);
     lv_obj_center(s_fp_pitch_label);
 
-    /* M1 value bar + text — same size as role chip, directly under it */
-    s_fp_val_bar = lv_bar_create(s_fp_ui_root);
-    lv_obj_set_size(s_fp_val_bar, 90, 20);
-    lv_obj_set_pos(s_fp_val_bar, 334, 22);
-    lv_bar_set_range(s_fp_val_bar, 0, 127);
-    lv_bar_set_value(s_fp_val_bar, 0, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_fp_val_bar, lv_color_hex(0x141B2A), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_fp_val_bar,
-                              lv_color_hex((int)s_fp_role_colors[s_m1_role]),
-                              LV_PART_INDICATOR);
-    /* Radius 0: a rounded indicator forces LVGL to build an ARGB8888 mask
-     * layer on every redraw — square corners keep each pass cheap. */
-    lv_obj_set_style_radius(s_fp_val_bar, 0, 0);
-    lv_obj_set_style_radius(s_fp_val_bar, 0, LV_PART_INDICATOR);
-    lv_obj_set_style_border_width(s_fp_val_bar, 1, 0);
-    lv_obj_set_style_border_color(s_fp_val_bar, lv_color_hex(0x2A3448), 0);
+    /* M1 value meter — radius-6 track + radius-6 fill, built from plain
+     * rounded rects (the exact element class used everywhere else in the
+     * project, proven safe).  An lv_bar crashes at radius ≥5 on this
+     * build.  The fill must NEVER be 0 pixels wide: a 0-width object
+     * invalidates a degenerate area that wedges the renderer — so it is
+     * hidden at value 0 and clamped to ≥12px otherwise. */
+    s_fp_val_bar = fp_make_rect(s_fp_ui_root, 334, 22, 90, 20,
+                                0x141B2A, 0x2A3448);   /* radius-6 track */
+
+    s_fp_val_fill = fp_make_rect(s_fp_val_bar, 0, 0, 12, 18,
+                                 s_fp_role_colors[s_m1_role],
+                                 s_fp_role_colors[s_m1_role]);
+    lv_obj_set_style_border_width(s_fp_val_fill, 0, 0);
+    lv_obj_add_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);  /* shown once value > 0 */
 
     s_fp_val_txt = lv_label_create(s_fp_val_bar);
     lv_label_set_text(s_fp_val_txt, "0");
@@ -462,8 +461,20 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                 }
 
                 if (lvgl_port_lock(0)) {
-                    if (s_fp_val_bar) {
-                        lv_bar_set_value(s_fp_val_bar, s_m1_value, LV_ANIM_OFF);
+                    if (s_fp_val_fill) {
+                        /* 88 = track content width (90 − 2×1px border).
+                         * Width is fully proportional: LVGL clamps the
+                         * corner radius to the width, so even a 1px fill
+                         * degrades to a plain rect — only 0px is illegal. */
+                        int32_t w = ((int32_t)s_m1_value * 88) / 127;
+                        if (w <= 0) {
+                            /* hide instead of 0-width (degenerate area) */
+                            lv_obj_add_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
+                        } else {
+                            if (w > 88) w = 88;
+                            lv_obj_remove_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
+                            lv_obj_set_size(s_fp_val_fill, (lv_coord_t)w, 18);
+                        }
                     }
                     if (s_fp_val_txt) {
                         lv_label_set_text_fmt(s_fp_val_txt, "%d", (int)s_m1_value);

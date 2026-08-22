@@ -1203,6 +1203,52 @@ static void synth_flush_wait_cb(lv_display_t *disp)
     vTaskDelay(pdMS_TO_TICKS(1));
 }
 
+/* App-level BLOCKING flush callback.  The LCD driver's async DMA path
+ * (flush task + shared device queue) stays untouched, so this bypasses it
+ * entirely: window commands + pixel data are sent synchronously with
+ * lcd_cmd/lcd_data/spi_device_polling_transmit, and flush_ready is called
+ * right away.  Blocking on the LVGL task means the task YIELDS while the
+ * SPI transfer runs — no busy spin, no descriptor lifetime bug, no queue
+ * drop can ever wedge it. */
+static void app_flush_cb(lv_display_t *disp, const lv_area_t *area,
+                         uint8_t *px_map)
+{
+    uint16_t x1 = (uint16_t)area->x1;
+    uint16_t x2 = (uint16_t)area->x2;
+    /* MADCTL 0xA0: physical column = logical row + 12 offset (see driver) */
+    uint16_t y1 = (uint16_t)(area->y1 + 12);
+    uint16_t y2 = (uint16_t)(area->y2 + 12);
+
+    uint8_t d[4];
+
+    lcd_cmd(0x2A);                 /* SET_COLUMN_ADDRESS */
+    d[0] = x1 >> 8; d[1] = x1 & 0xFF; d[2] = x2 >> 8; d[3] = x2 & 0xFF;
+    for (int i = 0; i < 4; i++) lcd_data(d[i]);
+
+    lcd_cmd(0x2B);                 /* SET_PAGE_ADDRESS */
+    d[0] = y1 >> 8; d[1] = y1 & 0xFF; d[2] = y2 >> 8; d[3] = y2 & 0xFF;
+    for (int i = 0; i < 4; i++) lcd_data(d[i]);
+
+    lcd_cmd(0x2C);                 /* WRITE_MEMORY_START */
+
+    size_t len = (size_t)(area->x2 - area->x1 + 1) *
+                 (size_t)(area->y2 - area->y1 + 1) * 2;
+    uint8_t *ptr = px_map;
+    while (len > 0) {
+        size_t sz = (len > 32768) ? 32768 : len;
+        spi_transaction_t t = {
+            .length = sz * 8,
+            .tx_buffer = ptr,
+            .user = (void *)1,   /* DC=1: pixel data */
+        };
+        spi_device_polling_transmit(lcd_spi_dev, &t);
+        ptr += sz;
+        len -= sz;
+    }
+
+    lv_display_flush_ready(disp);
+}
+
 esp_err_t synthesizer_app_init(void) {
     esp_err_t ret;
 
@@ -1253,7 +1299,7 @@ esp_err_t synthesizer_app_init(void) {
             lv_display_set_buffers(disp, buf1, NULL, buf_size,
                                    LV_DISPLAY_RENDER_MODE_PARTIAL);
         }
-        lv_display_set_flush_cb(disp, my_flush_cb);
+        lv_display_set_flush_cb(disp, app_flush_cb);
         lv_display_set_flush_wait_cb(disp, synth_flush_wait_cb);
         lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
 
