@@ -488,12 +488,15 @@ static void btn_gpio_poll(void) {
         int m = synthesizer_app_get_mode();
         if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
+        else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
     }
 
     /* ── AUX3 press edge (was btn_dispatch_task) ── */
     if (aux3 && !s_btn_aux3_pressed && !mode_nav_is_active()) {
         if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER)
             looper_handle_aux3();
+        else if (synthesizer_app_get_mode() == SYNTH_MODE_CHORD)
+            chord_cycle_m1_role();
     }
 
     s_btn_fn_pressed     = fn;
@@ -1188,6 +1191,18 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
 void synthesizer_app_run(void) {
 }
 
+/* App-level flush-wait callback.  LVGL's wait_for_flushing() calls this
+ * INSTEAD of busy-spinning `while(disp->flushing)` when it is set, and
+ * clears the flushing flag itself afterwards.  So even if the DMA
+ * pipeline ever stalls (a dropped chunk in the LCD driver), the LVGL
+ * task yields for 1 tick instead of pinning CPU1 and starving IDLE1 into
+ * the task watchdog.  Worst case: one glitched frame, never a hang. */
+static void synth_flush_wait_cb(lv_display_t *disp)
+{
+    (void)disp;
+    vTaskDelay(pdMS_TO_TICKS(1));
+}
+
 esp_err_t synthesizer_app_init(void) {
     esp_err_t ret;
 
@@ -1239,6 +1254,7 @@ esp_err_t synthesizer_app_init(void) {
                                    LV_DISPLAY_RENDER_MODE_PARTIAL);
         }
         lv_display_set_flush_cb(disp, my_flush_cb);
+        lv_display_set_flush_wait_cb(disp, synth_flush_wait_cb);
         lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
 
         create_ui(disp);

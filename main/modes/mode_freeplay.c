@@ -188,8 +188,9 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_fp_engine_label, lv_color_hex(0x00FFCC), 0);
     lv_obj_set_style_text_font(s_fp_engine_label, &lv_font_montserrat_14, 0);
     lv_obj_set_width(s_fp_engine_label, 160);  /* leaves a gap before #patch */
-    lv_label_set_long_mode(s_fp_engine_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_set_style_anim_duration(s_fp_engine_label, 10000, 0);  /* slower scroll */
+    /* No infinite scroll animation — a repeat animation keeps invalidating
+     * the label forever and the display never goes idle. */
+    lv_label_set_long_mode(s_fp_engine_label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_fp_engine_label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_pad_all(s_fp_engine_label, 0, 0);
     lv_obj_align(s_fp_engine_label, LV_ALIGN_LEFT_MID, 8, 0);  /* same Y as #patch */
@@ -246,8 +247,10 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_style_bg_color(s_fp_val_bar,
                               lv_color_hex((int)s_fp_role_colors[s_m1_role]),
                               LV_PART_INDICATOR);
-    lv_obj_set_style_radius(s_fp_val_bar, 6, 0);
-    lv_obj_set_style_radius(s_fp_val_bar, 6, LV_PART_INDICATOR);
+    /* Radius 0: a rounded indicator forces LVGL to build an ARGB8888 mask
+     * layer on every redraw — square corners keep each pass cheap. */
+    lv_obj_set_style_radius(s_fp_val_bar, 0, 0);
+    lv_obj_set_style_radius(s_fp_val_bar, 0, LV_PART_INDICATOR);
     lv_obj_set_style_border_width(s_fp_val_bar, 1, 0);
     lv_obj_set_style_border_color(s_fp_val_bar, lv_color_hex(0x2A3448), 0);
 
@@ -256,6 +259,9 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_fp_val_txt,
                                 lv_color_hex((int)s_fp_role_colors[s_m1_role]), 0);
     lv_obj_set_style_text_font(s_fp_val_txt, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_fp_val_txt, 40);  /* fixed width: 1/2/3-digit changes
+                                            never resize the label */
+    lv_obj_set_style_text_align(s_fp_val_txt, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(s_fp_val_txt);
 }
 
@@ -425,42 +431,53 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         s_m1_value = (uint8_t)(norm * 127.0f);
 
         static uint8_t s_last_m1_val = 255;
-        if (s_m1_value != s_last_m1_val) {
-            s_last_m1_val = s_m1_value;
-            uint8_t param_id;
-            switch (s_m1_role) {
-                case M1_BEND: {
-                    int16_t bend = (int16_t)((norm - 0.5f) * 2.0f * 8192.0f);
-                    if (bend < -8192) bend = -8192;
-                    if (bend > 8191) bend = 8191;
-                    sound_comm_pitch_bend((uint16_t)(bend + 8192));
-                    break;
-                }
-                case M1_MOD:   param_id = PARAM_FX_TYPE;  goto send_param;
-                case M1_FILTER: param_id = PARAM_FILTER_CUTOFF; goto send_param;
-                case M1_RES:  param_id = PARAM_FILTER_RES; goto send_param;
-                default: break;
-                send_param:
-                    sound_comm_set_param(param_id, s_m1_value);
-                    break;
-            }
-        }
+        static int64_t s_last_m1_update_us = 0;
 
-        if (lvgl_port_lock(0)) {
-            if (s_fp_val_bar) {
-                lv_bar_set_value(s_fp_val_bar, s_m1_value, LV_ANIM_OFF);
+        /* 20Hz gate: angle packets arrive every ~5ms (200Hz). Repainting
+         * the bar/label on every packet keeps the display permanently
+         * dirty and the refr passes back-to-back.  A change that lands
+         * while the gate is closed is re-detected at the next slot. */
+        if (s_m1_value != s_last_m1_val) {
+            int64_t now_us = esp_timer_get_time();
+            if (now_us - s_last_m1_update_us >= 50000) {
+                s_last_m1_update_us = now_us;
+                s_last_m1_val = s_m1_value;
+
+                uint8_t param_id;
+                switch (s_m1_role) {
+                    case M1_BEND: {
+                        int16_t bend = (int16_t)((norm - 0.5f) * 2.0f * 8192.0f);
+                        if (bend < -8192) bend = -8192;
+                        if (bend > 8191) bend = 8191;
+                        sound_comm_pitch_bend((uint16_t)(bend + 8192));
+                        break;
+                    }
+                    case M1_MOD:   param_id = PARAM_FX_TYPE;  goto send_param;
+                    case M1_FILTER: param_id = PARAM_FILTER_CUTOFF; goto send_param;
+                    case M1_RES:  param_id = PARAM_FILTER_RES; goto send_param;
+                    default: break;
+                    send_param:
+                        sound_comm_set_param(param_id, s_m1_value);
+                        break;
+                }
+
+                if (lvgl_port_lock(0)) {
+                    if (s_fp_val_bar) {
+                        lv_bar_set_value(s_fp_val_bar, s_m1_value, LV_ANIM_OFF);
+                    }
+                    if (s_fp_val_txt) {
+                        lv_label_set_text_fmt(s_fp_val_txt, "%d", (int)s_m1_value);
+                        /* Contrast flip: once the fill reaches the centred text,
+                         * switch to the dark bar-bg colour so it stays readable */
+                        uint32_t txt_col = (s_m1_value >= 64)
+                                               ? 0x141B2A
+                                               : s_fp_role_colors[s_m1_role];
+                        lv_obj_set_style_text_color(s_fp_val_txt,
+                                                    lv_color_hex((int)txt_col), 0);
+                    }
+                    lvgl_port_unlock();
+                }
             }
-            if (s_fp_val_txt) {
-                lv_label_set_text_fmt(s_fp_val_txt, "%d", (int)s_m1_value);
-                /* Contrast flip: once the fill reaches the centred text,
-                 * switch to the dark bar-bg colour so it stays readable */
-                uint32_t txt_col = (s_m1_value >= 64)
-                                       ? 0x141B2A
-                                       : s_fp_role_colors[s_m1_role];
-                lv_obj_set_style_text_color(s_fp_val_txt,
-                                            lv_color_hex((int)txt_col), 0);
-            }
-            lvgl_port_unlock();
         }
     }
 

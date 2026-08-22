@@ -20,6 +20,13 @@ static lv_obj_t *s_acc_chip     = NULL;   /* accidental state (C_HIGH) */
 static lv_obj_t *s_acc_label    = NULL;   /* "ACC n" inside the chip */
 static lv_obj_t *s_key_chips[5] = {NULL}; /* C# D# F# G# A# status */
 static lv_obj_t *s_key_labels[5] = {NULL};
+/* M0/M1 role placeholders — chord-scoped names (`s_ch_*`, no clash with
+ * Free Play's `s_fp_*` objects) and placed in a screen band Free Play
+ * never occupies (y=88..107), so the two pages never overlap. */
+static lv_obj_t *s_ch_m0_chip  = NULL;
+static lv_obj_t *s_ch_m0_label = NULL;
+static lv_obj_t *s_ch_m1_chip  = NULL;
+static lv_obj_t *s_ch_m1_label = NULL;
 
 /* Patch accent palette — mirrors mode_freeplay.c (cycles with patch #) */
 static const uint32_t s_patch_accents[6] = {
@@ -87,6 +94,16 @@ static const uint32_t KEY_CHIP_BORDER_ON  = 0x4A5A78;
 static const uint32_t KEY_CHIP_BORDER_OFF = 0x26303F;
 static const uint32_t KEY_TEXT_ON    = 0x00FFCC;
 static const uint32_t KEY_TEXT_OFF   = 0x5A6478;
+
+/* M0/M1 placeholder role names (AUX1 / AUX3) — chord-scoped tables */
+#define CH_M0_ROLE_COUNT 3
+#define CH_M1_ROLE_COUNT 3
+static const char *s_ch_m0_role_names[CH_M0_ROLE_COUNT] = {
+    "Role A", "Role B", "Role C"
+};
+static const char *s_ch_m1_role_names[CH_M1_ROLE_COUNT] = {
+    "Role A", "Role B", "Role C"
+};
 
 void chord_ui_create(lv_obj_t *parent)
 {
@@ -157,6 +174,31 @@ void chord_ui_create(lv_obj_t *parent)
         lv_obj_set_style_text_font(s_key_labels[k], &lv_font_montserrat_14, 0);
         lv_obj_center(s_key_labels[k]);
     }
+
+    /* M0 role chip — bottom-left band (y=88..107).  Free Play's highest
+     * UI row ends at y=71, so these can never overlap its M1 controls. */
+    s_ch_m0_chip = chord_make_rect(s_ui_root, 1, 88, 104, 20, 0x141B2A,
+                                   s_patch_accents[0]);
+    s_ch_m0_label = lv_label_create(s_ch_m0_chip);
+    lv_label_set_text(s_ch_m0_label, "M0 Role A");
+    lv_obj_set_style_text_color(s_ch_m0_label, lv_color_hex(0xCCCCCC), 0);
+    lv_obj_set_style_text_font(s_ch_m0_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_ch_m0_label, 104);
+    lv_obj_set_style_text_align(s_ch_m0_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_all(s_ch_m0_label, 0, 0);
+    lv_obj_center(s_ch_m0_label);
+
+    /* M1 role chip — bottom-right band (y=88..107), same free zone */
+    s_ch_m1_chip = chord_make_rect(s_ui_root, 323, 88, 104, 20, 0x141B2A,
+                                   s_patch_accents[0]);
+    s_ch_m1_label = lv_label_create(s_ch_m1_chip);
+    lv_label_set_text(s_ch_m1_label, "M1 Role A");
+    lv_obj_set_style_text_color(s_ch_m1_label, lv_color_hex(0xCCCCCC), 0);
+    lv_obj_set_style_text_font(s_ch_m1_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_ch_m1_label, 104);
+    lv_obj_set_style_text_align(s_ch_m1_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_all(s_ch_m1_label, 0, 0);
+    lv_obj_center(s_ch_m1_label);
 }
 
 void chord_ui_enter(void)
@@ -197,10 +239,11 @@ static void chord_ui_set_key_status(int k, const char *text, bool active)
 
 void chord_ui_update(const char *name, uint8_t acc, uint8_t third,
                      uint8_t seventh, uint8_t fifth, uint8_t sus,
-                     uint8_t ext)
+                     uint8_t ext, uint8_t m0_role, uint8_t m1_role)
 {
     if (acc > 2 || third > 1 || seventh > 2 || fifth > 2 ||
-        sus > 2 || ext > 2) return;
+        sus > 2 || ext > 2 ||
+        m0_role >= CH_M0_ROLE_COUNT || m1_role >= CH_M1_ROLE_COUNT) return;
 
     if (!lvgl_port_lock(0)) return;
 
@@ -214,6 +257,22 @@ void chord_ui_update(const char *name, uint8_t acc, uint8_t third,
         lv_label_set_text(s_acc_label, s_acc_names[acc]);
         lv_obj_set_style_text_color(s_acc_label,
                                     lv_color_hex((int)s_acc_colors[acc]), 0);
+    }
+
+    /* M0 / M1 role chips — border cycles with the role's accent colour */
+    if (s_ch_m0_chip) {
+        lv_obj_set_style_border_color(s_ch_m0_chip,
+            lv_color_hex((int)s_patch_accents[m0_role % 6]), 0);
+    }
+    if (s_ch_m0_label) {
+        lv_label_set_text_fmt(s_ch_m0_label, "M0 %s", s_ch_m0_role_names[m0_role]);
+    }
+    if (s_ch_m1_chip) {
+        lv_obj_set_style_border_color(s_ch_m1_chip,
+            lv_color_hex((int)s_patch_accents[m1_role % 6]), 0);
+    }
+    if (s_ch_m1_label) {
+        lv_label_set_text_fmt(s_ch_m1_label, "M1 %s", s_ch_m1_role_names[m1_role]);
     }
 
     chord_ui_set_key_status(0, s_third_names[third], third != 0);

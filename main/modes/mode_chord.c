@@ -44,6 +44,12 @@ static int8_t   s_sounding_intervals[5] = {0};
 static uint8_t  s_sounding_count = 0;
 static uint8_t  s_key_count = 0;          /* white keys currently held */
 
+/* M0/M1 role placeholders (AUX1 / AUX3) — chord-scoped state */
+#define CH_M0_ROLE_COUNT 3
+#define CH_M1_ROLE_COUNT 3
+static uint8_t s_ch_m0_role = 0;
+static uint8_t s_ch_m1_role = 0;
+
 /* ── Name tables ───────────────────────────────── */
 static const char *s_root_names[12] = {
     "C","C#","D","D#","E","F","F#","G","G#","A","A#","B"
@@ -122,7 +128,7 @@ static void chord_refresh_ui(void)
     char name[32];
     chord_build_name(name, sizeof(name));
     chord_ui_update(name, (uint8_t)s_acc, s_third, s_seventh,
-                    s_fifth, s_sus, s_ext);
+                    s_fifth, s_sus, s_ext, s_ch_m0_role, s_ch_m1_role);
 }
 
 /* Stop the sounding chord with the base + intervals it was played at. */
@@ -248,6 +254,20 @@ void chord_accidental_toggle(void)
              s_acc == CHORD_ACC_SHARP   ? "sharp" : "flat");
     if (s_active) chord_revoice();   /* morph the held chord live */
     else chord_refresh_ui();
+}
+
+void chord_cycle_m0_role(void)
+{
+    s_ch_m0_role = (uint8_t)((s_ch_m0_role + 1) % CH_M0_ROLE_COUNT);
+    ESP_LOGI(TAG, "M0 role → %d", (int)s_ch_m0_role);
+    chord_refresh_ui();
+}
+
+void chord_cycle_m1_role(void)
+{
+    s_ch_m1_role = (uint8_t)((s_ch_m1_role + 1) % CH_M1_ROLE_COUNT);
+    ESP_LOGI(TAG, "M1 role → %d", (int)s_ch_m1_role);
+    chord_refresh_ui();
 }
 
 void chord_mode_enter(void)
