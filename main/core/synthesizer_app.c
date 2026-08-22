@@ -488,15 +488,12 @@ static void btn_gpio_poll(void) {
         int m = synthesizer_app_get_mode();
         if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
-        else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
     }
 
     /* ── AUX3 press edge (was btn_dispatch_task) ── */
     if (aux3 && !s_btn_aux3_pressed && !mode_nav_is_active()) {
         if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER)
             looper_handle_aux3();
-        else if (synthesizer_app_get_mode() == SYNTH_MODE_CHORD)
-            chord_cycle_m1_role();
     }
 
     s_btn_fn_pressed     = fn;
