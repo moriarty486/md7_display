@@ -319,9 +319,9 @@ esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode)
     return motor_comm_send_frame(CMD_SET_MOTOR_MODE, data, sizeof(data));
 }
 
-esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint8_t count)
+esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint16_t count)
 {
-    uint8_t data[2] = { motor_idx, count };
+    uint8_t data[3] = { motor_idx, (uint8_t)(count >> 8), (uint8_t)(count & 0xFF) };
     return motor_comm_send_frame(CMD_SET_MOTOR_DETENTS, data, sizeof(data));
 }
 
@@ -332,6 +332,17 @@ esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg)
     if (!angle_deg) return ESP_ERR_INVALID_ARG;
     if (motor_idx == 0)      *angle_deg = (uint16_t)s_m0_angle_deg;
     else if (motor_idx == 1) *angle_deg = (uint16_t)s_m1_angle_deg;
+    else return ESP_ERR_INVALID_ARG;
+    return ESP_OK;
+}
+
+esp_err_t motor_comm_get_angle_f(uint8_t motor_idx, float *angle_deg)
+{
+    /* Same cached angles, but with full centidegree resolution — needed
+     * wherever sub-degree deltas matter (SFX 1°-per-detent scrolling). */
+    if (!angle_deg) return ESP_ERR_INVALID_ARG;
+    if (motor_idx == 0)      *angle_deg = s_m0_angle_deg;
+    else if (motor_idx == 1) *angle_deg = s_m1_angle_deg;
     else return ESP_ERR_INVALID_ARG;
     return ESP_OK;
 }

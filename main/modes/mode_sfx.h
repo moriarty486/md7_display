@@ -6,6 +6,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/* Slot model: 258 playable patches + reserved slots up to 360
+ * (M0 has 360 detents — one per degree, future user-defined FX). */
+#define SFX_NUM_FX     258
+#define SFX_NUM_SLOTS  360
+
 #ifdef __cplusplus
 extern "C" {
 #endif

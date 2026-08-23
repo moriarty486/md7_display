@@ -46,6 +46,9 @@ static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 
 #include "core/motor_table.h"
 
+/* Applied from the AUX2 SFX-exit path (defined further below) */
+static const mode_motor_table_t *apply_motor_table(synth_mode_t mode);
+
 /* Custom fonts */
 LV_FONT_DECLARE(md7_boot);
 
@@ -224,6 +227,7 @@ static void create_ui(lv_display_t *disp) {
         lv_obj_set_style_border_width(s_boot_bar, 1, 0);
         lv_obj_set_style_border_color(s_boot_bar, lv_color_hex(0x555555), 0);
     }
+    ESP_LOGI(TAG, "create_ui: boot page");
 
     /* PAGE_MAIN — synth panel (hidden until init complete) */
     s_page_objs[PAGE_MAIN] = lv_obj_create(scr);
@@ -236,6 +240,7 @@ static void create_ui(lv_display_t *disp) {
 
     /* Phase 1.2: Free Play dynamic overlay (vibrant UI) */
     freeplay_ui_create(s_page_objs[PAGE_MAIN]);
+    ESP_LOGI(TAG, "create_ui: freeplay");
 
     s_fp_octave_label = lv_label_create(s_page_objs[PAGE_MAIN]);
     lv_label_set_text(s_fp_octave_label, "C4");
@@ -245,6 +250,7 @@ static void create_ui(lv_display_t *disp) {
 
     /* Chord mode UI — own patch chip + centered chord display */
     chord_ui_create(s_page_objs[PAGE_MAIN]);
+    ESP_LOGI(TAG, "create_ui: chord");
 
     /* PAGE_EFFECTS — effects config page */
     s_page_objs[PAGE_EFFECTS] = lv_obj_create(scr);
@@ -290,6 +296,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_pad_all(s_page_objs[PAGE_SETTINGS], 4, 0);
     lv_obj_add_flag(s_page_objs[PAGE_SETTINGS], LV_OBJ_FLAG_HIDDEN);
     settings_page_create(s_page_objs[PAGE_SETTINGS]);
+    ESP_LOGI(TAG, "create_ui: settings");
 
     /* PAGE_SFX — Sound FX browser overlay */
     s_page_objs[PAGE_SFX] = lv_obj_create(scr);
@@ -301,6 +308,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_pad_all(s_page_objs[PAGE_SFX], 4, 0);
     lv_obj_add_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
     sfx_page_create(s_page_objs[PAGE_SFX]);
+    ESP_LOGI(TAG, "create_ui: sfx");
 
     /* PAGE_LOOPER — Drum sequencer */
     s_page_objs[PAGE_LOOPER] = lv_obj_create(scr);
@@ -313,6 +321,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_LOOPER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_LOOPER], LV_OBJ_FLAG_HIDDEN);
     sequencer_page_create(s_page_objs[PAGE_LOOPER]);
+    ESP_LOGI(TAG, "create_ui: looper");
 
     /* PAGE_SEQUENCER — placeholder page */
     s_page_objs[PAGE_SEQUENCER] = lv_obj_create(scr);
@@ -323,6 +332,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_border_width(s_page_objs[PAGE_SEQUENCER], 0, 0);
     lv_obj_add_flag(s_page_objs[PAGE_SEQUENCER], LV_OBJ_FLAG_HIDDEN);
     sequencer_mode_page_create(s_page_objs[PAGE_SEQUENCER]);
+    ESP_LOGI(TAG, "create_ui: sequencer");
 
     /* PAGE_DJ_MIXER — placeholder page */
     s_page_objs[PAGE_DJ_MIXER] = lv_obj_create(scr);
@@ -333,6 +343,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_border_width(s_page_objs[PAGE_DJ_MIXER], 0, 0);
     lv_obj_add_flag(s_page_objs[PAGE_DJ_MIXER], LV_OBJ_FLAG_HIDDEN);
     dj_mixer_page_create(s_page_objs[PAGE_DJ_MIXER]);
+    ESP_LOGI(TAG, "create_ui: dj mixer");
 
     /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
     s_page_objs[PAGE_MODE_NAV] = lv_obj_create(scr);
@@ -345,8 +356,10 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MODE_NAV], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_MODE_NAV], LV_OBJ_FLAG_HIDDEN);
     mode_nav_page_create(s_page_objs[PAGE_MODE_NAV]);
+    ESP_LOGI(TAG, "create_ui: mode nav");
 
     s_current_page = PAGE_BOOT;
+    ESP_LOGI(TAG, "create_ui: done");
 
     /* One-shot screen capture after 3 seconds — disabled for now */
     // static lv_timer_t *cap_timer = NULL;
@@ -564,6 +577,9 @@ static void fn_key_poll(void) {
                     /* Exit SFX browser → restore saved mode */
                     sfx_mode_exit();
                     freeplay_set_patch(sfx_get_current_fx());  /* sync freeplay */
+                    /* Restore the previous mode's motor table (SFX set
+                     * M0 to 360 detents). */
+                    apply_motor_table(s_current_mode);
                     /* Hide SFX page, show main page */
                     if (lvgl_port_lock(0)) {
                         if (s_page_objs[PAGE_SFX])
@@ -1302,17 +1318,22 @@ esp_err_t synthesizer_app_init(void) {
         lv_display_set_flush_cb(disp, app_flush_cb);
         lv_display_set_flush_wait_cb(disp, synth_flush_wait_cb);
         lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
+        ESP_LOGI(TAG, "Display config done — calling create_ui");
 
         create_ui(disp);
         lvgl_port_unlock();
     }
 
+    ESP_LOGI(TAG, "create_ui returned");
     boot_bar_set(5);  /* LCD + LVGL ready */
 
     /* 4b. Start octave poll task IMMEDIATELY after LVGL —
-     *     before any I2C/UART/NVS init that might crash.  */
-    xTaskCreate(synth_octave_poll_task, "octave_poll", 8192, NULL, 4, NULL);
-    ESP_LOGI(TAG, "Octave poll task created (stack 8K, priority 4)");
+     *     before any I2C/UART/NVS init that might crash.
+     *     Pinned to CPU1: it must never busy-loop on CPU0 and
+     *     starve IDLE0 into the task watchdog.  */
+    xTaskCreatePinnedToCore(synth_octave_poll_task, "octave_poll", 8192, NULL,
+                            4, NULL, 1);
+    ESP_LOGI(TAG, "Octave poll task created (stack 8K, priority 4, CPU1)");
 
     boot_bar_set(8);
 

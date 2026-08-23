@@ -70,8 +70,10 @@ esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode);
 
 /**
  * Set number of haptic detents for a motor knob.
+ * @param motor_idx  0 = M0, 1 = M1
+ * @param count      detent count 1..360 (16-bit payload; Board B caps at 360)
  */
-esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint8_t count);
+esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint16_t count);
 
 /**
  * Request a single motor's current angle.
@@ -80,6 +82,9 @@ esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint8_t count);
  * @param motor_idx 0 or 1
  */
 esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg);
+
+/** Float variant — full sub-degree precision (Board B sends centidegrees). */
+esp_err_t motor_comm_get_angle_f(uint8_t motor_idx, float *angle_deg);
 
 /**
  * Read motor torque percentage (stub — returns 0).

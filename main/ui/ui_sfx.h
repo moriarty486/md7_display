@@ -9,10 +9,11 @@
 extern "C" {
 #endif
 
-/** Create the SFX browser page under `parent`. */
+/** Create the SFX browser page under `parent` (nav-style list rows +
+ *  right-hand slot info column). */
 void sfx_page_create(lv_obj_t *parent);
 
-/** Update the SFX browser display with the current FX name. */
+/** Repaint the list window for slot `fx_id` (0..359). */
 void sfx_page_update(uint16_t fx_id, const char *name);
 
 #ifdef __cplusplus
