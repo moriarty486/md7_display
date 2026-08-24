@@ -122,14 +122,13 @@ void chord_ui_create(lv_obj_t *parent)
     s_patch_chip = chord_make_rect(s_ui_root, 109, 0, 210, 20, 0x141B2A,
                                    s_patch_accents[0]);
 
-    /* Patch name — left, scrolls when too long */
+    /* Patch name — left, ellipsised when too long */
     s_patch_name = lv_label_create(s_patch_chip);
     lv_label_set_text(s_patch_name, "Engine: --");
     lv_obj_set_style_text_color(s_patch_name, lv_color_hex(0x00FFCC), 0);
     lv_obj_set_style_text_font(s_patch_name, &lv_font_montserrat_14, 0);
     lv_obj_set_width(s_patch_name, 160);
-    lv_label_set_long_mode(s_patch_name, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_set_style_anim_duration(s_patch_name, 10000, 0);
+    lv_label_set_long_mode(s_patch_name, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_patch_name, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_pad_all(s_patch_name, 0, 0);
     lv_obj_align(s_patch_name, LV_ALIGN_LEFT_MID, 8, 0);
@@ -247,7 +246,7 @@ void chord_ui_update(const char *name, uint8_t acc, uint8_t third,
 
     if (!lvgl_port_lock(0)) return;
 
-    if (s_chord_name) lv_label_set_text(s_chord_name, name ? name : "");
+    if (s_chord_name) lv_label_set_text(s_chord_name, name ? name : " ");
 
     if (s_acc_chip) {
         lv_obj_set_style_border_color(s_acc_chip,

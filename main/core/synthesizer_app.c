@@ -1207,25 +1207,9 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
 void synthesizer_app_run(void) {
 }
 
-/* App-level flush-wait callback.  LVGL's wait_for_flushing() calls this
- * INSTEAD of busy-spinning `while(disp->flushing)` when it is set, and
- * clears the flushing flag itself afterwards.  So even if the DMA
- * pipeline ever stalls (a dropped chunk in the LCD driver), the LVGL
- * task yields for 1 tick instead of pinning CPU1 and starving IDLE1 into
- * the task watchdog.  Worst case: one glitched frame, never a hang. */
-static void synth_flush_wait_cb(lv_display_t *disp)
-{
-    (void)disp;
-    vTaskDelay(pdMS_TO_TICKS(1));
-}
-
-/* App-level BLOCKING flush callback.  The LCD driver's async DMA path
- * (flush task + shared device queue) stays untouched, so this bypasses it
- * entirely: window commands + pixel data are sent synchronously with
- * lcd_cmd/lcd_data/spi_device_polling_transmit, and flush_ready is called
- * right away.  Blocking on the LVGL task means the task YIELDS while the
- * SPI transfer runs — no busy spin, no descriptor lifetime bug, no queue
- * drop can ever wedge it. */
+/* Blocking flush callback. Window commands and pixel data complete before
+ * the draw buffer is released, so no asynchronous descriptor or buffer
+ * lifetime crosses this function boundary. */
 static void app_flush_cb(lv_display_t *disp, const lv_area_t *area,
                          uint8_t *px_map)
 {
@@ -1251,13 +1235,13 @@ static void app_flush_cb(lv_display_t *disp, const lv_area_t *area,
                  (size_t)(area->y2 - area->y1 + 1) * 2;
     uint8_t *ptr = px_map;
     while (len > 0) {
-        size_t sz = (len > 32768) ? 32768 : len;
+        size_t sz = (len > LCD_SPI_CHUNK_SIZE) ? LCD_SPI_CHUNK_SIZE : len;
         spi_transaction_t t = {
             .length = sz * 8,
             .tx_buffer = ptr,
             .user = (void *)1,   /* DC=1: pixel data */
         };
-        spi_device_polling_transmit(lcd_spi_dev, &t);
+        ESP_ERROR_CHECK(spi_device_polling_transmit(lcd_spi_dev, &t));
         ptr += sz;
         len -= sz;
     }
@@ -1280,7 +1264,7 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "Initialising SPI bus @ %d Hz", LCD_SPI_CLK_HZ);
     lcd_spi_init();
 
-    /* 4. LVGL port — Core 1 renders, Core 0 flushes via DMA */
+    /* 4. LVGL port — Core 1 renders and flushes synchronously */
     ESP_LOGI(TAG, "Initialising LVGL port");
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     port_cfg.task_priority = 7;
@@ -1289,35 +1273,28 @@ esp_err_t synthesizer_app_init(void) {
     port_cfg.task_max_sleep_ms = 5;  /* never idle-sleep long — responsive rendering */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
-    ESP_LOGI(TAG, "Creating LVGL display (428x142, dual-buffer, PARTIAL, 40MHz DMA)");
+    ESP_LOGI(TAG, "Creating LVGL display (428x142, single-buffer, PARTIAL, 40MHz SPI)");
 
     if (lvgl_port_lock(0)) {
         lcd_raw_init();
         lcd_cmd(0x36); lcd_data(0xA0);
 
+        size_t buf_size = DRAW_BUF_SIZE;
+        void *buf = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!buf) {
+            ESP_LOGE(TAG, "Unable to allocate %u-byte LCD draw buffer", (unsigned)buf_size);
+            lvgl_port_unlock();
+            return ESP_ERR_NO_MEM;
+        }
+
         lv_display_t *disp = lv_display_create(LCD_H_RES, LCD_V_RES);
         lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
-
-        /* Dual full-screen buffers — both in internal SRAM (DMA-capable).
-         * 2 × 121 KB = 242 KB. If SRAM is full, fall back to single buffer. */
-        size_t buf_size = DRAW_BUF_SIZE;
-        void *buf1 = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-        void *buf2 = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-        if (buf1 && buf2) {
-            ESP_LOGI(TAG, "Dual buffers: 2×%u KB in internal SRAM", (unsigned)(buf_size / 1024));
-            lv_display_set_buffers(disp, buf1, buf2, buf_size,
-                                   LV_DISPLAY_RENDER_MODE_PARTIAL);
-        } else {
-            if (buf2) free(buf2);
-            if (!buf1) buf1 = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-            assert(buf1);
-            ESP_LOGW(TAG, "Single buffer: 1×%u KB (SRAM full, no double-buffer)", (unsigned)(buf_size / 1024));
-            lv_display_set_buffers(disp, buf1, NULL, buf_size,
-                                   LV_DISPLAY_RENDER_MODE_PARTIAL);
-        }
+        lv_display_set_buffers(disp, buf, NULL, buf_size,
+                               LV_DISPLAY_RENDER_MODE_PARTIAL);
         lv_display_set_flush_cb(disp, app_flush_cb);
-        lv_display_set_flush_wait_cb(disp, synth_flush_wait_cb);
         lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
+        ESP_LOGI(TAG, "Draw buffer: 1x%u KB internal DMA memory",
+                 (unsigned)(buf_size / 1024));
         ESP_LOGI(TAG, "Display config done — calling create_ui");
 
         create_ui(disp);

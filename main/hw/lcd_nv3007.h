@@ -1,14 +1,13 @@
 /*
  * lcd_nv3007.h — NV3007 LCD hardware driver (extracted from synthesizer_app.c)
  *
- * Provides init, reset, SPI transport, and LVGL flush callback
- * for the 428×142 landscape display.  The register sequence must
+ * Provides init, reset, and blocking SPI transport for the
+ * 428×142 landscape display.  The register sequence must
  * match the vender reference — do not modify blindly.
  */
 #pragma once
 
 #include "driver/spi_master.h"
-#include "lvgl.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +18,7 @@ extern "C" {
 #define LCD_H_RES     428
 #define LCD_V_RES     142
 #define LCD_SPI_CLK_HZ (40 * 1000 * 1000)  /* 40 MHz — NV3007 max safe */
+#define LCD_SPI_CHUNK_SIZE (32 * 1024)      /* bounded polling transfer */
 #define DRAW_BUF_LINES 71                   /* half-screen lines per buffer */
 #define DRAW_BUF_SIZE  (LCD_H_RES * DRAW_BUF_LINES * sizeof(uint16_t))  /* ~60 KB */
 
@@ -30,7 +30,7 @@ extern spi_device_handle_t lcd_spi_dev;
 /** Hardware reset sequence (RST pin). */
 void lcd_hw_reset(void);
 
-/** Enable all power-supply rails.  Must be called before SPI/LCD init. */
+/** Prepare board outputs required before SPI/LCD initialization. */
 void pwr_supply_init(void);
 
 /** Initialise the SPI bus and attach the LCD device. */
@@ -44,9 +44,6 @@ void lcd_cmd(uint8_t cmd);
 
 /** Send a raw data byte (DC=1). */
 void lcd_data(uint8_t data);
-
-/** LVGL display flush callback — registered with lv_display_set_flush_cb(). */
-void my_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
 
 #ifdef __cplusplus
 }

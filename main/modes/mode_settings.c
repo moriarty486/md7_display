@@ -98,7 +98,7 @@ void settings_page_create(lv_obj_t *parent)
 
         /* Value (right inside bar) */
         s_settings_vals[i] = lv_label_create(s_settings_bars[i]);
-        lv_label_set_text(s_settings_vals[i], "");
+        lv_label_set_text(s_settings_vals[i], " ");
         lv_obj_set_style_text_color(s_settings_vals[i], lv_color_hex(C_TEXT_IDLE), 0);
         lv_obj_set_style_text_font(s_settings_vals[i], &lv_font_montserrat_14, 0);
         lv_obj_align(s_settings_vals[i], LV_ALIGN_RIGHT_MID, -8, 0);
