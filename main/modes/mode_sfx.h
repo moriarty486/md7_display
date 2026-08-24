@@ -27,6 +27,9 @@ void sfx_mode_poll(void);
 /** Returns true if SFX browser is currently active. */
 bool sfx_mode_is_active(void);
 
+/** Replay SFX motor configuration and rebaseline on the next fresh status. */
+void sfx_mode_restore_motor_state(void);
+
 /** Get the currently selected FX ID (0-257). */
 uint16_t sfx_get_current_fx(void);
 

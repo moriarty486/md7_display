@@ -26,7 +26,7 @@ static uint16_t s_current_patch = 0;
 static int16_t  s_last_sound_fx  = -1;
 
 /* ── M0 auto-positioning state ─────────────────── */
-bool    s_m0_manual_override = false;
+atomic_bool s_m0_manual_override = false;
 int     s_held_note_count = 0;
 static uint8_t s_held_midi_notes[12] = {0};
 int64_t s_m0_cycle_dwell_us = 300000;
@@ -328,6 +328,17 @@ void m1_cycle_role(void)
     freeplay_ui_refresh_role();
     ESP_LOGI(TAG, "M1 role → %s (FOC=%s)", s_m1_role_names[s_m1_role],
              (foc == MOTOR_MODE_SPRING_RETURN) ? "spring" : "free");
+}
+
+void freeplay_restore_motor_state(void)
+{
+    motor_mode_t m1_mode = (s_m1_role <= M1_MOD)
+        ? MOTOR_MODE_SPRING_RETURN : MOTOR_MODE_FREE_SPIN;
+    motor_comm_set_mode(1, m1_mode);
+
+    if (s_held_note_count > 0 && !s_m0_manual_override) {
+        m0_update_cycling();
+    }
 }
 
 uint16_t freeplay_get_current_patch(void)

@@ -19,7 +19,9 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 #include "freertos/task.h"
+#include <stdatomic.h>
 #include <string.h>
 
 static const char *TAG = "MOTOR_COMM";
@@ -31,11 +33,13 @@ static const char *TAG = "MOTOR_COMM";
 
 /* ── Track driver state ──────────────────────────── */
 static bool s_initialised = false;
+static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 static int64_t s_last_pong_us = 0;
 #define PONG_TIMEOUT_US (2 * 1000 * 1000)  /* 2 seconds */
 
 /* ── Octave shift state (Board B → Board A) ──────── */
 static int8_t s_current_octave = 0;
+static bool   s_octave_valid = false;
 static bool   s_octave_updated = false;
 
 /* ── Motor angle cache (Phase 1.2) ────────────────── */
@@ -45,6 +49,7 @@ static bool   s_angles_updated = false;
 static uint8_t s_m0_notch = 0;
 static uint8_t s_m1_notch = 0;
 static bool    s_notches_updated = false;
+static uint32_t s_status_generation = 0;
 
 /* ── Forward ─────────────────────────────────────── */
 void motor_comm_test_ack(uint16_t seq);
@@ -182,34 +187,32 @@ static void motor_comm_rx_task(void *pvParameters)
             if (b == calc) {
                 cmd = buf[0];
                 if (cmd == CMD_PONG) {
+                    taskENTER_CRITICAL(&s_state_mux);
                     s_last_pong_us = esp_timer_get_time();
+                    taskEXIT_CRITICAL(&s_state_mux);
                 } else if (cmd == CMD_MANUAL_OVERRIDE && data_idx >= 2) {
                     uint8_t motor = buf[1];
                     ESP_LOGI(TAG, "MANUAL_OVERRIDE motor=%u", motor);
-                    /* Notify synthesizer_app via extern */
-                    extern bool s_m0_manual_override;
+                    extern atomic_bool s_m0_manual_override;
                     if (motor == 0) s_m0_manual_override = true;
                 } else if (cmd == CMD_MOTOR_STATUS && data_idx >= 8) {
                     uint16_t a0 = ((uint16_t)buf[1] << 8) | buf[2];
                     uint16_t a1 = ((uint16_t)buf[3] << 8) | buf[4];
                     int8_t   oct = (int8_t)buf[5];
+                    taskENTER_CRITICAL(&s_state_mux);
                     s_m0_angle_deg = (float)a0 / 100.0f;
                     s_m1_angle_deg = (float)a1 / 100.0f;
                     s_m0_notch      = buf[6];
                     s_m1_notch      = buf[7];
                     s_angles_updated = true;
                     s_notches_updated = true;
-                    if (oct != s_current_octave) {
+                    if (!s_octave_valid || oct != s_current_octave) {
                         s_current_octave = oct;
+                        s_octave_valid = true;
                         s_octave_updated = true;
                     }
-                    /* ── Looper: direct dispatch for instant response ── */
-                    extern int synthesizer_app_get_mode(void);
-                    extern bool mode_nav_is_active(void);
-                    if (synthesizer_app_get_mode() == 2 && !mode_nav_is_active()) {
-                        extern void looper_update_notches(uint8_t, uint8_t);
-                        looper_update_notches(s_m0_notch, s_m1_notch);
-                    }
+                    s_status_generation++;
+                    taskEXIT_CRITICAL(&s_state_mux);
                 } else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
                     motor_comm_test_ack(seq);
@@ -269,7 +272,9 @@ esp_err_t motor_comm_init(void)
     BaseType_t ret = xTaskCreate(motor_comm_rx_task, "motor_rx",
                                   4096, NULL, 2, NULL);
     if (ret != pdPASS) {
-        ESP_LOGW(TAG, "RX task not created (non-fatal)");
+        ESP_LOGE(TAG, "RX task creation failed");
+        uart_driver_delete(UART_B_PORT);
+        return ESP_ERR_NO_MEM;
     }
 
     s_initialised = true;
@@ -330,9 +335,14 @@ esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg)
     /* Return the cached angle from the most recent motor status
      * update (arrives every ~20ms from Board B).  No request needed. */
     if (!angle_deg) return ESP_ERR_INVALID_ARG;
+    taskENTER_CRITICAL(&s_state_mux);
     if (motor_idx == 0)      *angle_deg = (uint16_t)s_m0_angle_deg;
     else if (motor_idx == 1) *angle_deg = (uint16_t)s_m1_angle_deg;
-    else return ESP_ERR_INVALID_ARG;
+    else {
+        taskEXIT_CRITICAL(&s_state_mux);
+        return ESP_ERR_INVALID_ARG;
+    }
+    taskEXIT_CRITICAL(&s_state_mux);
     return ESP_OK;
 }
 
@@ -341,9 +351,14 @@ esp_err_t motor_comm_get_angle_f(uint8_t motor_idx, float *angle_deg)
     /* Same cached angles, but with full centidegree resolution — needed
      * wherever sub-degree deltas matter (SFX 1°-per-detent scrolling). */
     if (!angle_deg) return ESP_ERR_INVALID_ARG;
+    taskENTER_CRITICAL(&s_state_mux);
     if (motor_idx == 0)      *angle_deg = s_m0_angle_deg;
     else if (motor_idx == 1) *angle_deg = s_m1_angle_deg;
-    else return ESP_ERR_INVALID_ARG;
+    else {
+        taskEXIT_CRITICAL(&s_state_mux);
+        return ESP_ERR_INVALID_ARG;
+    }
+    taskEXIT_CRITICAL(&s_state_mux);
     return ESP_OK;
 }
 
@@ -374,28 +389,56 @@ esp_err_t motor_comm_ping(void)
 
 bool motor_comm_is_alive(void)
 {
-    if (!s_initialised || s_last_pong_us == 0) {
+    if (!s_initialised) {
         return false;
     }
+    taskENTER_CRITICAL(&s_state_mux);
+    int64_t last_pong_us = s_last_pong_us;
+    taskEXIT_CRITICAL(&s_state_mux);
+    if (last_pong_us == 0) return false;
     int64_t now_us = esp_timer_get_time();
-    return (now_us - s_last_pong_us) < PONG_TIMEOUT_US;
+    return (now_us - last_pong_us) < PONG_TIMEOUT_US;
+}
+
+uint32_t motor_comm_get_status_generation(void)
+{
+    taskENTER_CRITICAL(&s_state_mux);
+    uint32_t generation = s_status_generation;
+    taskEXIT_CRITICAL(&s_state_mux);
+    return generation;
+}
+
+void motor_comm_discard_updates(void)
+{
+    taskENTER_CRITICAL(&s_state_mux);
+    s_octave_valid = false;
+    s_octave_updated = false;
+    s_angles_updated = false;
+    s_notches_updated = false;
+    taskEXIT_CRITICAL(&s_state_mux);
 }
 
 /* ── Octave shift getters ────────────────────────── */
 
 int8_t motor_comm_get_octave(void)
 {
-    return s_current_octave;
+    taskENTER_CRITICAL(&s_state_mux);
+    int8_t octave = s_current_octave;
+    taskEXIT_CRITICAL(&s_state_mux);
+    return octave;
 }
 
 bool motor_comm_poll_octave(int8_t *out_octave)
 {
+    bool updated = false;
+    taskENTER_CRITICAL(&s_state_mux);
     if (s_octave_updated) {
         s_octave_updated = false;
         if (out_octave) *out_octave = s_current_octave;
-        return true;
+        updated = true;
     }
-    return false;
+    taskEXIT_CRITICAL(&s_state_mux);
+    return updated;
 }
 
 /* ── Motor angle getters (Phase 1.2) ─────────────── */
@@ -431,24 +474,30 @@ esp_err_t motor_comm_set_looper_cascade(bool enable)
 
 bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)
 {
+    bool updated = false;
+    taskENTER_CRITICAL(&s_state_mux);
     if (s_angles_updated) {
         s_angles_updated = false;
         if (m0_deg) *m0_deg = s_m0_angle_deg;
         if (m1_deg) *m1_deg = s_m1_angle_deg;
-        return true;
+        updated = true;
     }
-    return false;
+    taskEXIT_CRITICAL(&s_state_mux);
+    return updated;
 }
 
 bool motor_comm_poll_notches(uint8_t *m0_notch, uint8_t *m1_notch)
 {
+    bool updated = false;
+    taskENTER_CRITICAL(&s_state_mux);
     if (s_notches_updated) {
         s_notches_updated = false;
         if (m0_notch) *m0_notch = s_m0_notch;
         if (m1_notch) *m1_notch = s_m1_notch;
-        return true;
+        updated = true;
     }
-    return false;
+    taskEXIT_CRITICAL(&s_state_mux);
+    return updated;
 }
 
 /* ═══════════════════════════════════════════════
@@ -460,7 +509,9 @@ static uint32_t s_test_recv_b = 0;
 
 void motor_comm_test_ack(uint16_t seq)
 {
+    taskENTER_CRITICAL(&s_state_mux);
     s_test_recv_b++;
+    taskEXIT_CRITICAL(&s_state_mux);
     (void)seq;
 }
 
@@ -471,12 +522,18 @@ esp_err_t motor_comm_test_send_b(uint16_t seq, uint8_t payload_len)
     data[1] = (uint8_t)((seq >> 8) & 0xFF);
     for (uint8_t i = 2; i < 2 + payload_len && i < 32; i++) data[i] = (uint8_t)i;
     esp_err_t err = motor_comm_send_frame_fast(CMD_UART_TEST, data, 2 + payload_len);
-    if (err == ESP_OK) s_test_sent_b++;
+    if (err == ESP_OK) {
+        taskENTER_CRITICAL(&s_state_mux);
+        s_test_sent_b++;
+        taskEXIT_CRITICAL(&s_state_mux);
+    }
     return err;
 }
 
 void motor_comm_test_stats_b(uint32_t *sent, uint32_t *recv)
 {
+    taskENTER_CRITICAL(&s_state_mux);
     *sent = s_test_sent_b;
     *recv = s_test_recv_b;
+    taskEXIT_CRITICAL(&s_state_mux);
 }

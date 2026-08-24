@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdatomic.h>
 #include "lvgl.h"
 
 #ifdef __cplusplus
@@ -15,7 +16,7 @@ extern "C" {
 #endif
 
 /* ── Shared state (extern for synthesizer_app.c + motor_comm.c) ─ */
-extern bool  s_m0_manual_override;
+extern atomic_bool s_m0_manual_override;
 extern int   s_held_note_count;
 extern int64_t s_last_cycle_us;
 extern int64_t s_m0_cycle_dwell_us;
@@ -55,6 +56,9 @@ void freeplay_set_patch(uint16_t fx_id);
 
 /** Cycle M1 expression role (AUX3 button). */
 void m1_cycle_role(void);
+
+/** Replay active Free Play motor overrides after Board B reconnects. */
+void freeplay_restore_motor_state(void);
 
 /* ── UI lifecycle (vibrant Free Play decoration) ── */
 

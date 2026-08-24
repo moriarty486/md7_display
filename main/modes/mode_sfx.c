@@ -25,6 +25,8 @@ static bool    s_active = false;
 static uint16_t s_fx_id = 0;
 static float    s_entry_angle = -1.0f;  /* M0 angle at entry — moved from = FX changes */
 static uint16_t s_last_fx = 0xFFFF;    /* last displayed FX */
+static uint32_t s_rebaseline_generation = 0;
+static bool     s_rebaseline_pending = false;
 
 /* ═══════════════════════════════════════════════════
  *  Public API
@@ -33,6 +35,14 @@ static uint16_t s_last_fx = 0xFFFF;    /* last displayed FX */
 bool sfx_mode_is_active(void)
 {
     return s_active;
+}
+
+void sfx_mode_restore_motor_state(void)
+{
+    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(0, SFX_NUM_SLOTS);
+    s_rebaseline_generation = motor_comm_get_status_generation();
+    s_rebaseline_pending = true;
 }
 
 uint16_t sfx_get_current_fx(void)
@@ -83,6 +93,13 @@ void sfx_mode_exit(void)
 void sfx_mode_poll(void)
 {
     if (!s_active) return;
+
+    if (s_rebaseline_pending) {
+        if (motor_comm_get_status_generation() == s_rebaseline_generation) return;
+        motor_comm_get_angle_f(0, &s_entry_angle);
+        s_rebaseline_pending = false;
+        return;
+    }
 
     float m0_deg = 0.0f;
     motor_comm_get_angle_f(0, &m0_deg);  /* degrees [0, 360), 0.01° res */

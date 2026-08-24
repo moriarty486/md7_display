@@ -48,6 +48,7 @@ static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 
 /* Applied from the AUX2 SFX-exit path (defined further below) */
 static const mode_motor_table_t *apply_motor_table(synth_mode_t mode);
+static void restore_motor_runtime_state(void);
 
 /* Custom fonts */
 LV_FONT_DECLARE(md7_boot);
@@ -65,6 +66,7 @@ LV_FONT_DECLARE(md7_boot);
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "rom/ets_sys.h"
+#include <stdatomic.h>
 
 /* LVGL */
 #include "lvgl.h"
@@ -104,6 +106,7 @@ synth_state_t s_synth_state;
 synth_mode_t     s_current_mode = SYNTH_MODE_FREE_PLAY;  /* non-static for led_strip.c */
 static lv_obj_t        *s_page_objs[PAGE_COUNT] = { NULL };
 static synthesizer_page_t s_current_page = PAGE_MAIN;
+static atomic_bool s_app_init_complete = false;
 
 /* ── Fn key mode navigation ────────────────────── */
 #define FN_COOLDOWN_MS       300   /* debounce after a mode switch */
@@ -981,8 +984,24 @@ static void synth_octave_poll_task(void *pvParameters)
     led_refresh();
 
     bool led_dirty = false;
+    bool motor_was_alive = false;
+    bool initial_motor_replay_done = false;
 
     for (;;) {
+        bool motor_alive = motor_comm_is_alive();
+        bool app_init_complete = atomic_load_explicit(
+            &s_app_init_complete, memory_order_acquire);
+        if (app_init_complete) {
+            if (motor_alive && (!motor_was_alive || !initial_motor_replay_done)) {
+                restore_motor_runtime_state();
+                initial_motor_replay_done = true;
+            }
+            motor_was_alive = motor_alive;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+
         /* ── Read current mode table ────────────── */
         const mode_motor_table_t *tbl = &s_motor_table[s_current_mode];
 
@@ -1160,6 +1179,41 @@ static void synth_octave_poll_task(void *pvParameters)
          * starving IDLE0 and tripping the task watchdog. */
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+}
+
+static void restore_motor_runtime_state(void)
+{
+    motor_comm_discard_updates();
+    apply_motor_table(s_current_mode);
+
+    if (mode_nav_is_active()) {
+        synth_mode_t selection = mode_nav_get_selection();
+        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(0, (uint8_t)SYNTH_MODE_COUNT);
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(1, 101);
+        nav_m0_snap(s_nav_m0_home_cd[selection]);
+        if (mode_has_volume(selection)) {
+            uint8_t volume = s_hp_plugged
+                ? s_synth_state.mode_hp_vol[selection]
+                : s_synth_state.mode_spk_vol[selection];
+            nav_m1_snap(volume);
+        }
+    } else if (s_current_mode == SYNTH_MODE_SETTINGS &&
+               settings_is_calibrating()) {
+        motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
+        motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+    } else if (sfx_mode_is_active()) {
+        sfx_mode_restore_motor_state();
+    } else if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+        freeplay_restore_motor_state();
+    } else if (s_current_mode == SYNTH_MODE_LOOPER) {
+        motor_comm_set_looper_cascade(true);
+    }
+
+    ESP_LOGI(TAG, "Board B state restored: mode=%s nav=%d sfx=%d",
+             synthesizer_app_mode_name(s_current_mode),
+             mode_nav_is_active(), sfx_mode_is_active());
 }
 
 /* ================================================================ */
@@ -1401,7 +1455,8 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "Waiting for Board B (motor) & Board C (sound)...");
     bool b_ready = false, c_ready = false;
     int wait_ms = 0;
-    const int MAX_WAIT_MS = 5000;
+    /* Parallel SimpleFOC alignment is ~5.2s plus Board B's verified zero snap. */
+    const int MAX_WAIT_MS = 10000;
 
     /* Send initial pings to wake up boards */
     motor_comm_ping();
@@ -1549,6 +1604,8 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "========================================");
     ESP_LOGI(TAG, "  Synthesizer app initialised OK");
     ESP_LOGI(TAG, "========================================");
+
+    atomic_store_explicit(&s_app_init_complete, true, memory_order_release);
 
     return ESP_OK;
 }

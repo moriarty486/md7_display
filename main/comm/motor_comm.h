@@ -127,6 +127,12 @@ esp_err_t motor_comm_ping(void);
  */
 bool motor_comm_is_alive(void);
 
+/** Monotonic count of valid CMD_MOTOR_STATUS frames received. */
+uint32_t motor_comm_get_status_generation(void);
+
+/** Drop pending angle/notch/octave update flags before a state replay. */
+void motor_comm_discard_updates(void);
+
 /**
  * Get the most recent octave value received from Board B's haptic knob.
  * The value is latched — call motor_comm_poll_octave() to check for
