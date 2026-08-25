@@ -1455,8 +1455,9 @@ esp_err_t synthesizer_app_init(void) {
     ESP_LOGI(TAG, "Waiting for Board B (motor) & Board C (sound)...");
     bool b_ready = false, c_ready = false;
     int wait_ms = 0;
-    /* Parallel SimpleFOC alignment is ~5.2s plus Board B's verified zero snap. */
-    const int MAX_WAIT_MS = 10000;
+    /* Parallel SimpleFOC alignment is ~5.2s; Board B now requires the
+     * aluminum discs to remain settled at zero before advertising READY. */
+    const int MAX_WAIT_MS = 15000;
 
     /* Send initial pings to wake up boards */
     motor_comm_ping();
@@ -1512,11 +1513,10 @@ esp_err_t synthesizer_app_init(void) {
         apply_motor_table(s_current_mode);
         ESP_LOGI(TAG, "Boot: applied motor table for mode %s",
                  synthesizer_app_mode_name(s_current_mode));
-
-        /* Snap both motors to calibrated zero so octave starts at 0 */
-        motor_comm_snap_to_zero(0x03);
-        vTaskDelay(pdMS_TO_TICKS(1000));  /* wait for PID transit */
-        ESP_LOGI(TAG, "Boot: snap-to-zero complete");
+        /* Board B advertises READY only after both motors have settled and
+         * been group-validated at calibrated zero. SET_MODE above performs
+         * the synchronized handoff; a second SNAP here would be redundant. */
+        ESP_LOGI(TAG, "Boot: accepted Board B verified-zero handoff");
     }
 
     /* Fill bar to 100% and hold briefly so user sees completion */

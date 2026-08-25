@@ -372,13 +372,8 @@ esp_err_t motor_comm_get_torque(uint8_t motor_idx, uint8_t *torque_pct)
 
 esp_err_t motor_comm_estop(void)
 {
-    /* Stop both motors */
-    uint8_t stop0[2] = { 0, 0 };  /* motor 0, torque 0 */
-    uint8_t stop1[2] = { 1, 0 };  /* motor 1, torque 0 */
-    esp_err_t err0 = motor_comm_send_frame(CMD_SET_MOTOR_TORQUE, stop0, 2);
-    esp_err_t err1 = motor_comm_send_frame(CMD_SET_MOTOR_TORQUE, stop1, 2);
-    ESP_LOGW(TAG, "E-STOP: both motors set to zero torque");
-    return (err0 == ESP_OK && err1 == ESP_OK) ? ESP_OK : ESP_FAIL;
+    ESP_LOGW(TAG, "E-STOP: latching Board B motor fault");
+    return motor_comm_send_frame(CMD_MOTOR_ESTOP, NULL, 0);
 }
 
 esp_err_t motor_comm_ping(void)
