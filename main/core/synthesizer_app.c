@@ -1085,7 +1085,6 @@ static void synth_octave_poll_task(void *pvParameters)
                 s_nav_m1_snap_pending = false;
                 motor_comm_set_mode(1, MOTOR_MODE_DETENT);
                 motor_comm_set_detents(1, 101);
-                s_nav_last_m1_notch = 0xFF;
             }
 
             /* ── M0 snap: re-send every 150ms in case Board B dropped the
