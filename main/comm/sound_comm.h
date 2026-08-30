@@ -98,6 +98,9 @@ esp_err_t sound_comm_set_speaker_vol(uint8_t pct);
  *  pct: 0–100                                            */
 esp_err_t sound_comm_set_hp_vol(uint8_t pct);
 
+/** Persist Board C USB host audio mode and reboot it into the selected role. */
+esp_err_t sound_comm_set_usb_audio(bool enabled);
+
 /** Send a 14-bit pitch bend to Board C.
  *  value: 0..16383, centre = 8192 (no bend), ±2 semitones full range. */
 esp_err_t sound_comm_pitch_bend(uint16_t value);

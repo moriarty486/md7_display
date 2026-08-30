@@ -222,10 +222,33 @@ static void sound_comm_rx_task(void *pvParameters)
                     }
                 } else if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
-                    /* PONG frame: [CMD_PONG, cpu_load, underrun] */
+                    /* PONG: [cmd, cpu, underrun, usb_status, usb_error_le16] */
                     if (data_idx >= 3) {
                         s_board_c_cpu_load = buf[1];
                         s_board_c_underrun = buf[2];
+                    }
+                    if (data_idx >= 4) {
+                        static uint8_t last_usb_status = 0xFF;
+                        static uint16_t last_usb_error = 0xFFFF;
+                        uint8_t usb_status = buf[3];
+                        uint16_t usb_error = data_idx >= 6
+                            ? (uint16_t)buf[4] | ((uint16_t)buf[5] << 8)
+                            : 0;
+                        if (usb_status != last_usb_status ||
+                            usb_error != last_usb_error) {
+                            static const char *names[] = {
+                                "disabled", "waiting", "streaming",
+                                "unsupported", "init-error", "open-error",
+                                "start-error", "transfer-error", "write-error"
+                            };
+                            last_usb_status = usb_status;
+                            last_usb_error = usb_error;
+                            ESP_LOGI(TAG,
+                                     "Board C USB-Audio: %s (%u), err=0x%04X",
+                                     usb_status < 9 ? names[usb_status]
+                                                    : "unknown",
+                                     usb_status, usb_error);
+                        }
                     }
                 } else if (cmd == CMD_REQ_STATUS && data_idx >= 3) {
                     /* Explicit status response: [CMD_REQ_STATUS, cpu_load, underrun] */
@@ -563,6 +586,13 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct)
     ESP_LOGI(TAG, "SET_HP_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_HP_VOL, data, sizeof(data));
+}
+
+esp_err_t sound_comm_set_usb_audio(bool enabled)
+{
+    uint8_t data[1] = { enabled ? 1 : 0 };
+    ESP_LOGI(TAG, "SET_USB_AUDIO %s", enabled ? "ON" : "OFF");
+    return sound_comm_send_frame(CMD_SET_USB_AUDIO, data, sizeof(data));
 }
 
 esp_err_t sound_comm_pitch_bend(uint16_t value)

@@ -22,7 +22,7 @@ static bool s_settings_editing = false;
 bool   s_calibration_active = false;
 
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "Bluetooth", "LED Bright", "Calibration"
+    "Bluetooth", "USB-Audio", "LED Bright", "Calibration"
 };
 
 /* ── UI objects (set by settings_page_create) ────── */
@@ -30,8 +30,8 @@ struct _lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT] = { NULL };  /* name la
 struct _lv_obj_t *s_settings_title = NULL;
 
 /* ── Nav-style row bars (matches ui_mode_nav.c) ── */
-#define SET_ROW_H    18
-#define SET_ROW_Y0   16
+#define SET_ROW_H    15
+#define SET_ROW_Y0   14
 #define SET_ROW_W    200
 
 #define C_ROW_BG       0x14161C
@@ -132,13 +132,25 @@ bool settings_handle_fn_short_press(void)
 
 void settings_handle_c_high(void)
 {
-    if (s_settings_cursor == 2 && !s_calibration_active) {
+    if (s_settings_cursor == 3 && !s_calibration_active) {
         s_calibration_active = true;
         motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
         motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
         ESP_LOGI(TAG, "Calibration: motors freed, set zero then Fn");
         settings_refresh_ui();
     }
+}
+
+void settings_handle_c_sharp(void)
+{
+    if (s_settings_cursor != 1 || s_calibration_active) return;
+
+    s_synth_state.usb_audio_enabled = !s_synth_state.usb_audio_enabled;
+    synth_state_save_hw_settings(&s_synth_state);
+    sound_comm_set_usb_audio(s_synth_state.usb_audio_enabled);
+    ESP_LOGI(TAG, "USB-Audio -> %s; Board C reboot requested",
+             s_synth_state.usb_audio_enabled ? "ON" : "OFF");
+    settings_refresh_ui();
 }
 
 bool settings_is_calibrating(void)
@@ -159,9 +171,10 @@ void settings_refresh_ui(void)
         char val_buf[16];
         const char *val_str = "";
         switch (i) {
-        case 0: val_str = "---"; break;
-        case 1: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness); val_str = val_buf; break;
-        case 2: val_str = s_calibration_active ? "set zero" : "C# start"; break;
+        case 0: val_str = "Beacon"; break;
+        case 1: val_str = s_synth_state.usb_audio_enabled ? "ON" : "OFF"; break;
+        case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness); val_str = val_buf; break;
+        case 3: val_str = s_calibration_active ? "set zero" : "C-high"; break;
         }
         lv_label_set_text(s_settings_vals[i], val_str);
 
@@ -175,7 +188,7 @@ void settings_refresh_ui(void)
 
         /* Calibration row: amber accents while active */
         uint32_t val_col = sel ? C_TEXT_SEL : C_TEXT_IDLE;
-        if (i == 2 && s_calibration_active) {
+        if (i == 3 && s_calibration_active) {
             val_col = C_AMBER;
             lv_obj_set_style_border_color(s_settings_bars[i], lv_color_hex(C_AMBER), 0);
         }
@@ -187,7 +200,9 @@ void settings_refresh_ui(void)
         lv_label_set_text(s_settings_status,
                           s_calibration_active
                           ? "rotate disks · Fn save"
-                          : "M0 select · M1 adjust");
+                                  : (s_settings_cursor == 1
+                                      ? "C# toggle · Board C reboots"
+                                      : "M0 select · M1 adjust"));
         lv_obj_set_style_text_color(s_settings_status,
                                     lv_color_hex(s_calibration_active ? C_AMBER : C_TEXT_IDLE), 0);
     }
@@ -210,7 +225,7 @@ void settings_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         uint8_t new_val = m1_notch;
         if (new_val > 100) new_val = 100;
         switch (s_settings_cursor) {
-        case 1: s_setting_brightness = new_val;
+        case 2: s_setting_brightness = new_val;
                 led_strip_set_brightness(new_val);
                 s_synth_state.led_brightness = new_val;
                 ESP_LOGI(TAG, "LED brightness → %u%%", new_val);

@@ -142,7 +142,7 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .m = {
             /* M0: menu cursor */
             { .label="Menu",     .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=3,        .snap_on_enter=true  },
+                            .detents=4,        .snap_on_enter=true  },
             /* M1: value adjust (0-100 in 1% steps) */
             { .label="Value",    .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=101,      .snap_on_enter=true  },

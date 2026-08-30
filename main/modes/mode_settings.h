@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #ifndef SETTINGS_ITEM_COUNT
-#define SETTINGS_ITEM_COUNT 3
+#define SETTINGS_ITEM_COUNT 4
 #endif
 
 /* ── Shared state (extern for synthesizer_app.c + board_led.c) ── */
@@ -44,6 +44,9 @@ bool settings_handle_fn_short_press(void);
 
 /** Handle C_HIGH key in settings mode (start calibration). */
 void settings_handle_c_high(void);
+
+/** Handle the C# piano key in settings mode (toggle selected binary item). */
+void settings_handle_c_sharp(void);
 
 /** Returns true if calibration is currently active. */
 bool settings_is_calibrating(void);

@@ -400,6 +400,7 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 
     /* ── Settings mode: keys muted, motors control menus ── */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
+        if (on && note == 61) settings_handle_c_sharp();
         return;  /* no sound in settings */
     }
 
@@ -1598,6 +1599,7 @@ esp_err_t synthesizer_app_init(void) {
                  s_synth_state.speaker_vol, s_synth_state.hp_vol);
         sound_comm_set_speaker_vol(s_synth_state.speaker_vol);
         sound_comm_set_hp_vol(s_synth_state.hp_vol);
+        sound_comm_set_usb_audio(s_synth_state.usb_audio_enabled);
     }
 
     ESP_LOGI(TAG, "========================================");

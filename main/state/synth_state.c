@@ -20,6 +20,7 @@ static const char *TAG = "SYNTH_STATE";
 #define NVS_KEY_LED_BRIGHT  "led_bright"
 #define NVS_KEY_SPEAKER_VOL "spk_vol"
 #define NVS_KEY_HP_VOL      "hp_vol"
+#define NVS_KEY_USB_AUDIO   "usb_audio"
 #define NVS_KEY_MODE_SPK    "mode_spk_vol"
 #define NVS_KEY_MODE_HP     "mode_hp_vol"
 
@@ -67,6 +68,7 @@ void synth_state_init(synth_state_t *st) {
     st->master_volume  = 100;
     st->muted          = false;
     st->motor_estop    = false;
+    st->usb_audio_enabled = false;
     st->current_octave = 0;
     st->led_brightness = 80;
     st->speaker_vol    = 80;
@@ -126,6 +128,9 @@ void synth_state_load_presets(synth_state_t *st) {
 
     err = nvs_get_u8(handle, NVS_KEY_HP_VOL, &val_u8);
     if (err == ESP_OK) st->hp_vol = val_u8;
+
+    err = nvs_get_u8(handle, NVS_KEY_USB_AUDIO, &val_u8);
+    if (err == ESP_OK) st->usb_audio_enabled = (val_u8 != 0);
 
     /* ── Per-mode volumes (blobs) ────────────────── */
     {
@@ -190,6 +195,7 @@ void synth_state_save_presets(const synth_state_t *st) {
     nvs_set_u8(handle, NVS_KEY_LED_BRIGHT, st->led_brightness);
     nvs_set_u8(handle, NVS_KEY_SPEAKER_VOL, st->speaker_vol);
     nvs_set_u8(handle, NVS_KEY_HP_VOL, st->hp_vol);
+    nvs_set_u8(handle, NVS_KEY_USB_AUDIO, st->usb_audio_enabled ? 1 : 0);
     nvs_set_blob(handle, NVS_KEY_MODE_SPK, st->mode_spk_vol, sizeof(st->mode_spk_vol));
     nvs_set_blob(handle, NVS_KEY_MODE_HP, st->mode_hp_vol, sizeof(st->mode_hp_vol));
 
@@ -235,6 +241,7 @@ void synth_state_save_hw_settings(const synth_state_t *st) {
     nvs_set_u8(handle, NVS_KEY_LED_BRIGHT, st->led_brightness);
     nvs_set_u8(handle, NVS_KEY_SPEAKER_VOL, st->speaker_vol);
     nvs_set_u8(handle, NVS_KEY_HP_VOL, st->hp_vol);
+    nvs_set_u8(handle, NVS_KEY_USB_AUDIO, st->usb_audio_enabled ? 1 : 0);
     nvs_set_blob(handle, NVS_KEY_MODE_SPK, st->mode_spk_vol, sizeof(st->mode_spk_vol));
     nvs_set_blob(handle, NVS_KEY_MODE_HP, st->mode_hp_vol, sizeof(st->mode_hp_vol));
 

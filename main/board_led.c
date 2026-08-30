@@ -132,10 +132,14 @@ void led_refresh(void)
     if (s_current_mode == 5 /* SYNTH_MODE_SETTINGS */) {
         if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
         if (s_settings_cursor == 1 && !s_calibration_active) {
+            for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+                led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+            led_strip_set_pixel(s_led_strip, s_key_led_index[1], 0, 255, 204);
+        } else if (s_settings_cursor == 2 && !s_calibration_active) {
             uint8_t b = s_setting_brightness * 255 / 100;
             for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
                 led_strip_set_pixel(s_led_strip, i, b, b, b);
-        } else if (s_settings_cursor == 4 && !s_calibration_active) {
+        } else if (s_settings_cursor == 3 && !s_calibration_active) {
             for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
                 led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
             led_strip_set_pixel(s_led_strip, LED_BTN_C_HIGH, 255, 255, 0);
