@@ -35,6 +35,7 @@ static int64_t s_last_pong_us = 0;
 /* Board C status — updated on every PONG response */
 static uint8_t s_board_c_cpu_load  = 0;
 static uint8_t s_board_c_underrun  = 0;
+static volatile uint8_t s_board_c_usb_status = 0;
 
 /* Headphone detect — updated by CMD_HP_STATUS from Board C */
 bool s_hp_plugged = false;
@@ -231,6 +232,7 @@ static void sound_comm_rx_task(void *pvParameters)
                         static uint8_t last_usb_status = 0xFF;
                         static uint16_t last_usb_error = 0xFFFF;
                         uint8_t usb_status = buf[3];
+                        s_board_c_usb_status = usb_status;
                         uint16_t usb_error = data_idx >= 6
                             ? (uint16_t)buf[4] | ((uint16_t)buf[5] << 8)
                             : 0;
@@ -586,6 +588,19 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct)
     ESP_LOGI(TAG, "SET_HP_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_HP_VOL, data, sizeof(data));
+}
+
+esp_err_t sound_comm_set_usb_vol(uint8_t pct)
+{
+    if (pct > 100) pct = 100;
+    ESP_LOGI(TAG, "SET_USB_VOL %u%%", pct);
+    uint8_t data[1] = { pct };
+    return sound_comm_send_frame(CMD_SET_USB_VOL, data, sizeof(data));
+}
+
+bool sound_comm_usb_audio_is_streaming(void)
+{
+    return s_board_c_usb_status == 2;
 }
 
 esp_err_t sound_comm_set_usb_audio(bool enabled)

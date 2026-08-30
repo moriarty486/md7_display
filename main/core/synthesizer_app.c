@@ -112,7 +112,7 @@ static atomic_bool s_app_init_complete = false;
 #define FN_COOLDOWN_MS       300   /* debounce after a mode switch */
 static uint32_t s_mode_switch_cooldown_ms = 0;
 static uint8_t  s_nav_last_m1_notch    = 0xFF;  /* 0xFF = unset */
-static uint8_t  s_nav_shown_hp         = 0xFF;  /* 1=HP shown, 0=SPK shown */
+static uint8_t  s_nav_shown_output     = 0xFF;
 static int      s_nav_vol_mode         = -1;    /* mode whose volume is displayed */
 
 /* Per-mode M0 home angle (centideg) — the disc jumps here on nav open
@@ -154,6 +154,19 @@ static bool mode_has_volume(synth_mode_t m)
            m == SYNTH_MODE_LOOPER ||
            m == SYNTH_MODE_BEAT_SAMPLER ||
            m == SYNTH_MODE_DJ_MIXER;
+}
+
+static nav_volume_kind_t nav_active_volume_kind(void)
+{
+    if (sound_comm_usb_audio_is_streaming()) return NAV_VOLUME_USB;
+    return s_hp_plugged ? NAV_VOLUME_HP : NAV_VOLUME_SPK;
+}
+
+static uint8_t nav_mode_volume(synth_mode_t mode, nav_volume_kind_t kind)
+{
+    if (kind == NAV_VOLUME_USB) return s_synth_state.mode_usb_vol[mode];
+    if (kind == NAV_VOLUME_HP) return s_synth_state.mode_hp_vol[mode];
+    return s_synth_state.mode_spk_vol[mode];
 }
 
 /* Snap M1 once toward vol% and arm the release timer. */
@@ -811,11 +824,14 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (mode_has_volume(mode)) {
         s_synth_state.speaker_vol = s_synth_state.mode_spk_vol[mode];
         s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[mode];
+        s_synth_state.usb_vol     = s_synth_state.mode_usb_vol[mode];
         sound_comm_set_speaker_vol(s_synth_state.speaker_vol);
         sound_comm_set_hp_vol(s_synth_state.hp_vol);
-        ESP_LOGI(TAG, "Mode volume [%s]: SPK=%u%% HP=%u%%",
+        sound_comm_set_usb_vol(s_synth_state.usb_vol);
+        ESP_LOGI(TAG, "Mode volume [%s]: SPK=%u%% HP=%u%% USB=%u%%",
                  synthesizer_app_mode_name(mode),
-                 s_synth_state.speaker_vol, s_synth_state.hp_vol);
+                 s_synth_state.speaker_vol, s_synth_state.hp_vol,
+                 s_synth_state.usb_vol);
     }
 
     /* Persist current mode to NVS */
@@ -884,14 +900,15 @@ static void fn_key_state_update(bool pressed) {
 
         /* Show the current mode's volume + snap M1 once (then release) */
         if (mode_has_volume(s_current_mode)) {
-            uint8_t v0 = s_hp_plugged ? s_synth_state.mode_hp_vol[s_current_mode]
-                                      : s_synth_state.mode_spk_vol[s_current_mode];
-            mode_nav_update_volume(v0, s_hp_plugged);
+            nav_volume_kind_t output = nav_active_volume_kind();
+            uint8_t v0 = nav_mode_volume(s_current_mode, output);
+            mode_nav_update_volume(v0, output);
             nav_m1_snap(v0);
+            s_nav_shown_output = (uint8_t)output;
         } else {
             mode_nav_update_volume_none();
+            s_nav_shown_output = 0xFF;
         }
-        s_nav_shown_hp  = s_hp_plugged ? 1 : 0;
         s_nav_vol_mode  = (int)s_current_mode;
         ESP_LOGI(TAG, "Fn DOWN → mode nav (M0: %d det, M1: vol)", (int)SYNTH_MODE_COUNT);
     } else {
@@ -1062,8 +1079,11 @@ static void synth_octave_poll_task(void *pvParameters)
                     synth_mode_t sel_v = mode_nav_get_selection();
                     if (mode_has_volume(sel_v)) {
                         uint8_t v = m1_notch > 100 ? 100 : m1_notch;
-                        bool hp = s_hp_plugged;
-                        if (hp) {
+                        nav_volume_kind_t output = nav_active_volume_kind();
+                        if (output == NAV_VOLUME_USB) {
+                            s_synth_state.mode_usb_vol[sel_v] = v;
+                            sound_comm_set_usb_vol(v);
+                        } else if (output == NAV_VOLUME_HP) {
                             s_synth_state.mode_hp_vol[sel_v] = v;
                             sound_comm_set_hp_vol(v);
                         } else {
@@ -1071,10 +1091,12 @@ static void synth_octave_poll_task(void *pvParameters)
                             sound_comm_set_speaker_vol(v);
                         }
                         synth_state_save_hw_settings(&s_synth_state);
-                        mode_nav_update_volume(v, hp);
-                        s_nav_shown_hp = hp ? 1 : 0;
+                        mode_nav_update_volume(v, output);
+                        s_nav_shown_output = (uint8_t)output;
                         ESP_LOGI(TAG, "Nav volume [%s]: %s → %u%%",
-                                 synthesizer_app_mode_name(sel_v), hp ? "HP" : "SPK", v);
+                                 synthesizer_app_mode_name(sel_v),
+                                 output == NAV_VOLUME_USB ? "USB" :
+                                 (output == NAV_VOLUME_HP ? "HP" : "SPK"), v);
                     }
                 }
             }
@@ -1108,14 +1130,14 @@ static void synth_octave_poll_task(void *pvParameters)
              *  Same logic as settings brightness: the M1 disc stays free;
              *  turning it writes the value via absolute notch reads. */
             synth_mode_t sel_d = mode_nav_get_selection();
-            uint8_t hp_now = s_hp_plugged ? 1 : 0;
-            if ((int)sel_d != s_nav_vol_mode || hp_now != s_nav_shown_hp) {
+            nav_volume_kind_t output = nav_active_volume_kind();
+            if ((int)sel_d != s_nav_vol_mode ||
+                (uint8_t)output != s_nav_shown_output) {
                 s_nav_vol_mode = (int)sel_d;
-                s_nav_shown_hp = hp_now;
+                s_nav_shown_output = (uint8_t)output;
                 if (mode_has_volume(sel_d)) {
-                    uint8_t v = s_hp_plugged ? s_synth_state.mode_hp_vol[sel_d]
-                                             : s_synth_state.mode_spk_vol[sel_d];
-                    mode_nav_update_volume(v, s_hp_plugged);
+                    uint8_t v = nav_mode_volume(sel_d, output);
+                    mode_nav_update_volume(v, output);
                     nav_m1_snap(v);  /* sync disc, then release */
                 } else {
                     mode_nav_update_volume_none();
@@ -1194,9 +1216,8 @@ static void restore_motor_runtime_state(void)
         motor_comm_set_detents(1, 101);
         nav_m0_snap(s_nav_m0_home_cd[selection]);
         if (mode_has_volume(selection)) {
-            uint8_t volume = s_hp_plugged
-                ? s_synth_state.mode_hp_vol[selection]
-                : s_synth_state.mode_spk_vol[selection];
+            uint8_t volume = nav_mode_volume(selection,
+                                             nav_active_volume_kind());
             nav_m1_snap(volume);
         }
     } else if (s_current_mode == SYNTH_MODE_SETTINGS &&
@@ -1594,11 +1615,14 @@ esp_err_t synthesizer_app_init(void) {
         if (mode_has_volume(s_current_mode)) {
             s_synth_state.speaker_vol = s_synth_state.mode_spk_vol[s_current_mode];
             s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[s_current_mode];
+            s_synth_state.usb_vol     = s_synth_state.mode_usb_vol[s_current_mode];
         }
-        ESP_LOGI(TAG, "Applying boot volume: SPK=%d%% HP=%d%%",
-                 s_synth_state.speaker_vol, s_synth_state.hp_vol);
+        ESP_LOGI(TAG, "Applying boot volume: SPK=%d%% HP=%d%% USB=%d%%",
+                 s_synth_state.speaker_vol, s_synth_state.hp_vol,
+                 s_synth_state.usb_vol);
         sound_comm_set_speaker_vol(s_synth_state.speaker_vol);
         sound_comm_set_hp_vol(s_synth_state.hp_vol);
+        sound_comm_set_usb_vol(s_synth_state.usb_vol);
         sound_comm_set_usb_audio(s_synth_state.usb_audio_enabled);
     }
 

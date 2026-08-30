@@ -98,6 +98,12 @@ esp_err_t sound_comm_set_speaker_vol(uint8_t pct);
  *  pct: 0–100                                            */
 esp_err_t sound_comm_set_hp_vol(uint8_t pct);
 
+/** Set USB speaker volume on Board C. pct: 0–100. */
+esp_err_t sound_comm_set_usb_vol(uint8_t pct);
+
+/** True while Board C reports an active USB audio stream. */
+bool sound_comm_usb_audio_is_streaming(void);
+
 /** Persist Board C USB host audio mode and reboot it into the selected role. */
 esp_err_t sound_comm_set_usb_audio(bool enabled);
 

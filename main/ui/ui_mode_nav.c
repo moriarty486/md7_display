@@ -30,7 +30,7 @@ static lv_obj_t    *s_rows[SYNTH_MODE_COUNT]   = { NULL };
 static lv_obj_t    *s_labels[SYNTH_MODE_COUNT] = { NULL };
 
 /* Right-side volume display (blank area next to the bars) */
-static lv_obj_t *s_vol_kind = NULL;  /* "SPK" / "HP" */
+static lv_obj_t *s_vol_kind = NULL;  /* "SPK" / "HP" / "USB" */
 static lv_obj_t *s_vol_val  = NULL;  /* "80%" */
 
 /* ── Repaint row colours for current selection ──
@@ -164,14 +164,17 @@ void mode_nav_set_selection(synth_mode_t mode)
     nav_refresh();
 }
 
-void mode_nav_update_volume(uint8_t vol, bool is_hp)
+void mode_nav_update_volume(uint8_t vol, nav_volume_kind_t kind)
 {
     if (!s_page || !s_vol_kind || !s_vol_val) return;
     if (!lvgl_port_lock(0)) return;
 
-    lv_label_set_text(s_vol_kind, is_hp ? "HP" : "SPK");
+    static const char *labels[] = { "SPK", "HP", "USB" };
+    static const uint32_t colors[] = { C_TEXT_SEL, 0xFFAA00, 0x4DA6FF };
+    if (kind > NAV_VOLUME_USB) kind = NAV_VOLUME_SPK;
+    lv_label_set_text(s_vol_kind, labels[kind]);
     lv_obj_set_style_text_color(s_vol_kind,
-                                lv_color_hex(is_hp ? 0xFFAA00 : C_TEXT_SEL), 0);
+                                lv_color_hex(colors[kind]), 0);
     lv_label_set_text_fmt(s_vol_val, "%d%%", (int)vol);
 
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);

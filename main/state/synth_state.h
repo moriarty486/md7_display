@@ -45,8 +45,10 @@ typedef struct {
     uint8_t          led_brightness; /* 0–100, persisted to NVS */
     uint8_t          speaker_vol;    /* 0–100, persisted to NVS (active-mode mirror) */
     uint8_t          hp_vol;         /* 0–100, persisted to NVS (active-mode mirror) */
+    uint8_t          usb_vol;        /* 0–100, persisted to NVS (active-mode mirror) */
     uint8_t          mode_spk_vol[SYNTH_MODE_COUNT]; /* per-mode speaker volume */
     uint8_t          mode_hp_vol[SYNTH_MODE_COUNT];  /* per-mode headphone volume */
+    uint8_t          mode_usb_vol[SYNTH_MODE_COUNT]; /* per-mode USB speaker volume */
 } synth_state_t;
 
 /* ── Lifecycle ─────────────────────────────────── */
