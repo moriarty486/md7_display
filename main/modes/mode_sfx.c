@@ -25,8 +25,47 @@ static bool    s_active = false;
 static uint16_t s_fx_id = 0;
 static float    s_entry_angle = -1.0f;  /* M0 angle at entry — moved from = FX changes */
 static uint16_t s_last_fx = 0xFFFF;    /* last displayed FX */
+static int16_t  s_angle_slot = -1;
+static int8_t   s_angle_direction = 0;
 static uint32_t s_rebaseline_generation = 0;
 static bool     s_rebaseline_pending = false;
+
+#define SFX_SLOT_HYSTERESIS_DEG 0.20f
+#define SFX_SLOT_REVERSE_HYSTERESIS_DEG 0.70f
+
+static uint16_t sfx_stable_angle_slot(float angle_deg)
+{
+    if (s_angle_slot < 0) {
+        s_angle_slot = (int16_t)lroundf(angle_deg) % SFX_NUM_SLOTS;
+        if (s_angle_slot < 0) s_angle_slot += SFX_NUM_SLOTS;
+        s_angle_direction = 0;
+        return (uint16_t)s_angle_slot;
+    }
+
+    float forward_threshold = 0.5f +
+        (s_angle_direction < 0 ? SFX_SLOT_REVERSE_HYSTERESIS_DEG
+                               : SFX_SLOT_HYSTERESIS_DEG);
+    float backward_threshold = 0.5f +
+        (s_angle_direction > 0 ? SFX_SLOT_REVERSE_HYSTERESIS_DEG
+                               : SFX_SLOT_HYSTERESIS_DEG);
+    for (;;) {
+        float diff = angle_deg - (float)s_angle_slot;
+        if (diff > 180.0f) diff -= 360.0f;
+        if (diff < -180.0f) diff += 360.0f;
+        if (diff > forward_threshold) {
+            s_angle_slot = (s_angle_slot + 1) % SFX_NUM_SLOTS;
+            s_angle_direction = 1;
+            forward_threshold = 0.5f + SFX_SLOT_HYSTERESIS_DEG;
+        } else if (diff < -backward_threshold) {
+            s_angle_slot = (s_angle_slot - 1 + SFX_NUM_SLOTS) %
+                           SFX_NUM_SLOTS;
+            s_angle_direction = -1;
+            backward_threshold = 0.5f + SFX_SLOT_HYSTERESIS_DEG;
+        } else {
+            return (uint16_t)s_angle_slot;
+        }
+    }
+}
 
 /* ═══════════════════════════════════════════════════
  *  Public API
@@ -64,6 +103,8 @@ void sfx_mode_enter(void)
     float raw = 0.0f;
     motor_comm_get_angle_f(0, &raw);
     s_entry_angle = raw;
+    s_angle_slot = -1;
+    sfx_stable_angle_slot(raw);
     s_last_fx = s_fx_id;  /* prevent spurious update on re-entry */
 
     /* M0: 360 detents — one per degree, one slot each.  Slots 258..359
@@ -97,6 +138,8 @@ void sfx_mode_poll(void)
     if (s_rebaseline_pending) {
         if (motor_comm_get_status_generation() == s_rebaseline_generation) return;
         motor_comm_get_angle_f(0, &s_entry_angle);
+        s_angle_slot = -1;
+        sfx_stable_angle_slot(s_entry_angle);
         s_rebaseline_pending = false;
         return;
     }
@@ -104,22 +147,12 @@ void sfx_mode_poll(void)
     float m0_deg = 0.0f;
     motor_comm_get_angle_f(0, &m0_deg);  /* degrees [0, 360), 0.01° res */
 
-    /* 360 detents = 1° per slot.  Compare the FULL sub-degree angle:
-     * the old code used truncated whole degrees against a 1.5° deadband,
-     * which only fired on every OTHER detent click and locked selection
-     * to one parity (only even slots selectable).  A 0.8° guard still
-     * rejects encoder jitter around the resting detent while catching
-     * every single 1° click. */
-    float diff = m0_deg - s_entry_angle;
-    if (diff > 180.0f) diff -= 360.0f;
-    if (diff < -180.0f) diff += 360.0f;
-    if (fabsf(diff) < 0.8f) return;   /* still inside the current detent */
-
-    /* Update entry baseline so continued turning scrolls smoothly */
+    /* Follow Board B's 360-detent active region. The extra 0.2° beyond
+     * each midpoint prevents a resting boundary from alternating slots. */
+    uint16_t previous_slot = (uint16_t)s_angle_slot;
+    uint16_t slot = sfx_stable_angle_slot(m0_deg);
+    if (slot == previous_slot) return;
     s_entry_angle = m0_deg;
-
-    uint16_t slot = (uint16_t)lroundf(m0_deg);
-    if (slot >= SFX_NUM_SLOTS) slot = SFX_NUM_SLOTS - 1;
 
     if (slot != s_fx_id) {
         s_fx_id = slot;

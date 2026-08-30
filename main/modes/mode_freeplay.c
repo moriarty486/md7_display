@@ -11,6 +11,7 @@
 #include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <math.h>
 #include <stdio.h>
 
 static const char *TAG = "SYNTH";
@@ -37,7 +38,9 @@ int64_t s_last_cycle_us = -1;
 typedef enum { M1_BEND=0, M1_MOD, M1_FILTER, M1_RES, M1_ROLE_COUNT } m1_role_t;
 static m1_role_t s_m1_role = M1_BEND;
 static const char *s_m1_role_names[M1_ROLE_COUNT] = {"BEND","MOD","FILTER","RES"};
-static uint8_t s_m1_value = 0;
+static int16_t s_m1_value = 0;
+#define M1_BEND_TRAVEL_DEG          90.0f
+#define M1_BEND_CENTER_DEADBAND_DEG 1.5f
 
 /* ── Vibrant UI objects ────────────────────────── */
 static lv_obj_t *s_fp_ui_root      = NULL;   /* hidden outside Free Play */
@@ -320,6 +323,9 @@ void freeplay_patch_prev(void) {
 
 void m1_cycle_role(void)
 {
+    if (s_m1_role == M1_BEND) {
+        sound_comm_pitch_bend(8192);
+    }
     s_m1_role = (m1_role_t)(((int)s_m1_role + 1) % M1_ROLE_COUNT);
     motor_mode_t foc = (s_m1_role <= M1_MOD) ? MOTOR_MODE_SPRING_RETURN
                                               : MOTOR_MODE_FREE_SPIN;
@@ -433,33 +439,55 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         float norm = m1_deg / 360.0f;
         if (norm < 0.0f) norm = 0.0f;
         if (norm > 1.0f) norm = 1.0f;
-        if (s_m1_role <= M1_MOD) {
+        if (s_m1_role == M1_BEND) {
+            float signed_deg = m1_deg;
+            if (signed_deg > 180.0f) signed_deg -= 360.0f;
+            float magnitude = fabsf(signed_deg);
+            float signed_norm = 0.0f;
+            if (magnitude > M1_BEND_CENTER_DEADBAND_DEG) {
+                signed_norm = copysignf(
+                    (magnitude - M1_BEND_CENTER_DEADBAND_DEG) /
+                    (M1_BEND_TRAVEL_DEG - M1_BEND_CENTER_DEADBAND_DEG),
+                    signed_deg);
+            }
+            if (signed_norm < -1.0f) signed_norm = -1.0f;
+            if (signed_norm > 1.0f) signed_norm = 1.0f;
+            s_m1_value = (int16_t)lroundf(signed_norm * 127.0f);
+        } else if (s_m1_role == M1_MOD) {
             norm = m1_deg / 180.0f;
             if (norm < 0.0f) norm = 0.0f;
             if (norm > 1.0f) norm = 1.0f;
+            s_m1_value = (int16_t)(norm * 127.0f);
+        } else {
+            s_m1_value = (int16_t)(norm * 127.0f);
         }
-        s_m1_value = (uint8_t)(norm * 127.0f);
 
-        static uint8_t s_last_m1_val = 255;
+        static int16_t s_last_m1_val = INT16_MIN;
+        static int8_t s_last_m1_role = -1;
         static int64_t s_last_m1_update_us = 0;
 
         /* 20Hz gate: angle packets arrive every ~5ms (200Hz). Repainting
          * the bar/label on every packet keeps the display permanently
          * dirty and the refr passes back-to-back.  A change that lands
          * while the gate is closed is re-detected at the next slot. */
-        if (s_m1_value != s_last_m1_val) {
+        if (s_m1_value != s_last_m1_val ||
+            (int8_t)s_m1_role != s_last_m1_role) {
             int64_t now_us = esp_timer_get_time();
             if (now_us - s_last_m1_update_us >= 50000) {
                 s_last_m1_update_us = now_us;
                 s_last_m1_val = s_m1_value;
+                s_last_m1_role = (int8_t)s_m1_role;
 
                 uint8_t param_id;
                 switch (s_m1_role) {
                     case M1_BEND: {
-                        int16_t bend = (int16_t)((norm - 0.5f) * 2.0f * 8192.0f);
-                        if (bend < -8192) bend = -8192;
-                        if (bend > 8191) bend = 8191;
-                        sound_comm_pitch_bend((uint16_t)(bend + 8192));
+                        int32_t raw = 8192;
+                        if (s_m1_value >= 0) {
+                            raw += ((int32_t)s_m1_value * 8191) / 127;
+                        } else {
+                            raw += ((int32_t)s_m1_value * 8192) / 127;
+                        }
+                        sound_comm_pitch_bend((uint16_t)raw);
                         break;
                     }
                     case M1_MOD:   param_id = PARAM_FX_TYPE;  goto send_param;
@@ -467,31 +495,44 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                     case M1_RES:  param_id = PARAM_FILTER_RES; goto send_param;
                     default: break;
                     send_param:
-                        sound_comm_set_param(param_id, s_m1_value);
+                        sound_comm_set_param(param_id, (uint8_t)s_m1_value);
                         break;
                 }
 
                 if (lvgl_port_lock(0)) {
+                    int32_t magnitude = s_m1_value < 0
+                        ? -(int32_t)s_m1_value : (int32_t)s_m1_value;
                     if (s_fp_val_fill) {
                         /* 88 = track content width (90 − 2×1px border).
                          * Width is fully proportional: LVGL clamps the
                          * corner radius to the width, so even a 1px fill
                          * degrades to a plain rect — only 0px is illegal. */
-                        int32_t w = ((int32_t)s_m1_value * 88) / 127;
+                        int32_t track_width = s_m1_role == M1_BEND ? 44 : 88;
+                        int32_t w = (magnitude * track_width) / 127;
                         if (w <= 0) {
                             /* hide instead of 0-width (degenerate area) */
                             lv_obj_add_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
                         } else {
-                            if (w > 88) w = 88;
+                            if (w > track_width) w = track_width;
                             lv_obj_remove_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
+                            lv_obj_set_x(s_fp_val_fill,
+                                s_m1_role == M1_BEND
+                                    ? (s_m1_value < 0 ? 44 - w : 44)
+                                    : 0);
                             lv_obj_set_size(s_fp_val_fill, (lv_coord_t)w, 18);
                         }
                     }
                     if (s_fp_val_txt) {
-                        lv_label_set_text_fmt(s_fp_val_txt, "%d", (int)s_m1_value);
+                        if (s_m1_role == M1_BEND) {
+                            lv_label_set_text_fmt(s_fp_val_txt, "%+d",
+                                                  (int)s_m1_value);
+                        } else {
+                            lv_label_set_text_fmt(s_fp_val_txt, "%d",
+                                                  (int)s_m1_value);
+                        }
                         /* Contrast flip: once the fill reaches the centred text,
                          * switch to the dark bar-bg colour so it stays readable */
-                        uint32_t txt_col = (s_m1_value >= 64)
+                        uint32_t txt_col = (magnitude >= 64)
                                                ? 0x141B2A
                                                : s_fp_role_colors[s_m1_role];
                         lv_obj_set_style_text_color(s_fp_val_txt,
