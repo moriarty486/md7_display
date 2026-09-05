@@ -31,6 +31,7 @@
 #define CMD_LOOPER_CASCADE      0x1B  /* A→B: + enable(1) — enable/disable M0→M1 cascade */
 #define CMD_LOOPER_CASCADE_ACK  0x1C  /* B→A: + enable(1) + ok(1) — cascade state confirmed */
 #define CMD_MOTOR_ESTOP         0x1D  /* A→B: immediate latched stop, no payload */
+#define CMD_SET_MOTOR_VELOCITY  0x1E  /* + motor(1) + signed centideg/s hi,lo */
 #define CMD_PING               0xFF  /* heartbeat ping → Board B replies with CMD_PONG */
 #define CMD_PONG               0xFE  /* heartbeat pong → Board B → Board A reply */
 
@@ -78,6 +79,7 @@
 #define CMD_DJ_LOAD            0x55  /* Board A→C: + deck(1)+fname_len(1)+fname(N) */
 #define CMD_DJ_TRANSPORT       0x56  /* Board A→C: + deck(1)+playing(1) */
 #define CMD_DJ_MIX             0x57  /* Board A→C: + param(1)+value(1), value 0-100 */
+#define CMD_DJ_SCRUB           0x58  /* Board A→C: + deck(1)+signed_delta_cdeg(2) */
 
 #define DJ_MIX_CROSSFADER      0x00
 #define DJ_MIX_MASTER          0x01

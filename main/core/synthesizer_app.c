@@ -30,6 +30,7 @@
 #include "ui/ui_mode_nav.h"
 #include "ui/ui_sequencer_mode.h"
 #include "ui/ui_dj_mixer.h"
+#include "ui/ui_dj_browser.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "ui/ui_components.h"
@@ -362,6 +363,18 @@ static void create_ui(lv_display_t *disp) {
     dj_mixer_page_create(s_page_objs[PAGE_DJ_MIXER]);
     ESP_LOGI(TAG, "create_ui: dj mixer");
 
+    s_page_objs[PAGE_DJ_BROWSER] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_DJ_BROWSER], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_DJ_BROWSER], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_DJ_BROWSER], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_DJ_BROWSER], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_DJ_BROWSER], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_DJ_BROWSER], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_DJ_BROWSER], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_DJ_BROWSER], LV_OBJ_FLAG_HIDDEN);
+    dj_browser_page_create(s_page_objs[PAGE_DJ_BROWSER]);
+    ESP_LOGI(TAG, "create_ui: dj browser");
+
     /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
     s_page_objs[PAGE_MODE_NAV] = lv_obj_create(scr);
     lv_obj_set_size(s_page_objs[PAGE_MODE_NAV], LCD_H_RES, LCD_V_RES);
@@ -527,14 +540,8 @@ static void btn_gpio_poll(void) {
         int m = synthesizer_app_get_mode();
         if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
-        else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux(0);
+        else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
-    }
-
-    /* ── AUX2 press edge ── */
-    if (aux2 && !s_btn_aux2_pressed && !mode_nav_is_active()) {
-        if (synthesizer_app_get_mode() == SYNTH_MODE_DJ_MIXER)
-            dj_mode_handle_aux(1);
     }
 
     /* ── AUX3 press edge (was btn_dispatch_task) ── */
@@ -544,6 +551,8 @@ static void btn_gpio_poll(void) {
             looper_handle_aux3();
         else if (synthesizer_app_get_mode() == SYNTH_MODE_CHORD)
             chord_cycle_m1_role();
+        else if (synthesizer_app_get_mode() == SYNTH_MODE_DJ_MIXER)
+            dj_mode_handle_aux3();
     }
 
     s_btn_fn_pressed     = fn;
@@ -606,7 +615,7 @@ static void fn_key_poll(void) {
             s_prev_aux2_global = s_btn_aux2_pressed;
             if (s_btn_aux2_pressed && !mode_nav_is_active()) {
                 if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
-                    /* Deck B action was already handled by btn_gpio_poll(). */
+                    dj_mode_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
                     beat_sampler_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_LOOPER) {
@@ -1194,6 +1203,9 @@ static void synth_octave_poll_task(void *pvParameters)
             if (t_rest - s_nav_m0_restore_start_ms >= NAV_SNAP_SETTLE_MS) {
                 s_nav_m0_restore_pending = false;
                 apply_motor_table(s_current_mode);
+                if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
+                    dj_mode_restore_motors();
+                }
             }
         }
 
@@ -1263,6 +1275,8 @@ static void restore_motor_runtime_state(void)
         freeplay_restore_motor_state();
     } else if (s_current_mode == SYNTH_MODE_LOOPER) {
         motor_comm_set_looper_cascade(true);
+    } else if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
+        dj_mode_restore_motors();
     }
 
     ESP_LOGI(TAG, "Board B state restored: mode=%s nav=%d sfx=%d",
@@ -1283,7 +1297,8 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_SFX ? "SFX" :
              page == PAGE_LOOPER ? "Looper" :
              page == PAGE_SEQUENCER ? "Sequencer" :
-             page == PAGE_DJ_MIXER ? "DJ Mixer" : "?");
+             page == PAGE_DJ_MIXER ? "DJ Mixer" :
+             page == PAGE_DJ_BROWSER ? "DJ Browser" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;

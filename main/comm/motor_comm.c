@@ -318,6 +318,17 @@ esp_err_t motor_comm_set_angle_fast(uint8_t motor_idx, uint16_t centideg)
     return motor_comm_send_frame_fast(CMD_SET_MOTOR_ANGLE, data, sizeof(data));
 }
 
+esp_err_t motor_comm_set_velocity(uint8_t motor_idx, int16_t centideg_per_sec)
+{
+    uint16_t raw = (uint16_t)centideg_per_sec;
+    uint8_t data[3] = {
+        motor_idx,
+        (uint8_t)(raw >> 8),
+        (uint8_t)(raw & 0xFF),
+    };
+    return motor_comm_send_frame(CMD_SET_MOTOR_VELOCITY, data, sizeof(data));
+}
+
 esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode)
 {
     uint8_t data[2] = { motor_idx, (uint8_t)mode };

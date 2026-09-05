@@ -38,6 +38,8 @@ static uint8_t s_board_c_underrun  = 0;
 static volatile uint8_t s_board_c_usb_status = 0;
 static volatile uint8_t s_board_c_dj_playing_mask = 0;
 static volatile uint32_t s_board_c_dj_status_generation = 0;
+static volatile uint32_t s_board_c_dj_current[2] = {0, 0};
+static volatile uint32_t s_board_c_dj_total[2] = {0, 0};
 
 /* Headphone detect — updated by CMD_HP_STATUS from Board C */
 bool s_hp_plugged = false;
@@ -256,6 +258,21 @@ static void sound_comm_rx_task(void *pvParameters)
                     }
                     if (data_idx >= 7) {
                         s_board_c_dj_playing_mask = buf[6];
+                        if (data_idx >= 23) {
+                            for (uint8_t deck = 0; deck < 2; deck++) {
+                                uint8_t offset = (uint8_t)(7 + deck * 8);
+                                s_board_c_dj_current[deck] =
+                                    (uint32_t)buf[offset] |
+                                    ((uint32_t)buf[offset + 1] << 8) |
+                                    ((uint32_t)buf[offset + 2] << 16) |
+                                    ((uint32_t)buf[offset + 3] << 24);
+                                s_board_c_dj_total[deck] =
+                                    (uint32_t)buf[offset + 4] |
+                                    ((uint32_t)buf[offset + 5] << 8) |
+                                    ((uint32_t)buf[offset + 6] << 16) |
+                                    ((uint32_t)buf[offset + 7] << 24);
+                            }
+                        }
                         s_board_c_dj_status_generation++;
                     }
                 } else if (cmd == CMD_REQ_STATUS && data_idx >= 3) {
@@ -496,6 +513,17 @@ void sound_comm_get_dj_status(uint8_t *playing_mask, uint32_t *generation)
     if (generation) *generation = s_board_c_dj_status_generation;
 }
 
+void sound_comm_get_dj_progress(uint32_t current_frame[2],
+                                uint32_t total_frames[2],
+                                uint32_t *generation)
+{
+    for (uint8_t deck = 0; deck < 2; deck++) {
+        if (current_frame) current_frame[deck] = s_board_c_dj_current[deck];
+        if (total_frames) total_frames[deck] = s_board_c_dj_total[deck];
+    }
+    if (generation) *generation = s_board_c_dj_status_generation;
+}
+
 /* ── Chord helpers ───────────────────────────────── */
 /* Interval table: 8 qualities × up to 4 notes (0 = no note for triads) */
 static const int8_t s_chord_intervals[8][4] = {
@@ -718,6 +746,14 @@ esp_err_t sound_comm_dj_mix(uint8_t param, uint8_t value)
     if (value > 100) value = 100;
     uint8_t data[2] = { param, value };
     return sound_comm_send_frame_fast(CMD_DJ_MIX, data, sizeof(data));
+}
+
+esp_err_t sound_comm_dj_scrub(uint8_t deck, int16_t delta_centidegrees)
+{
+    if (deck > 1 || delta_centidegrees == 0) return ESP_ERR_INVALID_ARG;
+    uint16_t raw = (uint16_t)delta_centidegrees;
+    uint8_t data[3] = { deck, (uint8_t)(raw >> 8), (uint8_t)raw };
+    return sound_comm_send_frame_fast(CMD_DJ_SCRUB, data, sizeof(data));
 }
 
 esp_err_t sound_comm_sd_list_presets(const char *filename)

@@ -5,16 +5,22 @@
 
 ## MD-7 DJ Mixer
 
-DJ Mixer mode browses root-directory WAV files from Board C's SD card. M0
-selects Deck A's file and M1 selects Deck B's file while the decks are stopped.
-`AUX1` loads or toggles Deck A; `AUX2` does the same for Deck B. Playing decks
-drive their motor targets at 33 1/3 RPM and return to file-selection detents when
-stopped or when Board C reports end-of-file.
+DJ Mixer mode streams root-directory WAV files from Board C's SD card. `AUX2`
+toggles a dedicated dual-column file browser. In that browser M0 selects Deck
+A's file and M1 selects Deck B's file; `AUX1` and `AUX3` confirm those files.
+Back on the mixer page, `AUX1` starts/pauses Deck A and `AUX3` starts/pauses
+Deck B.
+
+Playing platters use Board B velocity control at 33 1/3 RPM rather than repeated
+position targets. Turning a playing platter faster clockwise fast-forwards;
+holding it back or turning counter-clockwise rewinds. Board C applies seeks in
+the AMY render task and reports exact source-frame progress. The circular deck
+arcs display audio progress, while filenames scroll beside the A/B labels.
 
 The five black keys trigger kick, snare, closed hat, open hat, and crash. The
 seven white keys control crossfader left/center/right, master down/up, and EQ
 tilt down/up. The on-screen page shows both selected files, transport state,
-platter position, crossfader, master level, and EQ tilt.
+file progress, crossfader, master level, and EQ tilt.
 
 Starts a FreeRTOS task to print "Hello World".
 

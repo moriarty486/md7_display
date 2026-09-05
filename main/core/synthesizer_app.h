@@ -25,6 +25,7 @@ typedef enum {
     PAGE_LOOPER,       /* Drum sequencer */
     PAGE_SEQUENCER,    /* Sequencer placeholder */
     PAGE_DJ_MIXER,     /* DJ Mixer placeholder */
+    PAGE_DJ_BROWSER,   /* DJ dual-deck SD file browser */
     PAGE_MODE_NAV,     /* Fn mode-navigation overlay */
     PAGE_COUNT
 } synthesizer_page_t;

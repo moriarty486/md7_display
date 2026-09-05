@@ -2,7 +2,9 @@
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "core/cmd_protocol.h"
+#include "core/synthesizer_app.h"
 #include "input/piano_keyboard.h"
+#include "ui/ui_dj_browser.h"
 #include "ui/ui_dj_mixer.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -11,9 +13,11 @@
 static const char *TAG = "DJ_MIXER";
 
 #define DJ_DECKS 2
-#define DJ_MOTOR_UPDATE_MS 50
-#define DJ_ROTATION_CDEG_PER_SEC 20000
+#define DJ_PLATTER_SPEED_CDEG_S 20000
 #define DJ_START_STATUS_GRACE_US 500000
+#define DJ_SCRUB_START_GRACE_US 700000
+#define DJ_SCRUB_DEADBAND_DEG 0.25f
+#define DJ_SCRUB_SEND_INTERVAL_US 25000
 
 static sd_file_info_t s_wav_files[SD_RESP_QUEUE_MAX];
 static uint8_t s_wav_count;
@@ -23,11 +27,16 @@ static char s_loaded_name[DJ_DECKS][SD_FILENAME_MAX];
 static bool s_loaded[DJ_DECKS];
 static bool s_loading[DJ_DECKS];
 static bool s_playing[DJ_DECKS];
-static float s_motor_angle[DJ_DECKS];
-static uint16_t s_motor_start_cdeg[DJ_DECKS];
+static bool s_browser_active;
+static float s_last_motor_angle[DJ_DECKS];
+static int64_t s_last_angle_us;
+static int32_t s_scrub_accum_cdeg[DJ_DECKS];
+static int64_t s_last_scrub_send_us[DJ_DECKS];
 static int64_t s_play_started_us[DJ_DECKS];
 static uint32_t s_play_status_generation[DJ_DECKS];
-static int64_t s_last_motor_update_us;
+static uint32_t s_current_frame[DJ_DECKS];
+static uint32_t s_total_frames[DJ_DECKS];
+static uint32_t s_progress_generation;
 static uint8_t s_crossfader = 50;
 static uint8_t s_master = 80;
 static uint8_t s_eq_tilt = 50;
@@ -58,12 +67,36 @@ static void refresh_ui(void)
         .is_loaded = { s_loaded[0], s_loaded[1] },
         .is_loading = { s_loading[0], s_loading[1] },
         .is_playing = { s_playing[0], s_playing[1] },
-        .angle = { s_motor_angle[0], s_motor_angle[1] },
+        .current_frame = { s_current_frame[0], s_current_frame[1] },
+        .total_frames = { s_total_frames[0], s_total_frames[1] },
         .crossfader = s_crossfader,
         .master = s_master,
         .eq_tilt = s_eq_tilt,
     };
     dj_mixer_page_update(&view);
+    s_ui_dirty = false;
+}
+
+static const char *browser_row(uint8_t deck, int8_t offset)
+{
+    if (s_wav_count == 0) return offset == 0 ? "NO WAV FILES" : "";
+    int index = (int)s_cursor[deck] + offset;
+    while (index < 0) index += s_wav_count;
+    while (index >= s_wav_count) index -= s_wav_count;
+    return s_wav_files[index].name;
+}
+
+static void refresh_browser(void)
+{
+    dj_browser_view_t view = {
+        .rows = {
+            { browser_row(0, -1), browser_row(0, 0), browser_row(0, 1) },
+            { browser_row(1, -1), browser_row(1, 0), browser_row(1, 1) },
+        },
+        .cursor = { s_cursor[0], s_cursor[1] },
+        .file_count = s_wav_count,
+    };
+    dj_browser_page_update(&view);
     s_ui_dirty = false;
 }
 
@@ -73,14 +106,19 @@ static void set_deck_playing(uint8_t deck, bool playing)
     s_playing[deck] = playing;
     sound_comm_dj_transport(deck, playing);
     if (playing) {
-        uint16_t angle_deg = 0;
-        motor_comm_get_angle(deck, &angle_deg);
-        s_motor_start_cdeg[deck] = (uint16_t)(angle_deg * 100U);
+        motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
+        motor_comm_get_angle_f(deck, &s_last_motor_angle[deck]);
         s_play_started_us[deck] = esp_timer_get_time();
+        s_last_angle_us = s_play_started_us[deck];
+        s_scrub_accum_cdeg[deck] = 0;
         sound_comm_get_dj_status(NULL, &s_play_status_generation[deck]);
     } else {
-        motor_comm_set_mode(deck, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
+        motor_comm_set_velocity(deck, 0);
+        motor_comm_set_mode(deck, s_browser_active ? MOTOR_MODE_DETENT
+                                                   : MOTOR_MODE_FREE_SPIN);
+        if (s_browser_active) {
+            motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
+        }
     }
     s_ui_dirty = true;
 }
@@ -97,6 +135,10 @@ void dj_mode_enter(void)
     s_loading[1] = false;
     s_playing[0] = false;
     s_playing[1] = false;
+    s_browser_active = false;
+    s_last_angle_us = 0;
+    motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
+    motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
     piano_keyboard_set_bitmask_sender(NULL);
     sound_comm_drums_on();
     sound_comm_dj_mix(DJ_MIX_CROSSFADER, s_crossfader);
@@ -111,6 +153,7 @@ void dj_mode_exit(void)
 {
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
         if (s_playing[deck]) sound_comm_dj_transport(deck, false);
+        motor_comm_set_velocity(deck, 0);
         s_playing[deck] = false;
         s_loading[deck] = false;
     }
@@ -118,27 +161,80 @@ void dj_mode_exit(void)
     s_active = false;
 }
 
-void dj_mode_handle_aux(uint8_t deck)
+void dj_mode_restore_motors(void)
 {
-    if (!s_active || deck >= DJ_DECKS) return;
+    if (!s_active) return;
+    for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
+        if (s_browser_active) {
+            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_mode(deck, MOTOR_MODE_DETENT);
+            motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
+        } else if (s_playing[deck]) {
+            motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
+        } else {
+            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_mode(deck, MOTOR_MODE_FREE_SPIN);
+        }
+    }
+}
+
+static void load_selected_deck(uint8_t deck)
+{
+    if (deck >= DJ_DECKS) return;
     if (s_wav_count == 0) {
         sound_comm_sd_request_list();
         return;
     }
-
     const char *selected = selected_name(deck);
-    if (s_loaded[deck] && strcmp(selected, s_loaded_name[deck]) == 0) {
-        set_deck_playing(deck, !s_playing[deck]);
-        return;
-    }
-
     if (s_playing[deck]) set_deck_playing(deck, false);
     s_loaded[deck] = false;
     s_loaded_name[deck][0] = '\0';
     s_loading[deck] = true;
     sound_comm_dj_load(deck, selected);
     s_ui_dirty = true;
-    refresh_ui();
+    refresh_browser();
+}
+
+void dj_mode_handle_aux1(void)
+{
+    if (!s_active) return;
+    if (s_browser_active) load_selected_deck(0);
+    else if (s_loaded[0]) set_deck_playing(0, !s_playing[0]);
+}
+
+void dj_mode_handle_aux3(void)
+{
+    if (!s_active) return;
+    if (s_browser_active) load_selected_deck(1);
+    else if (s_loaded[1]) set_deck_playing(1, !s_playing[1]);
+}
+
+void dj_mode_handle_aux2(void)
+{
+    if (!s_active) return;
+    s_browser_active = !s_browser_active;
+    if (s_browser_active) {
+        for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
+            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_mode(deck, MOTOR_MODE_DETENT);
+            motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
+        }
+        synthesizer_app_show_page(PAGE_DJ_BROWSER);
+        refresh_browser();
+    } else {
+        for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
+            if (s_playing[deck]) {
+                motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
+                motor_comm_get_angle_f(deck, &s_last_motor_angle[deck]);
+                s_play_started_us[deck] = esp_timer_get_time();
+                s_scrub_accum_cdeg[deck] = 0;
+            } else {
+                motor_comm_set_mode(deck, MOTOR_MODE_FREE_SPIN);
+            }
+        }
+        synthesizer_app_show_page(PAGE_DJ_MIXER);
+        refresh_ui();
+    }
 }
 
 void dj_mode_handle_key(uint8_t note, bool on)
@@ -189,18 +285,40 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
 {
     (void)octave;
     float angles[DJ_DECKS] = { m0_deg, m1_deg };
+    int64_t now_us = esp_timer_get_time();
+    float dt = s_last_angle_us > 0 ? (float)(now_us - s_last_angle_us) / 1000000.0f : 0.0f;
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
-        s_motor_angle[deck] = angles[deck];
-        if (s_playing[deck]) s_ui_dirty = true;
-        if (!s_playing[deck] && !s_loading[deck] && s_wav_count > 0) {
+        float delta = angles[deck] - s_last_motor_angle[deck];
+        if (delta > 180.0f) delta -= 360.0f;
+        if (delta < -180.0f) delta += 360.0f;
+        if (s_browser_active && !s_loading[deck] && s_wav_count > 0) {
             uint8_t cursor = (uint8_t)((angles[deck] * s_wav_count) / 360.0f);
             if (cursor >= s_wav_count) cursor = s_wav_count - 1;
             if (cursor != s_cursor[deck]) {
                 s_cursor[deck] = cursor;
                 s_ui_dirty = true;
             }
+        } else if (s_playing[deck] && dt > 0.0f &&
+                   now_us - s_play_started_us[deck] >= DJ_SCRUB_START_GRACE_US) {
+            float expected = 200.0f * dt;
+            float manual_delta = delta - expected;
+            if (manual_delta > DJ_SCRUB_DEADBAND_DEG ||
+                manual_delta < -DJ_SCRUB_DEADBAND_DEG) {
+                s_scrub_accum_cdeg[deck] += (int32_t)(manual_delta * 100.0f);
+            }
+            if ((now_us - s_last_scrub_send_us[deck]) >= DJ_SCRUB_SEND_INTERVAL_US &&
+                (s_scrub_accum_cdeg[deck] >= 25 || s_scrub_accum_cdeg[deck] <= -25)) {
+                int32_t amount = s_scrub_accum_cdeg[deck];
+                if (amount > INT16_MAX) amount = INT16_MAX;
+                if (amount < INT16_MIN) amount = INT16_MIN;
+                sound_comm_dj_scrub(deck, (int16_t)amount);
+                s_scrub_accum_cdeg[deck] -= amount;
+                s_last_scrub_send_us[deck] = now_us;
+            }
         }
+        s_last_motor_angle[deck] = angles[deck];
     }
+    s_last_angle_us = now_us;
 }
 
 void dj_mode_poll(void)
@@ -250,7 +368,8 @@ void dj_mode_poll(void)
             strncpy(s_loaded_name[loaded_deck], loaded_name, SD_FILENAME_MAX - 1);
             s_loaded_name[loaded_deck][SD_FILENAME_MAX - 1] = '\0';
             s_loaded[loaded_deck] = true;
-            set_deck_playing(loaded_deck, true);
+            s_current_frame[loaded_deck] = 0;
+            s_total_frames[loaded_deck] = 0;
         } else {
             s_loaded[loaded_deck] = false;
             s_loaded_name[loaded_deck][0] = '\0';
@@ -263,28 +382,33 @@ void dj_mode_poll(void)
     uint8_t remote_playing = 0;
     uint32_t status_generation = 0;
     sound_comm_get_dj_status(&remote_playing, &status_generation);
+    uint32_t progress_generation = 0;
+    uint32_t current[2], total[2];
+    sound_comm_get_dj_progress(current, total, &progress_generation);
+    if (progress_generation != s_progress_generation) {
+        s_progress_generation = progress_generation;
+        memcpy(s_current_frame, current, sizeof(current));
+        memcpy(s_total_frames, total, sizeof(total));
+        s_ui_dirty = true;
+    }
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
         if (s_playing[deck] &&
             now_us - s_play_started_us[deck] >= DJ_START_STATUS_GRACE_US &&
             status_generation != s_play_status_generation[deck] &&
             (remote_playing & (1U << deck)) == 0) {
             s_playing[deck] = false;
-            motor_comm_set_mode(deck, MOTOR_MODE_DETENT);
-            motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
+            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_mode(deck, s_browser_active ? MOTOR_MODE_DETENT
+                                                       : MOTOR_MODE_FREE_SPIN);
+            if (s_browser_active) {
+                motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
+            }
             s_ui_dirty = true;
         }
     }
 
-    if (now_us - s_last_motor_update_us >= DJ_MOTOR_UPDATE_MS * 1000LL) {
-        s_last_motor_update_us = now_us;
-        for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
-            if (!s_playing[deck]) continue;
-            int64_t elapsed_us = now_us - s_play_started_us[deck];
-            uint32_t advance = (uint32_t)((elapsed_us * DJ_ROTATION_CDEG_PER_SEC) / 1000000LL);
-            uint16_t target = (uint16_t)((s_motor_start_cdeg[deck] + advance) % 36000U);
-            motor_comm_set_angle_fast(deck, target);
-        }
+    if (s_ui_dirty) {
+        if (s_browser_active) refresh_browser();
+        else refresh_ui();
     }
-
-    if (s_ui_dirty) refresh_ui();
 }

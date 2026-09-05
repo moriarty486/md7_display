@@ -186,6 +186,14 @@ esp_err_t sound_comm_dj_transport(uint8_t deck, bool playing);
 /** Set DJ crossfader, master, or EQ tilt to a value from 0 to 100. */
 esp_err_t sound_comm_dj_mix(uint8_t param, uint8_t value);
 
+/** Scrub a deck by signed physical platter centidegrees. */
+esp_err_t sound_comm_dj_scrub(uint8_t deck, int16_t delta_centidegrees);
+
+/** Get cached source-frame progress for both decks. */
+void sound_comm_get_dj_progress(uint32_t current_frame[2],
+                                uint32_t total_frames[2],
+                                uint32_t *generation);
+
 /**
  * Request Board C to list presets in an SF2 file.
  * Response arrives via CMD_SD_LIST_PRESETS_RESP.

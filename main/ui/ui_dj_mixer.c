@@ -54,6 +54,10 @@ static void create_deck(lv_obj_t *parent, uint8_t deck, lv_coord_t x,
     make_label(panel, deck == 0 ? "A" : "B", 5, 1, 18, color,
                LV_TEXT_ALIGN_LEFT);
 
+    s_file[deck] = make_label(panel, "NO WAV", 25, 1, 94, 0xF2F5F7,
+                              LV_TEXT_ALIGN_LEFT);
+    lv_label_set_long_mode(s_file[deck], LV_LABEL_LONG_SCROLL_CIRCULAR);
+
     s_platter[deck] = lv_arc_create(panel);
     lv_obj_set_size(s_platter[deck], 54, 54);
     lv_obj_set_pos(s_platter[deck], 8, 19);
@@ -66,8 +70,6 @@ static void create_deck(lv_obj_t *parent, uint8_t deck, lv_coord_t x,
     lv_obj_set_style_arc_color(s_platter[deck], lv_color_hex(0x29323A), LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_platter[deck], lv_color_hex((int)color), LV_PART_INDICATOR);
 
-    s_file[deck] = make_label(panel, "NO WAV", 66, 20, 53, 0xF2F5F7,
-                              LV_TEXT_ALIGN_LEFT);
     s_state[deck] = make_label(panel, "SCANNING", 66, 45, 53, color,
                                LV_TEXT_ALIGN_LEFT);
 }
@@ -77,7 +79,8 @@ void dj_mixer_page_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
     make_label(parent, "DJ MIXER", 5, -2, 90, 0xF2F5F7, LV_TEXT_ALIGN_LEFT);
-    make_label(parent, "AUX1=A  AUX2=B", 270, -2, 153, DJ_MUTED, LV_TEXT_ALIGN_RIGHT);
+    make_label(parent, "AUX1 PLAY A  AUX2 FILES  AUX3 PLAY B", 128, -2, 295,
+               DJ_MUTED, LV_TEXT_ALIGN_RIGHT);
 
     create_deck(parent, 0, 5, DJ_A_COLOR);
     create_deck(parent, 1, 299, DJ_B_COLOR);
@@ -123,12 +126,15 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
     if (!view || !lvgl_port_lock(0)) return;
     for (uint8_t deck = 0; deck < 2; deck++) {
         if (s_platter[deck]) {
-            int angle = (int)view->angle[deck] % 360;
-            if (angle < 0) angle += 360;
-            lv_arc_set_value(s_platter[deck], angle);
+            uint32_t total = view->total_frames[deck];
+            uint32_t current = view->current_frame[deck];
+            int progress = total > 0
+                ? (int)(((uint64_t)current * 359U) / total) : 0;
+            if (progress > 359) progress = 359;
+            lv_arc_set_value(s_platter[deck], progress);
         }
         if (s_file[deck]) {
-            const char *name = view->is_playing[deck] && view->loaded[deck][0]
+            const char *name = view->is_loaded[deck] && view->loaded[deck][0]
                 ? view->loaded[deck] : view->selected[deck];
             lv_label_set_text(s_file[deck], name && name[0] ? name : "NO WAV");
         }
@@ -136,7 +142,13 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
             if (view->is_loading[deck]) {
                 lv_label_set_text(s_state[deck], "LOADING");
             } else if (view->is_playing[deck]) {
-                lv_label_set_text(s_state[deck], "PLAYING");
+                uint32_t total = view->total_frames[deck];
+                uint32_t percent = total > 0
+                    ? (uint32_t)(((uint64_t)view->current_frame[deck] * 100U) / total)
+                    : 0;
+                if (percent > 100) percent = 100;
+                lv_label_set_text_fmt(s_state[deck], "PLAY %lu%%",
+                                      (unsigned long)percent);
             } else if (view->is_loaded[deck]) {
                 lv_label_set_text(s_state[deck], "CUE READY");
             } else if (view->file_count > 0) {
