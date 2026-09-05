@@ -36,6 +36,8 @@ static int64_t s_last_pong_us = 0;
 static uint8_t s_board_c_cpu_load  = 0;
 static uint8_t s_board_c_underrun  = 0;
 static volatile uint8_t s_board_c_usb_status = 0;
+static volatile uint8_t s_board_c_dj_playing_mask = 0;
+static volatile uint32_t s_board_c_dj_status_generation = 0;
 
 /* Headphone detect — updated by CMD_HP_STATUS from Board C */
 bool s_hp_plugged = false;
@@ -251,6 +253,10 @@ static void sound_comm_rx_task(void *pvParameters)
                                                     : "unknown",
                                      usb_status, usb_error);
                         }
+                    }
+                    if (data_idx >= 7) {
+                        s_board_c_dj_playing_mask = buf[6];
+                        s_board_c_dj_status_generation++;
                     }
                 } else if (cmd == CMD_REQ_STATUS && data_idx >= 3) {
                     /* Explicit status response: [CMD_REQ_STATUS, cpu_load, underrun] */
@@ -484,6 +490,12 @@ void sound_comm_get_cached_status(uint8_t *cpu_load_pct, uint8_t *underrun)
     if (underrun) *underrun = s_board_c_underrun;
 }
 
+void sound_comm_get_dj_status(uint8_t *playing_mask, uint32_t *generation)
+{
+    if (playing_mask) *playing_mask = s_board_c_dj_playing_mask;
+    if (generation) *generation = s_board_c_dj_status_generation;
+}
+
 /* ── Chord helpers ───────────────────────────────── */
 /* Interval table: 8 qualities × up to 4 notes (0 = no note for triads) */
 static const int8_t s_chord_intervals[8][4] = {
@@ -640,6 +652,20 @@ static uint8_t        s_sd_preset_idx[4] = {0};
 static char           s_sd_preset_names[4][21] = {{0}};
 static bool           s_sd_preset_pending = false;
 
+void sound_comm_sd_discard_responses(void)
+{
+    s_sd_resp_count = 0;
+    s_sd_resp_total = 0;
+    s_sd_resp_header_rcvd = false;
+    s_sd_loaded_bank = 0xFF;
+    s_sd_loaded_name[0] = '\0';
+    s_sd_loaded_ok = false;
+    s_sd_loaded_pending = false;
+    s_sd_loaded_preset_count = 0;
+    s_sd_preset_count = 0;
+    s_sd_preset_pending = false;
+}
+
 esp_err_t sound_comm_sd_request_list(void)
 {
     ESP_LOGI(TAG, "SD_LIST request → Board C");
@@ -664,6 +690,34 @@ esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_
     ESP_LOGI(TAG, "SD_LOAD bank=%d preset=%d file=%s", bank, preset_idx, filename);
     s_sd_loaded_pending = false;
     return sound_comm_send_frame(CMD_SD_LOAD, data, 3 + fname_len);
+}
+
+esp_err_t sound_comm_dj_load(uint8_t deck, const char *filename)
+{
+    if (deck > 1 || !filename) return ESP_ERR_INVALID_ARG;
+    size_t fname_len = strlen(filename);
+    if (fname_len > SD_FILENAME_MAX - 1) fname_len = SD_FILENAME_MAX - 1;
+
+    uint8_t data[2 + SD_FILENAME_MAX];
+    data[0] = deck;
+    data[1] = (uint8_t)fname_len;
+    memcpy(&data[2], filename, fname_len);
+    return sound_comm_send_frame(CMD_DJ_LOAD, data, 2 + fname_len);
+}
+
+esp_err_t sound_comm_dj_transport(uint8_t deck, bool playing)
+{
+    if (deck > 1) return ESP_ERR_INVALID_ARG;
+    uint8_t data[2] = { deck, playing ? 1U : 0U };
+    return sound_comm_send_frame(CMD_DJ_TRANSPORT, data, sizeof(data));
+}
+
+esp_err_t sound_comm_dj_mix(uint8_t param, uint8_t value)
+{
+    if (param > DJ_MIX_EQ_TILT) return ESP_ERR_INVALID_ARG;
+    if (value > 100) value = 100;
+    uint8_t data[2] = { param, value };
+    return sound_comm_send_frame_fast(CMD_DJ_MIX, data, sizeof(data));
 }
 
 esp_err_t sound_comm_sd_list_presets(const char *filename)
@@ -785,7 +839,7 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
     /* Copy file listing entries to caller — only when ALL entries
      * have arrived (total count matches).  Otherwise wait. */
     if (entries && out_count && s_sd_resp_header_rcvd
-        && s_sd_resp_count >= s_sd_resp_total && s_sd_resp_total > 0) {
+        && s_sd_resp_count >= s_sd_resp_total) {
         int n = (s_sd_resp_count < max_entries) ? s_sd_resp_count : max_entries;
         memcpy(entries, s_sd_resp_entries, (size_t)n * sizeof(sd_file_info_t));
         *out_count = n;

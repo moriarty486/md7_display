@@ -122,15 +122,17 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
             { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
         }
     },
-    /* ── DJ Mixer (placeholder) ────────────────── */
+    /* ── DJ Mixer ──────────────────────────────── */
     [SYNTH_MODE_DJ_MIXER] = {
         .mode_name = "DJ Mixer",
         .track_octave = false,
-        .on_angles = NULL,
+        .on_angles = dj_mode_update_angles,
         .on_notches = NULL,
         .m = {
-            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
-            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
+            { .label="Deck A", .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=12, .snap_on_enter=false },
+            { .label="Deck B", .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=12, .snap_on_enter=false },
         }
     },
     /* ── Settings ──────────────────────────────── */

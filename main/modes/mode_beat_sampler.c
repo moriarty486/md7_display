@@ -56,6 +56,7 @@ bool beat_sampler_is_file_explorer_active(void)
 
 void beat_sampler_mode_enter(void)
 {
+    sound_comm_sd_discard_responses();
     piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
     sound_comm_set_sound_fx(31);  /* switch to sampler engine */

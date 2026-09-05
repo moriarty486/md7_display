@@ -134,13 +134,16 @@ bool sound_comm_is_alive(void);
  */
 void sound_comm_get_cached_status(uint8_t *cpu_load_pct, uint8_t *underrun);
 
+/** Get the latest Board C DJ playing bitmask and PONG update generation. */
+void sound_comm_get_dj_status(uint8_t *playing_mask, uint32_t *generation);
+
 /** Headphone plugged flag — updated by CMD_HP_STATUS frames from Board C. */
 extern bool s_hp_plugged;
 
 /* ── SD Card File Operations ─────────────────── */
 
-/** Maximum filename length for SD file listings */
-#define SD_FILENAME_MAX  64
+/** Filename buffer: up to 120 bytes plus NUL, within the 128-byte UART payload. */
+#define SD_FILENAME_MAX  121
 
 /** Maximum queued SD response entries */
 #define SD_RESP_QUEUE_MAX  48
@@ -161,6 +164,9 @@ typedef struct {
  */
 esp_err_t sound_comm_sd_request_list(void);
 
+/** Drop incomplete or pending SD responses before a mode takes queue ownership. */
+void sound_comm_sd_discard_responses(void);
+
 /**
  * Request Board C to load a sample file into a sampler bank.
  *
@@ -170,6 +176,15 @@ esp_err_t sound_comm_sd_request_list(void);
  * @return ESP_OK if the request was sent
  */
 esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_idx);
+
+/** Load a root-directory WAV file into DJ deck 0 or 1. */
+esp_err_t sound_comm_dj_load(uint8_t deck, const char *filename);
+
+/** Start/restart or stop DJ deck 0 or 1. */
+esp_err_t sound_comm_dj_transport(uint8_t deck, bool playing);
+
+/** Set DJ crossfader, master, or EQ tilt to a value from 0 to 100. */
+esp_err_t sound_comm_dj_mix(uint8_t param, uint8_t value);
 
 /**
  * Request Board C to list presets in an SF2 file.

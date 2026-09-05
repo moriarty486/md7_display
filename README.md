@@ -3,6 +3,19 @@
 
 # Hello World Example
 
+## MD-7 DJ Mixer
+
+DJ Mixer mode browses root-directory WAV files from Board C's SD card. M0
+selects Deck A's file and M1 selects Deck B's file while the decks are stopped.
+`AUX1` loads or toggles Deck A; `AUX2` does the same for Deck B. Playing decks
+drive their motor targets at 33 1/3 RPM and return to file-selection detents when
+stopped or when Board C reports end-of-file.
+
+The five black keys trigger kick, snare, closed hat, open hat, and crash. The
+seven white keys control crossfader left/center/right, master down/up, and EQ
+tilt down/up. The on-screen page shows both selected files, transport state,
+platter position, crossfader, master level, and EQ tilt.
+
 Starts a FreeRTOS task to print "Hello World".
 
 (See the README.md file in the upper level 'examples' directory for more information about examples.)

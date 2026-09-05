@@ -23,6 +23,7 @@
 #include "modes/mode_settings.h"
 #include "modes/mode_sfx.h"
 #include "modes/mode_drum_looper.h"
+#include "modes/mode_dj_mixer.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
 #include "ui/ui_chord_mode.h"
@@ -446,6 +447,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         return;
     }
 
+    /* ── DJ Mixer: black keys trigger drums, white keys control mix ── */
+    if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
+        dj_mode_handle_key(note, on);
+        led_refresh();
+        return;
+    }
+
     /* ── Normal note handling (Free Play / Looper / Beat) ── */
     if (on) {
         int8_t oct = s_synth_state.current_octave;  /* read once, atomic */
@@ -514,15 +522,24 @@ static void btn_gpio_poll(void) {
     bool aux3    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX3)   == 0);
 
     /* ── AUX1 press edge (was btn_dispatch_task) ── */
-    if (aux1 && !s_btn_aux1_pressed && !mode_nav_is_active()) {
+    if (aux1 && !s_btn_aux1_pressed && !mode_nav_is_active() &&
+        !sfx_mode_is_active()) {
         int m = synthesizer_app_get_mode();
         if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
+        else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux(0);
         else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
     }
 
+    /* ── AUX2 press edge ── */
+    if (aux2 && !s_btn_aux2_pressed && !mode_nav_is_active()) {
+        if (synthesizer_app_get_mode() == SYNTH_MODE_DJ_MIXER)
+            dj_mode_handle_aux(1);
+    }
+
     /* ── AUX3 press edge (was btn_dispatch_task) ── */
-    if (aux3 && !s_btn_aux3_pressed && !mode_nav_is_active()) {
+    if (aux3 && !s_btn_aux3_pressed && !mode_nav_is_active() &&
+        !sfx_mode_is_active()) {
         if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER)
             looper_handle_aux3();
         else if (synthesizer_app_get_mode() == SYNTH_MODE_CHORD)
@@ -581,14 +598,18 @@ static void fn_key_poll(void) {
         }
     }
 
-    /* ── AUX2: BPM cycle in looper, SFX toggle otherwise ── */
+    /* ── AUX2: mode-owned actions, then SFX on synth pages only ── */
     {
         static synth_mode_t s_sfx_prev_mode = SYNTH_MODE_FREE_PLAY;
         static bool s_prev_aux2_global = false;
         if (s_btn_aux2_pressed != s_prev_aux2_global) {
             s_prev_aux2_global = s_btn_aux2_pressed;
             if (s_btn_aux2_pressed && !mode_nav_is_active()) {
-                if (s_current_mode == SYNTH_MODE_LOOPER) {
+                if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
+                    /* Deck B action was already handled by btn_gpio_poll(). */
+                } else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
+                    beat_sampler_handle_aux2();
+                } else if (s_current_mode == SYNTH_MODE_LOOPER) {
                     looper_cycle_bpm();
                 } else if (sfx_mode_is_active()) {
                     /* Exit SFX browser → restore saved mode */
@@ -612,8 +633,9 @@ static void fn_key_poll(void) {
                     /* Update UI with current FX */
                     sfx_page_update(sfx_get_current_fx(),
                                     sfx_get_patch_name(sfx_get_current_fx()));
-                } else {
-                    /* Enter SFX browser (from Free Play / Chord / etc.) */
+                } else if (s_current_mode == SYNTH_MODE_FREE_PLAY ||
+                           s_current_mode == SYNTH_MODE_CHORD) {
+                    /* Enter SFX browser only from patch-based synth modes. */
                     s_sfx_prev_mode = s_current_mode;
                     sfx_mode_enter();
                     /* Hide main page, show SFX page */
@@ -711,6 +733,12 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (mode == s_current_mode) return;
     if (mode >= SYNTH_MODE_COUNT) return;
 
+    /* SFX is an overlay, not a mode. It must release motor ownership before
+     * any destination mode configures its own controls. */
+    if (sfx_mode_is_active()) {
+        sfx_mode_exit();
+    }
+
     /* Exit cleanup for current mode */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
         synth_state_save_presets(&s_synth_state);
@@ -729,6 +757,9 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     }
     if (s_current_mode == SYNTH_MODE_CHORD && mode != SYNTH_MODE_CHORD) {
         chord_mode_exit();
+    }
+    if (s_current_mode == SYNTH_MODE_DJ_MIXER && mode != SYNTH_MODE_DJ_MIXER) {
+        dj_mode_exit();
     }
 
     /* Close file explorer when leaving sampler mode */
@@ -803,6 +834,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         break;
     case SYNTH_MODE_DJ_MIXER:
         synthesizer_app_show_page(PAGE_DJ_MIXER);
+        dj_mode_enter();
         break;
     case SYNTH_MODE_SETTINGS:
         /* Show page FIRST so user sees the settings UI while motors snap */
@@ -1193,8 +1225,9 @@ static void synth_octave_poll_task(void *pvParameters)
             }
         }
 
-        /* ── Poll SD card responses (file list & load confirm) ── */
-        beat_sampler_poll();
+        /* ── Poll the active SD-backed mode; the response queue is shared. ── */
+        if (s_current_mode == SYNTH_MODE_DJ_MIXER) dj_mode_poll();
+        else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_poll();
 
         /* CONFIG_FREERTOS_HZ=100 → 1 tick = 10 ms. Must stay ≥1 tick:
          * a 0-tick delay returns immediately and busy-loops this task,
