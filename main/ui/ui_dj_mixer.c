@@ -141,14 +141,20 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
         if (s_state[deck]) {
             if (view->is_loading[deck]) {
                 lv_label_set_text(s_state[deck], "LOADING");
+            } else if (view->is_held[deck]) {
+                lv_label_set_text(s_state[deck], "HOLD");
             } else if (view->is_playing[deck]) {
                 uint32_t total = view->total_frames[deck];
                 uint32_t percent = total > 0
                     ? (uint32_t)(((uint64_t)view->current_frame[deck] * 100U) / total)
                     : 0;
                 if (percent > 100) percent = 100;
-                lv_label_set_text_fmt(s_state[deck], "PLAY %lu%%",
-                                      (unsigned long)percent);
+                if (view->current_frame[deck] > 0 && percent == 0) {
+                    lv_label_set_text(s_state[deck], "PLAY <1%");
+                } else {
+                    lv_label_set_text_fmt(s_state[deck], "PLAY %lu%%",
+                                          (unsigned long)percent);
+                }
             } else if (view->is_loaded[deck]) {
                 lv_label_set_text(s_state[deck], "CUE READY");
             } else if (view->file_count > 0) {

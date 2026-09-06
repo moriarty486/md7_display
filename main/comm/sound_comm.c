@@ -10,6 +10,7 @@
 
 #include "comm/sound_comm.h"
 #include "core/cmd_protocol.h"
+#include "core/synthesizer_app.h"
 #include "core/uart_frame.h"
 #include "state/synth_state.h"
 #include "core/pin_config_a.h"
@@ -40,6 +41,36 @@ static volatile uint8_t s_board_c_dj_playing_mask = 0;
 static volatile uint32_t s_board_c_dj_status_generation = 0;
 static volatile uint32_t s_board_c_dj_current[2] = {0, 0};
 static volatile uint32_t s_board_c_dj_total[2] = {0, 0};
+
+static void log_usb_headset_report(const uint8_t *report, uint8_t length,
+                                   uint8_t volume)
+{
+    char bytes[3 * 64 + 1];
+    size_t offset = 0;
+    for (uint8_t i = 0; i < length && i < 64; i++) {
+        offset += snprintf(bytes + offset, sizeof(bytes) - offset,
+                           "%02X%s", report[i], i + 1 < length ? " " : "");
+    }
+
+    const char *event = "Unknown";
+    uint8_t mask = 0;
+    if (length >= 2 && report[0] == 0x01) {
+        mask = report[1] & 0x0F;
+        switch (mask) {
+        case 0x00: event = "Release"; break;
+        case 0x01: event = "Play/Pause DOWN"; break;
+        case 0x02: event = "Volume Up DOWN"; break;
+        case 0x04: event = "Volume Down DOWN"; break;
+        case 0x08: event = "Voice Command DOWN"; break;
+        default: event = "Multiple buttons DOWN"; break;
+        }
+    }
+    ESP_LOGI(TAG, "USB HID report [%u]: %s -> %s, volume=%u%%",
+             length, bytes, event, volume);
+    if (mask & 0x06) {
+        synthesizer_app_set_usb_headset_volume(volume);
+    }
+}
 
 /* Headphone detect — updated by CMD_HP_STATUS from Board C */
 bool s_hp_plugged = false;
@@ -275,6 +306,28 @@ static void sound_comm_rx_task(void *pvParameters)
                         }
                         s_board_c_dj_status_generation++;
                     }
+                    if (data_idx >= 29) {
+                        static uint8_t last_mic_streaming = 0xFF;
+                        static uint8_t last_hid_status = 0xFF;
+                        static uint8_t last_report_count = 0xFF;
+                        uint8_t mic_streaming = buf[23];
+                        uint8_t mic_level = buf[24];
+                        uint8_t hid_status = buf[25];
+                        uint8_t report_count = buf[26];
+                        uint8_t button_mask = buf[27];
+                        uint8_t usb_volume = buf[28];
+                        if (mic_streaming != last_mic_streaming ||
+                            hid_status != last_hid_status ||
+                            report_count != last_report_count) {
+                            ESP_LOGI(TAG,
+                                     "USB headset: mic=%u level=%u HID=0x%02X reports=%u mask=0x%02X volume=%u%%",
+                                     mic_streaming, mic_level, hid_status,
+                                     report_count, button_mask, usb_volume);
+                            last_mic_streaming = mic_streaming;
+                            last_hid_status = hid_status;
+                            last_report_count = report_count;
+                        }
+                    }
                 } else if (cmd == CMD_REQ_STATUS && data_idx >= 3) {
                     /* Explicit status response: [CMD_REQ_STATUS, cpu_load, underrun] */
                     s_board_c_cpu_load = buf[1];
@@ -291,6 +344,32 @@ static void sound_comm_rx_task(void *pvParameters)
                 else if (cmd == CMD_HP_STATUS && data_idx >= 2) {
                     s_hp_plugged = (buf[1] != 0);
                     ESP_LOGD(TAG, "HP %s", s_hp_plugged ? "plugged" : "unplugged");
+                }
+                else if (cmd == CMD_USB_HEADSET_REPORT && data_idx >= 4) {
+                    uint8_t report_len = buf[1];
+                    if (report_len <= 64 && data_idx >= report_len + 3) {
+                        log_usb_headset_report(&buf[2], report_len,
+                                               buf[report_len + 2]);
+                    } else {
+                        ESP_LOGW(TAG, "Malformed USB HID report frame");
+                    }
+                }
+                else if (cmd == CMD_DJ_STATUS && data_idx >= 18) {
+                    s_board_c_dj_playing_mask = buf[1];
+                    for (uint8_t deck = 0; deck < 2; deck++) {
+                        uint8_t offset = (uint8_t)(2 + deck * 8);
+                        s_board_c_dj_current[deck] =
+                            (uint32_t)buf[offset] |
+                            ((uint32_t)buf[offset + 1] << 8) |
+                            ((uint32_t)buf[offset + 2] << 16) |
+                            ((uint32_t)buf[offset + 3] << 24);
+                        s_board_c_dj_total[deck] =
+                            (uint32_t)buf[offset + 4] |
+                            ((uint32_t)buf[offset + 5] << 8) |
+                            ((uint32_t)buf[offset + 6] << 16) |
+                            ((uint32_t)buf[offset + 7] << 24);
+                    }
+                    s_board_c_dj_status_generation++;
                 }
                 else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
@@ -522,6 +601,11 @@ void sound_comm_get_dj_progress(uint32_t current_frame[2],
         if (total_frames) total_frames[deck] = s_board_c_dj_total[deck];
     }
     if (generation) *generation = s_board_c_dj_status_generation;
+}
+
+esp_err_t sound_comm_dj_request_status(void)
+{
+    return sound_comm_send_frame_fast(CMD_DJ_STATUS, NULL, 0);
 }
 
 /* ── Chord helpers ───────────────────────────────── */

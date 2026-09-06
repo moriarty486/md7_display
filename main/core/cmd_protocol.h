@@ -24,7 +24,7 @@
 #define CMD_SET_MOTOR_DETENTS  0x14  /* + motor(1) + detents(2, big-endian) */
 #define CMD_READ_BOTH_ANGLES   0x15  /* → m0_hi + m0_lo + m1_hi + m1_lo */
 #define CMD_OCTAVE_SHIFT       0x16  /* Board B→A: + octave(1) [signed int8] */
-#define CMD_MOTOR_STATUS       0x17  /* Board B→A periodic: [m0_hi m0_lo m1_hi m1_lo octave m0_notch m1_notch] */
+#define CMD_MOTOR_STATUS       0x17  /* B→A: angles(4), octave, notches(2), signed velocity cdeg/s(4) */
 #define CMD_CALIBRATE_ZERO      0x18  /* Board A→B: reset zero-point offset */
 #define CMD_SNAP_TO_ZERO        0x19  /* + motor_mask(1): 0x01=M0, 0x02=M1, 0x03=both */
 #define CMD_MANUAL_OVERRIDE     0x1A  /* B→A: + motor(1) — user grabbed knob, auto-positioning stopped */
@@ -80,6 +80,8 @@
 #define CMD_DJ_TRANSPORT       0x56  /* Board A→C: + deck(1)+playing(1) */
 #define CMD_DJ_MIX             0x57  /* Board A→C: + param(1)+value(1), value 0-100 */
 #define CMD_DJ_SCRUB           0x58  /* Board A→C: + deck(1)+signed_delta_cdeg(2) */
+#define CMD_DJ_STATUS          0x59  /* A→C request; C→A active mask + frame progress */
+#define CMD_USB_HEADSET_REPORT 0x5A  /* Board C→A: len(1)+raw HID report+USB volume(1) */
 
 #define DJ_MIX_CROSSFADER      0x00
 #define DJ_MIX_MASTER          0x01

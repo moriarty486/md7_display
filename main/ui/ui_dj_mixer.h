@@ -18,6 +18,7 @@ typedef struct {
 	bool is_loaded[2];
 	bool is_loading[2];
 	bool is_playing[2];
+	bool is_held[2];
 	uint32_t current_frame[2];
 	uint32_t total_frames[2];
 	uint8_t crossfader;

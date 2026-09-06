@@ -194,6 +194,9 @@ void sound_comm_get_dj_progress(uint32_t current_frame[2],
                                 uint32_t total_frames[2],
                                 uint32_t *generation);
 
+/** Request an immediate two-deck progress snapshot. */
+esp_err_t sound_comm_dj_request_status(void);
+
 /**
  * Request Board C to list presets in an SF2 file.
  * Response arrives via CMD_SD_LIST_PRESETS_RESP.

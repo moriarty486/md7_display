@@ -56,6 +56,9 @@ synth_mode_t synthesizer_app_get_mode(void);
 /** Get a human-readable name for a mode. */
 const char *synthesizer_app_mode_name(synth_mode_t mode);
 
+/** Persist an inline USB headset volume change for the active mode. */
+void synthesizer_app_set_usb_headset_volume(uint8_t volume);
+
 #ifdef __cplusplus
 }
 #endif

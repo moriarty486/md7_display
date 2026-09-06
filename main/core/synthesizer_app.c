@@ -171,6 +171,24 @@ static uint8_t nav_mode_volume(synth_mode_t mode, nav_volume_kind_t kind)
     return s_synth_state.mode_spk_vol[mode];
 }
 
+void synthesizer_app_set_usb_headset_volume(uint8_t volume)
+{
+    if (volume > 100) volume = 100;
+    synth_mode_t target_mode = mode_nav_is_active()
+                               ? mode_nav_get_selection()
+                               : s_current_mode;
+    s_synth_state.usb_vol = volume;
+    if (mode_has_volume(target_mode)) {
+        s_synth_state.mode_usb_vol[target_mode] = volume;
+        synth_state_save_hw_settings(&s_synth_state);
+    }
+    if (mode_nav_is_active() && mode_has_volume(target_mode)) {
+        mode_nav_update_volume(volume, NAV_VOLUME_USB);
+    }
+    ESP_LOGI(TAG, "Inline USB volume [%s]: %u%%",
+             synthesizer_app_mode_name(target_mode), volume);
+}
+
 /* Snap M1 once toward vol% and arm the release timer. */
 static void nav_m1_snap(uint8_t vol)
 {

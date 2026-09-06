@@ -89,6 +89,9 @@ esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg);
 /** Float variant — full sub-degree precision (Board B sends centidegrees). */
 esp_err_t motor_comm_get_angle_f(uint8_t motor_idx, float *angle_deg);
 
+/** Latest signed encoder velocity in degrees/second. */
+esp_err_t motor_comm_get_velocity_f(uint8_t motor_idx, float *velocity_deg_s);
+
 /**
  * Read motor torque percentage (stub — returns 0).
  */

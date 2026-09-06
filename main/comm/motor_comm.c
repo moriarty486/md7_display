@@ -45,6 +45,8 @@ static bool   s_octave_updated = false;
 /* ── Motor angle cache (Phase 1.2) ────────────────── */
 static float  s_m0_angle_deg = 0.0f;
 static float  s_m1_angle_deg = 0.0f;
+static float  s_m0_velocity_deg_s = 0.0f;
+static float  s_m1_velocity_deg_s = 0.0f;
 static bool   s_angles_updated = false;
 static uint8_t s_m0_notch = 0;
 static uint8_t s_m1_notch = 0;
@@ -204,6 +206,12 @@ static void motor_comm_rx_task(void *pvParameters)
                     s_m1_angle_deg = (float)a1 / 100.0f;
                     s_m0_notch      = buf[6];
                     s_m1_notch      = buf[7];
+                    if (data_idx >= 12) {
+                        int16_t v0 = (int16_t)(((uint16_t)buf[8] << 8) | buf[9]);
+                        int16_t v1 = (int16_t)(((uint16_t)buf[10] << 8) | buf[11]);
+                        s_m0_velocity_deg_s = (float)v0 / 100.0f;
+                        s_m1_velocity_deg_s = (float)v1 / 100.0f;
+                    }
                     s_angles_updated = true;
                     s_notches_updated = true;
                     if (!s_octave_valid || oct != s_current_octave) {
@@ -365,6 +373,20 @@ esp_err_t motor_comm_get_angle_f(uint8_t motor_idx, float *angle_deg)
     taskENTER_CRITICAL(&s_state_mux);
     if (motor_idx == 0)      *angle_deg = s_m0_angle_deg;
     else if (motor_idx == 1) *angle_deg = s_m1_angle_deg;
+    else {
+        taskEXIT_CRITICAL(&s_state_mux);
+        return ESP_ERR_INVALID_ARG;
+    }
+    taskEXIT_CRITICAL(&s_state_mux);
+    return ESP_OK;
+}
+
+esp_err_t motor_comm_get_velocity_f(uint8_t motor_idx, float *velocity_deg_s)
+{
+    if (!velocity_deg_s) return ESP_ERR_INVALID_ARG;
+    taskENTER_CRITICAL(&s_state_mux);
+    if (motor_idx == 0) *velocity_deg_s = s_m0_velocity_deg_s;
+    else if (motor_idx == 1) *velocity_deg_s = s_m1_velocity_deg_s;
     else {
         taskEXIT_CRITICAL(&s_state_mux);
         return ESP_ERR_INVALID_ARG;

@@ -8,6 +8,7 @@
 #include "ui/ui_dj_mixer.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include <math.h>
 #include <string.h>
 
 static const char *TAG = "DJ_MIXER";
@@ -16,8 +17,15 @@ static const char *TAG = "DJ_MIXER";
 #define DJ_PLATTER_SPEED_CDEG_S 20000
 #define DJ_START_STATUS_GRACE_US 500000
 #define DJ_SCRUB_START_GRACE_US 700000
-#define DJ_SCRUB_DEADBAND_DEG 0.25f
-#define DJ_SCRUB_SEND_INTERVAL_US 25000
+#define DJ_SCRUB_FORWARD_MIN_DEG_S 300.0f
+#define DJ_SCRUB_REWIND_MAX_DEG_S -40.0f
+#define DJ_SCRUB_SEND_INTERVAL_US 50000
+#define DJ_STATUS_INTERVAL_US 100000
+#define DJ_HOLD_ENTER_DEG_S 15.0f
+#define DJ_HOLD_ENTER_US 120000
+#define DJ_HOLD_PROBE_CDEG_S 3000
+#define DJ_HOLD_RELEASE_DEG_S 20.0f
+#define DJ_HOLD_RELEASE_US 80000
 
 static sd_file_info_t s_wav_files[SD_RESP_QUEUE_MAX];
 static uint8_t s_wav_count;
@@ -27,6 +35,9 @@ static char s_loaded_name[DJ_DECKS][SD_FILENAME_MAX];
 static bool s_loaded[DJ_DECKS];
 static bool s_loading[DJ_DECKS];
 static bool s_playing[DJ_DECKS];
+static bool s_hold_paused[DJ_DECKS];
+static int64_t s_hold_candidate_us[DJ_DECKS];
+static int64_t s_release_candidate_us[DJ_DECKS];
 static bool s_browser_active;
 static float s_last_motor_angle[DJ_DECKS];
 static int64_t s_last_angle_us;
@@ -37,6 +48,7 @@ static uint32_t s_play_status_generation[DJ_DECKS];
 static uint32_t s_current_frame[DJ_DECKS];
 static uint32_t s_total_frames[DJ_DECKS];
 static uint32_t s_progress_generation;
+static int64_t s_last_status_request_us;
 static uint8_t s_crossfader = 50;
 static uint8_t s_master = 80;
 static uint8_t s_eq_tilt = 50;
@@ -67,6 +79,7 @@ static void refresh_ui(void)
         .is_loaded = { s_loaded[0], s_loaded[1] },
         .is_loading = { s_loading[0], s_loading[1] },
         .is_playing = { s_playing[0], s_playing[1] },
+        .is_held = { s_hold_paused[0], s_hold_paused[1] },
         .current_frame = { s_current_frame[0], s_current_frame[1] },
         .total_frames = { s_total_frames[0], s_total_frames[1] },
         .crossfader = s_crossfader,
@@ -88,6 +101,10 @@ static const char *browser_row(uint8_t deck, int8_t offset)
 
 static void refresh_browser(void)
 {
+    bool confirmed[DJ_DECKS] = {
+        s_loaded[0] && strcmp(selected_name(0), s_loaded_name[0]) == 0,
+        s_loaded[1] && strcmp(selected_name(1), s_loaded_name[1]) == 0,
+    };
     dj_browser_view_t view = {
         .rows = {
             { browser_row(0, -1), browser_row(0, 0), browser_row(0, 1) },
@@ -95,6 +112,8 @@ static void refresh_browser(void)
         },
         .cursor = { s_cursor[0], s_cursor[1] },
         .file_count = s_wav_count,
+        .loading = { s_loading[0], s_loading[1] },
+        .confirmed = { confirmed[0], confirmed[1] },
     };
     dj_browser_page_update(&view);
     s_ui_dirty = false;
@@ -104,6 +123,9 @@ static void set_deck_playing(uint8_t deck, bool playing)
 {
     if (deck >= DJ_DECKS || !s_loaded[deck]) return;
     s_playing[deck] = playing;
+    s_hold_paused[deck] = false;
+    s_hold_candidate_us[deck] = 0;
+    s_release_candidate_us[deck] = 0;
     sound_comm_dj_transport(deck, playing);
     if (playing) {
         motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
@@ -135,6 +157,8 @@ void dj_mode_enter(void)
     s_loading[1] = false;
     s_playing[0] = false;
     s_playing[1] = false;
+    s_hold_paused[0] = false;
+    s_hold_paused[1] = false;
     s_browser_active = false;
     s_last_angle_us = 0;
     motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
@@ -155,6 +179,7 @@ void dj_mode_exit(void)
         if (s_playing[deck]) sound_comm_dj_transport(deck, false);
         motor_comm_set_velocity(deck, 0);
         s_playing[deck] = false;
+        s_hold_paused[deck] = false;
         s_loading[deck] = false;
     }
     sound_comm_dj_mix(DJ_MIX_EQ_TILT, 50);
@@ -215,6 +240,10 @@ void dj_mode_handle_aux2(void)
     s_browser_active = !s_browser_active;
     if (s_browser_active) {
         for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
+            if (s_hold_paused[deck]) {
+                sound_comm_dj_transport(deck, true);
+                s_hold_paused[deck] = false;
+            }
             motor_comm_set_velocity(deck, 0);
             motor_comm_set_mode(deck, MOTOR_MODE_DETENT);
             motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
@@ -288,6 +317,8 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
     int64_t now_us = esp_timer_get_time();
     float dt = s_last_angle_us > 0 ? (float)(now_us - s_last_angle_us) / 1000000.0f : 0.0f;
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
+        float measured_velocity = 0.0f;
+        motor_comm_get_velocity_f(deck, &measured_velocity);
         float delta = angles[deck] - s_last_motor_angle[deck];
         if (delta > 180.0f) delta -= 360.0f;
         if (delta < -180.0f) delta += 360.0f;
@@ -298,23 +329,58 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
                 s_cursor[deck] = cursor;
                 s_ui_dirty = true;
             }
+        } else if (s_playing[deck] && s_hold_paused[deck] && dt > 0.0f) {
+            if (measured_velocity >= DJ_HOLD_RELEASE_DEG_S) {
+                if (s_release_candidate_us[deck] == 0) {
+                    s_release_candidate_us[deck] = now_us;
+                } else if (now_us - s_release_candidate_us[deck] >=
+                           DJ_HOLD_RELEASE_US) {
+                    s_hold_paused[deck] = false;
+                    s_release_candidate_us[deck] = 0;
+                    sound_comm_dj_transport(deck, true);
+                    motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
+                    s_play_started_us[deck] = now_us;
+                    sound_comm_get_dj_status(NULL, &s_play_status_generation[deck]);
+                    s_ui_dirty = true;
+                }
+            } else {
+                s_release_candidate_us[deck] = 0;
+                if (delta > 0.10f || delta < -0.10f) {
+                    s_scrub_accum_cdeg[deck] += (int32_t)(delta * 100.0f);
+                }
+            }
         } else if (s_playing[deck] && dt > 0.0f &&
                    now_us - s_play_started_us[deck] >= DJ_SCRUB_START_GRACE_US) {
+            if (fabsf(measured_velocity) <= DJ_HOLD_ENTER_DEG_S) {
+                if (s_hold_candidate_us[deck] == 0) {
+                    s_hold_candidate_us[deck] = now_us;
+                } else if (now_us - s_hold_candidate_us[deck] >= DJ_HOLD_ENTER_US) {
+                    s_hold_candidate_us[deck] = 0;
+                    s_hold_paused[deck] = true;
+                    sound_comm_dj_transport(deck, false);
+                    motor_comm_set_velocity(deck, DJ_HOLD_PROBE_CDEG_S);
+                    s_scrub_accum_cdeg[deck] = 0;
+                    s_ui_dirty = true;
+                }
+            } else {
+                s_hold_candidate_us[deck] = 0;
+            }
             float expected = 200.0f * dt;
             float manual_delta = delta - expected;
-            if (manual_delta > DJ_SCRUB_DEADBAND_DEG ||
-                manual_delta < -DJ_SCRUB_DEADBAND_DEG) {
+            if (measured_velocity >= DJ_SCRUB_FORWARD_MIN_DEG_S ||
+                measured_velocity <= DJ_SCRUB_REWIND_MAX_DEG_S) {
                 s_scrub_accum_cdeg[deck] += (int32_t)(manual_delta * 100.0f);
             }
-            if ((now_us - s_last_scrub_send_us[deck]) >= DJ_SCRUB_SEND_INTERVAL_US &&
-                (s_scrub_accum_cdeg[deck] >= 25 || s_scrub_accum_cdeg[deck] <= -25)) {
-                int32_t amount = s_scrub_accum_cdeg[deck];
-                if (amount > INT16_MAX) amount = INT16_MAX;
-                if (amount < INT16_MIN) amount = INT16_MIN;
-                sound_comm_dj_scrub(deck, (int16_t)amount);
-                s_scrub_accum_cdeg[deck] -= amount;
-                s_last_scrub_send_us[deck] = now_us;
-            }
+        }
+        if (s_playing[deck] &&
+            (now_us - s_last_scrub_send_us[deck]) >= DJ_SCRUB_SEND_INTERVAL_US &&
+            (s_scrub_accum_cdeg[deck] >= 25 || s_scrub_accum_cdeg[deck] <= -25)) {
+            int32_t amount = s_scrub_accum_cdeg[deck];
+            if (amount > INT16_MAX) amount = INT16_MAX;
+            if (amount < INT16_MIN) amount = INT16_MIN;
+            sound_comm_dj_scrub(deck, (int16_t)amount);
+            s_scrub_accum_cdeg[deck] -= amount;
+            s_last_scrub_send_us[deck] = now_us;
         }
         s_last_motor_angle[deck] = angles[deck];
     }
@@ -379,6 +445,10 @@ void dj_mode_poll(void)
     }
 
     int64_t now_us = esp_timer_get_time();
+    if (now_us - s_last_status_request_us >= DJ_STATUS_INTERVAL_US) {
+        s_last_status_request_us = now_us;
+        sound_comm_dj_request_status();
+    }
     uint8_t remote_playing = 0;
     uint32_t status_generation = 0;
     sound_comm_get_dj_status(&remote_playing, &status_generation);
@@ -393,6 +463,7 @@ void dj_mode_poll(void)
     }
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
         if (s_playing[deck] &&
+            !s_hold_paused[deck] &&
             now_us - s_play_started_us[deck] >= DJ_START_STATUS_GRACE_US &&
             status_generation != s_play_status_generation[deck] &&
             (remote_playing & (1U << deck)) == 0) {

@@ -84,11 +84,25 @@ void dj_browser_page_update(const dj_browser_view_t *view)
             lv_label_set_text(s_labels[deck][row],
                               view->rows[deck][row] ? view->rows[deck][row] : "--");
         }
-        if (view->file_count > 0) {
+        uint32_t color = deck == 0 ? DJ_A_COLOR : DJ_B_COLOR;
+        if (view->loading[deck]) {
+            lv_label_set_text(s_counts[deck], "LOADING");
+            lv_obj_set_style_text_color(s_counts[deck], lv_color_hex(0xFFCC44), 0);
+            lv_obj_set_style_bg_color(s_rows[deck][1], lv_color_hex(0x332B12), 0);
+        } else if (view->confirmed[deck]) {
+            lv_label_set_text(s_counts[deck], "LOADED");
+            lv_obj_set_style_text_color(s_counts[deck], lv_color_hex((int)color), 0);
+            lv_obj_set_style_bg_color(s_rows[deck][1],
+                                      lv_color_hex(deck == 0 ? 0x12332F : 0x382416), 0);
+        } else if (view->file_count > 0) {
             lv_label_set_text_fmt(s_counts[deck], "%u / %u",
                                   view->cursor[deck] + 1, view->file_count);
+            lv_obj_set_style_text_color(s_counts[deck], lv_color_hex(DJ_MUTED), 0);
+            lv_obj_set_style_bg_color(s_rows[deck][1], lv_color_hex(0x202B31), 0);
         } else {
             lv_label_set_text(s_counts[deck], "0 / 0");
+            lv_obj_set_style_text_color(s_counts[deck], lv_color_hex(DJ_MUTED), 0);
+            lv_obj_set_style_bg_color(s_rows[deck][1], lv_color_hex(0x202B31), 0);
         }
     }
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
