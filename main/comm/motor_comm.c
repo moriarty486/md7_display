@@ -337,6 +337,14 @@ esp_err_t motor_comm_set_velocity(uint8_t motor_idx, int16_t centideg_per_sec)
     return motor_comm_send_frame(CMD_SET_MOTOR_VELOCITY, data, sizeof(data));
 }
 
+/* Board B owns the 33 1/3 RPM platter speed and the velocity loop; this only
+ * signals transport state.  Non-nominal speeds still use set_velocity(). */
+esp_err_t motor_comm_set_dj_spin(uint8_t deck, bool on)
+{
+    uint8_t data[2] = { deck, on ? 1 : 0 };
+    return motor_comm_send_frame(CMD_DJ_SPIN, data, sizeof(data));
+}
+
 esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode)
 {
     uint8_t data[2] = { motor_idx, (uint8_t)mode };

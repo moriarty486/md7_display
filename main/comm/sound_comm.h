@@ -189,6 +189,15 @@ esp_err_t sound_comm_dj_mix(uint8_t param, uint8_t value);
 /** Scrub a deck by signed physical platter centidegrees. */
 esp_err_t sound_comm_dj_scrub(uint8_t deck, int16_t delta_centidegrees);
 
+/** Varispeed a deck to follow the platter: 1000 = 33 1/3 RPM (native),
+ *  negative = play backwards, 0 = stop and hold the file position. */
+esp_err_t sound_comm_dj_rate(uint8_t deck, int16_t rate_permille);
+
+/** Platter travel since the previous message, in centidegrees (signed).
+ *  Board C servos the audio frame position onto the accumulated angle so
+ *  forward and reverse always retrace the same span of the file. */
+esp_err_t sound_comm_dj_pos(uint8_t deck, int32_t delta_centidegrees);
+
 /** Get cached source-frame progress for both decks. */
 void sound_comm_get_dj_progress(uint32_t current_frame[2],
                                 uint32_t total_frames[2],

@@ -14,18 +14,31 @@
 static const char *TAG = "DJ_MIXER";
 
 #define DJ_DECKS 2
-#define DJ_PLATTER_SPEED_CDEG_S 20000
 #define DJ_START_STATUS_GRACE_US 500000
 #define DJ_SCRUB_START_GRACE_US 700000
-#define DJ_SCRUB_FORWARD_MIN_DEG_S 300.0f
-#define DJ_SCRUB_REWIND_MAX_DEG_S -40.0f
-#define DJ_SCRUB_SEND_INTERVAL_US 50000
 #define DJ_STATUS_INTERVAL_US 100000
-#define DJ_HOLD_ENTER_DEG_S 15.0f
-#define DJ_HOLD_ENTER_US 120000
-#define DJ_HOLD_PROBE_CDEG_S 3000
-#define DJ_HOLD_RELEASE_DEG_S 20.0f
-#define DJ_HOLD_RELEASE_US 80000
+/* ── Platter-master transport ────────────────────
+ * The deck's playback rate follows the disc, so the WAV position mirrors the
+ * encoder at all times (Board C reports frames, which is the platter position).
+ *   nominal 200 deg/s (33 1/3 RPM) = rate 1000
+ *   small drag  -> rate < 1000 -> plays slower (pitch down)
+ *   pushed fwd  -> rate > 1000 -> plays faster / fast-forward
+ *   held still  -> speed reads 0 -> rate 0 -> audio stops, position retained
+ *   spun back   -> negative rate -> plays backwards (Board C flips its read
+ *                  window in RAM, so the position walks back with the disc)
+ * There is no hold detection: a disc fighting the motor simply measures as
+ * zero speed, and zero speed is zero playback rate. */
+#define DJ_NOMINAL_DEG_S 200.0f
+#define DJ_RATE_MAX_PERMILLE 2500
+#define DJ_RATE_ZERO_DEG_S 5.0f     /* below this the deck is commanded to stop */
+/* Response time of the platter-speed estimate.  Board B reports its own
+ * shaft velocity (measured and filtered in its 1 kHz control loop) in every
+ * status frame, so this only has to blend what already arrives smooth: ~1
+ * sample of 10 ms updates feels like a direct drive without timestamp
+ * jitter modulating the pitch.  0.0f disables smoothing entirely. */
+#define DJ_VEL_FILTER_TAU_S 0.012f
+#define DJ_RATE_MIN_DELTA_PM 3      /* only resend for a >= 0.3% speed change */
+#define DJ_POS_SEND_INTERVAL_US 50000   /* disc-position servo period */
 
 static sd_file_info_t s_wav_files[SD_RESP_QUEUE_MAX];
 static uint8_t s_wav_count;
@@ -35,14 +48,13 @@ static char s_loaded_name[DJ_DECKS][SD_FILENAME_MAX];
 static bool s_loaded[DJ_DECKS];
 static bool s_loading[DJ_DECKS];
 static bool s_playing[DJ_DECKS];
-static bool s_hold_paused[DJ_DECKS];
-static int64_t s_hold_candidate_us[DJ_DECKS];
-static int64_t s_release_candidate_us[DJ_DECKS];
+static int16_t s_audio_rate_pm[DJ_DECKS];  /* last rate sent; 1000 = nominal, 0 = stopped */
+static float s_platter_deg_s[DJ_DECKS];    /* filtered platter speed */
+static float s_disc_accum_cdeg[DJ_DECKS];  /* platter travel not yet reported */
+static int64_t s_last_pos_send_us[DJ_DECKS];
 static bool s_browser_active;
 static float s_last_motor_angle[DJ_DECKS];
 static int64_t s_last_angle_us;
-static int32_t s_scrub_accum_cdeg[DJ_DECKS];
-static int64_t s_last_scrub_send_us[DJ_DECKS];
 static int64_t s_play_started_us[DJ_DECKS];
 static uint32_t s_play_status_generation[DJ_DECKS];
 static uint32_t s_current_frame[DJ_DECKS];
@@ -79,7 +91,6 @@ static void refresh_ui(void)
         .is_loaded = { s_loaded[0], s_loaded[1] },
         .is_loading = { s_loading[0], s_loading[1] },
         .is_playing = { s_playing[0], s_playing[1] },
-        .is_held = { s_hold_paused[0], s_hold_paused[1] },
         .current_frame = { s_current_frame[0], s_current_frame[1] },
         .total_frames = { s_total_frames[0], s_total_frames[1] },
         .crossfader = s_crossfader,
@@ -123,19 +134,23 @@ static void set_deck_playing(uint8_t deck, bool playing)
 {
     if (deck >= DJ_DECKS || !s_loaded[deck]) return;
     s_playing[deck] = playing;
-    s_hold_paused[deck] = false;
-    s_hold_candidate_us[deck] = 0;
-    s_release_candidate_us[deck] = 0;
+    s_audio_rate_pm[deck] = 0;
     sound_comm_dj_transport(deck, playing);
     if (playing) {
-        motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
+        motor_comm_set_dj_spin(deck, true);
         motor_comm_get_angle_f(deck, &s_last_motor_angle[deck]);
         s_play_started_us[deck] = esp_timer_get_time();
         s_last_angle_us = s_play_started_us[deck];
-        s_scrub_accum_cdeg[deck] = 0;
+        s_disc_accum_cdeg[deck] = 0.0f;
+        s_last_pos_send_us[deck] = 0;
+        /* Start the speed estimate at nominal so the rate command is sane
+         * before the filter has settled. */
+        s_platter_deg_s[deck] = DJ_NOMINAL_DEG_S;
+        sound_comm_dj_rate(deck, 1000);
+        s_audio_rate_pm[deck] = 1000;
         sound_comm_get_dj_status(NULL, &s_play_status_generation[deck]);
     } else {
-        motor_comm_set_velocity(deck, 0);
+        motor_comm_set_dj_spin(deck, false);
         motor_comm_set_mode(deck, s_browser_active ? MOTOR_MODE_DETENT
                                                    : MOTOR_MODE_FREE_SPIN);
         if (s_browser_active) {
@@ -157,8 +172,12 @@ void dj_mode_enter(void)
     s_loading[1] = false;
     s_playing[0] = false;
     s_playing[1] = false;
-    s_hold_paused[0] = false;
-    s_hold_paused[1] = false;
+    for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
+        s_audio_rate_pm[deck] = 0;
+        s_platter_deg_s[deck] = DJ_NOMINAL_DEG_S;
+        s_disc_accum_cdeg[deck] = 0.0f;
+        s_last_pos_send_us[deck] = 0;
+    }
     s_browser_active = false;
     s_last_angle_us = 0;
     motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
@@ -177,9 +196,9 @@ void dj_mode_exit(void)
 {
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
         if (s_playing[deck]) sound_comm_dj_transport(deck, false);
-        motor_comm_set_velocity(deck, 0);
+        motor_comm_set_dj_spin(deck, false);
         s_playing[deck] = false;
-        s_hold_paused[deck] = false;
+        s_audio_rate_pm[deck] = 0;
         s_loading[deck] = false;
     }
     sound_comm_dj_mix(DJ_MIX_EQ_TILT, 50);
@@ -191,13 +210,13 @@ void dj_mode_restore_motors(void)
     if (!s_active) return;
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
         if (s_browser_active) {
-            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_dj_spin(deck, false);
             motor_comm_set_mode(deck, MOTOR_MODE_DETENT);
             motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
         } else if (s_playing[deck]) {
-            motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
+            motor_comm_set_dj_spin(deck, true);
         } else {
-            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_dj_spin(deck, false);
             motor_comm_set_mode(deck, MOTOR_MODE_FREE_SPIN);
         }
     }
@@ -240,11 +259,7 @@ void dj_mode_handle_aux2(void)
     s_browser_active = !s_browser_active;
     if (s_browser_active) {
         for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
-            if (s_hold_paused[deck]) {
-                sound_comm_dj_transport(deck, true);
-                s_hold_paused[deck] = false;
-            }
-            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_dj_spin(deck, false);
             motor_comm_set_mode(deck, MOTOR_MODE_DETENT);
             motor_comm_set_detents(deck, s_wav_count > 0 ? s_wav_count : 1);
         }
@@ -253,10 +268,11 @@ void dj_mode_handle_aux2(void)
     } else {
         for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
             if (s_playing[deck]) {
-                motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
+                motor_comm_set_dj_spin(deck, true);
                 motor_comm_get_angle_f(deck, &s_last_motor_angle[deck]);
                 s_play_started_us[deck] = esp_timer_get_time();
-                s_scrub_accum_cdeg[deck] = 0;
+                s_disc_accum_cdeg[deck] = 0.0f;
+                s_last_pos_send_us[deck] = 0;
             } else {
                 motor_comm_set_mode(deck, MOTOR_MODE_FREE_SPIN);
             }
@@ -317,8 +333,6 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
     int64_t now_us = esp_timer_get_time();
     float dt = s_last_angle_us > 0 ? (float)(now_us - s_last_angle_us) / 1000000.0f : 0.0f;
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
-        float measured_velocity = 0.0f;
-        motor_comm_get_velocity_f(deck, &measured_velocity);
         float delta = angles[deck] - s_last_motor_angle[deck];
         if (delta > 180.0f) delta -= 360.0f;
         if (delta < -180.0f) delta += 360.0f;
@@ -329,58 +343,57 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
                 s_cursor[deck] = cursor;
                 s_ui_dirty = true;
             }
-        } else if (s_playing[deck] && s_hold_paused[deck] && dt > 0.0f) {
-            if (measured_velocity >= DJ_HOLD_RELEASE_DEG_S) {
-                if (s_release_candidate_us[deck] == 0) {
-                    s_release_candidate_us[deck] = now_us;
-                } else if (now_us - s_release_candidate_us[deck] >=
-                           DJ_HOLD_RELEASE_US) {
-                    s_hold_paused[deck] = false;
-                    s_release_candidate_us[deck] = 0;
-                    sound_comm_dj_transport(deck, true);
-                    motor_comm_set_velocity(deck, DJ_PLATTER_SPEED_CDEG_S);
-                    s_play_started_us[deck] = now_us;
-                    sound_comm_get_dj_status(NULL, &s_play_status_generation[deck]);
-                    s_ui_dirty = true;
-                }
-            } else {
-                s_release_candidate_us[deck] = 0;
-                if (delta > 0.10f || delta < -0.10f) {
-                    s_scrub_accum_cdeg[deck] += (int32_t)(delta * 100.0f);
-                }
-            }
         } else if (s_playing[deck] && dt > 0.0f &&
                    now_us - s_play_started_us[deck] >= DJ_SCRUB_START_GRACE_US) {
-            if (fabsf(measured_velocity) <= DJ_HOLD_ENTER_DEG_S) {
-                if (s_hold_candidate_us[deck] == 0) {
-                    s_hold_candidate_us[deck] = now_us;
-                } else if (now_us - s_hold_candidate_us[deck] >= DJ_HOLD_ENTER_US) {
-                    s_hold_candidate_us[deck] = 0;
-                    s_hold_paused[deck] = true;
-                    sound_comm_dj_transport(deck, false);
-                    motor_comm_set_velocity(deck, DJ_HOLD_PROBE_CDEG_S);
-                    s_scrub_accum_cdeg[deck] = 0;
-                    s_ui_dirty = true;
+            /* Platter-master transport.  The playback rate follows the disc,
+             * so the WAV position always mirrors the encoder.  The speed comes
+             * from Board B's shaft-velocity telemetry, not from differencing
+             * the angles here: the angle arrives in 0.01 deg steps on a 5 ms
+             * cadence while this callback polls at ~10 ms, so delta/dt beats
+             * against the sampling window -- the rate wandered +-10% and
+             * averaged ~5% slow, leaving the position servo to drag the
+             * stream forward several times a second. */
+            float inst = 0.0f;
+            if (motor_comm_get_velocity_f(deck, &inst) != ESP_OK) {
+                inst = delta / dt;   /* fallback: angle difference */
+            }
+            float alpha = (DJ_VEL_FILTER_TAU_S > 0.0f)
+                        ? dt / (dt + DJ_VEL_FILTER_TAU_S)
+                        : 1.0f;
+            s_platter_deg_s[deck] += alpha * (inst - s_platter_deg_s[deck]);
+            float v = s_platter_deg_s[deck];
+
+            /* Signed pass-through: the disc's direction is the deck's
+             * direction.  Board C plays the stream backwards for a negative
+             * rate, so back-scrubbing is audible.  Sent as soon as it changes
+             * by >0.3% so holding or releasing the disc is immediate. */
+            long rate = (fabsf(v) < DJ_RATE_ZERO_DEG_S)
+                      ? 0
+                      : lroundf(v / DJ_NOMINAL_DEG_S * 1000.0f);
+            if (rate > DJ_RATE_MAX_PERMILLE) rate = DJ_RATE_MAX_PERMILLE;
+            if (rate < -DJ_RATE_MAX_PERMILLE) rate = -DJ_RATE_MAX_PERMILLE;
+            int16_t target_rate = (int16_t)rate;
+            long change = labs((long)target_rate - (long)s_audio_rate_pm[deck]);
+            if (change >= DJ_RATE_MIN_DELTA_PM) {
+                sound_comm_dj_rate(deck, target_rate);
+                s_audio_rate_pm[deck] = target_rate;
+            }
+
+            /* Position servo: report the platter's travel so Board C can pull
+             * the audio frame position back onto the disc.  The rate above
+             * supplies the pitch; this makes the *span* match, so a forward
+             * turn followed by the same reverse turn retraces the file
+             * instead of drifting (the rate alone loses everything the disc
+             * does below the deadband, and every quantisation step). */
+            s_disc_accum_cdeg[deck] += delta * 100.0f;
+            if ((now_us - s_last_pos_send_us[deck]) >= DJ_POS_SEND_INTERVAL_US) {
+                int32_t travel = (int32_t)lroundf(s_disc_accum_cdeg[deck]);
+                if (travel != 0) {
+                    sound_comm_dj_pos(deck, travel);
+                    s_disc_accum_cdeg[deck] -= (float)travel;
+                    s_last_pos_send_us[deck] = now_us;
                 }
-            } else {
-                s_hold_candidate_us[deck] = 0;
             }
-            float expected = 200.0f * dt;
-            float manual_delta = delta - expected;
-            if (measured_velocity >= DJ_SCRUB_FORWARD_MIN_DEG_S ||
-                measured_velocity <= DJ_SCRUB_REWIND_MAX_DEG_S) {
-                s_scrub_accum_cdeg[deck] += (int32_t)(manual_delta * 100.0f);
-            }
-        }
-        if (s_playing[deck] &&
-            (now_us - s_last_scrub_send_us[deck]) >= DJ_SCRUB_SEND_INTERVAL_US &&
-            (s_scrub_accum_cdeg[deck] >= 25 || s_scrub_accum_cdeg[deck] <= -25)) {
-            int32_t amount = s_scrub_accum_cdeg[deck];
-            if (amount > INT16_MAX) amount = INT16_MAX;
-            if (amount < INT16_MIN) amount = INT16_MIN;
-            sound_comm_dj_scrub(deck, (int16_t)amount);
-            s_scrub_accum_cdeg[deck] -= amount;
-            s_last_scrub_send_us[deck] = now_us;
         }
         s_last_motor_angle[deck] = angles[deck];
     }
@@ -462,13 +475,17 @@ void dj_mode_poll(void)
         s_ui_dirty = true;
     }
     for (uint8_t deck = 0; deck < DJ_DECKS; deck++) {
-        if (s_playing[deck] &&
-            !s_hold_paused[deck] &&
+        /* Only a genuine end-of-file ends the deck.  A rate-0 stop (disc
+         * held, or spun back) also silences the oscillator, so the playing
+         * mask alone would otherwise be mistaken for EOF and kill the spin. */
+        bool at_end = s_total_frames[deck] > 0 &&
+                      s_current_frame[deck] + 1 >= s_total_frames[deck];
+        if (s_playing[deck] && at_end &&
             now_us - s_play_started_us[deck] >= DJ_START_STATUS_GRACE_US &&
             status_generation != s_play_status_generation[deck] &&
             (remote_playing & (1U << deck)) == 0) {
             s_playing[deck] = false;
-            motor_comm_set_velocity(deck, 0);
+            motor_comm_set_dj_spin(deck, false);
             motor_comm_set_mode(deck, s_browser_active ? MOTOR_MODE_DETENT
                                                        : MOTOR_MODE_FREE_SPIN);
             if (s_browser_active) {

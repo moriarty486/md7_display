@@ -67,6 +67,17 @@ esp_err_t motor_comm_set_angle_fast(uint8_t motor_idx, uint16_t centideg);
 esp_err_t motor_comm_set_velocity(uint8_t motor_idx, int16_t centideg_per_sec);
 
 /**
+ * Start/stop the Deck platter spin (33 1/3 RPM).  The nominal speed and the
+ * velocity loop live on Board B; Board A only signals transport state.
+ * Use motor_comm_set_velocity() only for non-nominal speeds (e.g. the
+ * hold probe).
+ *
+ * @param deck  0 or 1
+ * @param on    true = spin at 33 1/3 RPM, false = stop and release
+ */
+esp_err_t motor_comm_set_dj_spin(uint8_t deck, bool on);
+
+/**
  * Set motor operating mode (DETENT, FREE_SPIN, SPRING_RETURN, END_STOP).
  */
 esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode);

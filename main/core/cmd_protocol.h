@@ -32,6 +32,8 @@
 #define CMD_LOOPER_CASCADE_ACK  0x1C  /* B→A: + enable(1) + ok(1) — cascade state confirmed */
 #define CMD_MOTOR_ESTOP         0x1D  /* A→B: immediate latched stop, no payload */
 #define CMD_SET_MOTOR_VELOCITY  0x1E  /* + motor(1) + signed centideg/s hi,lo */
+#define CMD_DJ_SPIN            0x1F  /* A→B: + motor(1) + on(1) — Board B owns the
+                                      * 33 1/3 RPM deck platter spin */
 #define CMD_PING               0xFF  /* heartbeat ping → Board B replies with CMD_PONG */
 #define CMD_PONG               0xFE  /* heartbeat pong → Board B → Board A reply */
 
@@ -81,6 +83,13 @@
 #define CMD_DJ_MIX             0x57  /* Board A→C: + param(1)+value(1), value 0-100 */
 #define CMD_DJ_SCRUB           0x58  /* Board A→C: + deck(1)+signed_delta_cdeg(2) */
 #define CMD_DJ_STATUS          0x59  /* A→C request; C→A active mask + frame progress */
+#define CMD_DJ_RATE            0x5A  /* Board A→C: + deck(1)+signed_rate_permille(2)
+                                      * 1000 = 33 1/3 RPM, negative = reverse,
+                                      * 0 = stop (position retained) */
+#define CMD_DJ_POS             0x5B  /* Board A→C: + deck(1)+signed_delta_cdeg(4,
+                                      * big-endian) — platter travel since the
+                                      * last message; the audio position is
+                                      * servoed onto the accumulated angle */
 #define CMD_USB_HEADSET_REPORT 0x5A  /* Board C→A: len(1)+raw HID report+USB volume(1) */
 
 #define DJ_MIX_CROSSFADER      0x00

@@ -840,6 +840,28 @@ esp_err_t sound_comm_dj_scrub(uint8_t deck, int16_t delta_centidegrees)
     return sound_comm_send_frame_fast(CMD_DJ_SCRUB, data, sizeof(data));
 }
 
+/* 1000 = 33 1/3 RPM (the platter's nominal 200 deg/s).  A negative rate plays
+ * the stream backwards; 0 stops the audio and keeps the file position. */
+esp_err_t sound_comm_dj_rate(uint8_t deck, int16_t rate_permille)
+{
+    if (deck > 1) return ESP_ERR_INVALID_ARG;
+    uint16_t raw = (uint16_t)rate_permille;
+    uint8_t data[3] = { deck, (uint8_t)(raw >> 8), (uint8_t)raw };
+    return sound_comm_send_frame_fast(CMD_DJ_RATE, data, sizeof(data));
+}
+
+esp_err_t sound_comm_dj_pos(uint8_t deck, int32_t delta_centidegrees)
+{
+    if (deck > 1 || delta_centidegrees == 0) return ESP_ERR_INVALID_ARG;
+    uint32_t raw = (uint32_t)delta_centidegrees;
+    uint8_t data[5] = {
+        deck,
+        (uint8_t)(raw >> 24), (uint8_t)(raw >> 16),
+        (uint8_t)(raw >> 8),  (uint8_t)raw,
+    };
+    return sound_comm_send_frame_fast(CMD_DJ_POS, data, sizeof(data));
+}
+
 esp_err_t sound_comm_sd_list_presets(const char *filename)
 {
     size_t fname_len = strlen(filename);

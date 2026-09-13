@@ -141,8 +141,6 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
         if (s_state[deck]) {
             if (view->is_loading[deck]) {
                 lv_label_set_text(s_state[deck], "LOADING");
-            } else if (view->is_held[deck]) {
-                lv_label_set_text(s_state[deck], "HOLD");
             } else if (view->is_playing[deck]) {
                 uint32_t total = view->total_frames[deck];
                 uint32_t percent = total > 0
