@@ -133,7 +133,12 @@ typedef enum {
     PARAM_ARP_MODE        = 0x0A,
     PARAM_ARP_OCTAVES     = 0x0B,
     PARAM_SOUND_C1        = 0x0C,
-    PARAM_SOUND_C2        = 0x0D
+    PARAM_SOUND_C2        = 0x0D,
+    PARAM_VIBRATO         = 0x0E,   /* 0 = off, else vibrato depth */
+    PARAM_ADSR_ATTACK     = 0x0F,
+    PARAM_ADSR_DECAY      = 0x10,
+    PARAM_ADSR_SUSTAIN    = 0x11,
+    PARAM_ADSR_RELEASE    = 0x12
 } param_id_t;
 
 /* ── Semantic aliases for common effect parameters   */

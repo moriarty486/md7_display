@@ -54,8 +54,24 @@ const char *freeplay_get_patch_name(void);
 /** Set the current patch index (sync from SFX browser / NVS). */
 void freeplay_set_patch(uint16_t fx_id);
 
-/** Cycle M1 expression role (AUX3 button). */
-void m1_cycle_role(void);
+/** AUX3 settings menu: step to the next parameter (BEND / MOD / FILT /
+ *  RES / VIB / ATK / DEC / SUS / REL), show the bottom settings strip
+ *  and hand M1 to that parameter.  Global across the disc modes
+ *  (FREE PLAY / STRUM / ARP). */
+void freeplay_menu_next(void);
+
+/** Cycle the disc mode (AUX1 button).
+ *  FREE PLAY = M0 note tracker + M1 expression (original behaviour);
+ *  STRUM = keys fret silently, M1 (20 detents) strums the held notes;
+ *  ARP   = keys fret silently, M1 free-spins to set the arp tempo. */
+void freeplay_cycle_disc_mode(void);
+
+/** Disc mode index (0 = FREE PLAY, 1 = STRUM, 2 = ARP).  Non-zero modes
+ *  silence the keys — the disc plays the held set instead. */
+int freeplay_get_disc_mode(void);
+
+/** Route M1 notch updates (strum triggers in STRUM mode). */
+void freeplay_disc_notches(uint8_t m0_notch, uint8_t m1_notch);
 
 /** Replay active Free Play motor overrides after Board B reconnects. */
 void freeplay_restore_motor_state(void);

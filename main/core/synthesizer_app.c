@@ -42,6 +42,7 @@
 
 /* Per-mode forward declarations (must precede motor_table.h) */
 static void mode_freeplay_angles(float m0, float m1, int8_t oct);
+static void mode_freeplay_notches(uint8_t m0n, uint8_t m1n);
 static void mode_chord_notches(uint8_t m0n, uint8_t m1n);
 static void mode_beat_sampler_notches(uint8_t m0n, uint8_t m1n);
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
@@ -501,7 +502,9 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 
         /* Free Play: send absolute MIDI note so held notes survive octave changes.
          * Other modes rely on bitmask + CMD_SET_OCTAVE for global shift.
-         * During SFX browser: send sound for preview but skip M0 auto-position. */
+         * During SFX browser: send sound for preview but skip M0 auto-position.
+         * STRUM/ARP: keys sound normally AND fill the disc's held set —
+         * the disc strums / arpeggiates the held notes on top. */
         if (s_current_mode == SYNTH_MODE_FREE_PLAY || sfx_mode_is_active())
             sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi_note, velocity);
 
@@ -560,6 +563,7 @@ static void btn_gpio_poll(void) {
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
+        else if (m == SYNTH_MODE_FREE_PLAY) freeplay_cycle_disc_mode();
     }
 
     /* ── AUX3 press edge (was btn_dispatch_task) ── */
@@ -645,6 +649,9 @@ static void fn_key_poll(void) {
                     /* Restore the previous mode's motor table (SFX set
                      * M0 to 360 detents). */
                     apply_motor_table(s_current_mode);
+                    if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+                        freeplay_restore_motor_state();
+                    }
                     /* Hide SFX page, show main page */
                     if (lvgl_port_lock(0)) {
                         if (s_page_objs[PAGE_SFX])
@@ -682,13 +689,13 @@ static void fn_key_poll(void) {
 
     /* ── AUX1 & AUX3: press-edge actions handled by btn_gpio_poll() ── */
 
-    /* ── AUX3: Free Play M1 cycle role ── */
+    /* ── AUX3: Free Play settings menu (global: FREE/STRUM/ARP) ── */
     if (!sfx_mode_is_active() && s_current_mode == SYNTH_MODE_FREE_PLAY && !beat_sampler_is_file_explorer_active()) {
         static bool s_prev_aux3 = false;
         if (s_btn_aux3_pressed != s_prev_aux3) {
             s_prev_aux3 = s_btn_aux3_pressed;
             if (s_btn_aux3_pressed && !mode_nav_is_active()) {
-                m1_cycle_role();
+                freeplay_menu_next();
             }
         }
     }
@@ -1034,6 +1041,10 @@ static void fn_key_state_update(bool pressed) {
 
 static void mode_freeplay_angles(float m0, float m1, int8_t oct) {
     freeplay_update(m0, m1, oct);
+}
+
+static void mode_freeplay_notches(uint8_t m0n, uint8_t m1n) {
+    freeplay_disc_notches(m0n, m1n);
 }
 
 static void mode_chord_notches(uint8_t m0n, uint8_t m1n) {

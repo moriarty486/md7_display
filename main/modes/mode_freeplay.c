@@ -4,8 +4,11 @@
  */
 #include "mode_freeplay.h"
 #include "core/patch_names.h"
+#include "core/cmd_protocol.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
+#include "hw/board_led.h"
+#include "state/synth_state.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_lvgl_port.h"
@@ -15,6 +18,8 @@
 #include <stdio.h>
 
 static const char *TAG = "SYNTH";
+
+extern synth_state_t s_synth_state;   /* shared synth state (octave) */
 
 /* ── UI labels (set by create_ui) ──────────────── */
 lv_obj_t *s_fp_engine_label = NULL;
@@ -34,13 +39,115 @@ int64_t s_m0_cycle_dwell_us = 300000;
 int     s_m0_cycle_idx = 0;
 int64_t s_last_cycle_us = -1;
 
-/* ── M1 expression role state ──────────────────── */
-typedef enum { M1_BEND=0, M1_MOD, M1_FILTER, M1_RES, M1_ROLE_COUNT } m1_role_t;
+/* ── M1 parameter state (AUX3 menu — global in Free Play) ──
+ * Nine parameters share the M1 disc: the four expression roles plus
+ * Vibrato and the ADSR group.  AUX3 steps through them in every disc
+ * mode and the bottom strip shows all nine values at once. */
+typedef enum {
+    M1_BEND = 0, M1_MOD, M1_FILTER, M1_RES,
+    M1_VIB, M1_ATK, M1_DEC, M1_SUS, M1_REL,
+    M1_ROLE_COUNT
+} m1_role_t;
 static m1_role_t s_m1_role = M1_BEND;
-static const char *s_m1_role_names[M1_ROLE_COUNT] = {"BEND","MOD","FILTER","RES"};
+static const char *s_m1_role_names[M1_ROLE_COUNT] = {
+    "BEND", "MOD", "FILT", "RES", "VIB", "ATK", "DEC", "SUS", "REL"
+};
 static int16_t s_m1_value = 0;
+/* Last value per parameter — the strip displays all of them. */
+static int16_t s_pval[M1_ROLE_COUNT] = { 0, 0, 127, 64, 0, 0, 0, 127, 0 };
+static bool    s_m1_just_selected;    /* a selected param waits for a turn */
+static int16_t s_m1_sel_val = INT16_MIN;
 #define M1_BEND_TRAVEL_DEG          90.0f
 #define M1_BEND_CENTER_DEADBAND_DEG 1.5f
+
+/* ── AUX3 settings menu (global across the disc modes) ── */
+#define FP_MENU_HOLD_US  8000000      /* strip stays up this long after AUX3 */
+static int64_t s_fp_menu_until_us;
+static lv_obj_t *s_fp_set_strip = NULL;
+static lv_obj_t *s_fp_set_cell[M1_ROLE_COUNT];
+static lv_obj_t *s_fp_set_val[M1_ROLE_COUNT];
+
+/* ── Disc modes (AUX1 cycles) ─────────────────────────────
+ * FREE PLAY : M0 = note tracker + octave knob, M1 = expression disc
+ *             (the original behaviour, unchanged)
+ * STRUM     : M0 = octave knob.  M1 becomes a 20-detent strummer —
+ *             the keys only *fret* (silent) and every detent the
+ *             disc is dragged across plays the held notes once as a
+ *             guitar-style rolled strum (forward = down-stroke,
+ *             backward = up-stroke; velocity from the drag speed).
+ * ARP        : M0 = octave knob.  M1 free-spins as a tempo wheel.
+ *             Keys sound normally; the arp joins in ~150 ms after
+ *             your last press (so it never doubles what you are
+ *             playing) and cycles the held notes as 8th notes at the
+ *             selected BPM (40-240).  Adding notes never restarts or
+ *             re-fires the cycle — the new note joins it.  Releasing
+ *             all keys stops it.
+ * A future mode = one more enum + name/colour + a branch in
+ * freeplay_apply_disc_mode(). */
+typedef enum {
+    FP_DISC_FREE = 0,
+    FP_DISC_STRUM,
+    FP_DISC_ARP,
+    FP_DISC_MODE_COUNT
+} fp_disc_mode_t;
+
+static const char    *s_disc_mode_names[FP_DISC_MODE_COUNT]  = { "FREE PLAY", "STRUM", "ARP" };
+static const uint32_t s_disc_mode_colors[FP_DISC_MODE_COUNT] = { 0x55CCFF, 0xFF8844, 0xAA66FF };
+
+static fp_disc_mode_t s_disc_mode = FP_DISC_FREE;
+
+/* Strum tuning */
+#define FP_STRUM_DETENTS        20       /* clicks per revolution */
+#define FP_STRUM_MAX_NOTES       6       /* guitar-like cap per strum */
+#define FP_STRUM_STAGGER_US  15000       /* spacing between rolled notes */
+#define FP_STRUM_MIN_GAP_US  60000       /* fastest repeat strum */
+#define FP_STRUM_VEL_MIN         40
+#define FP_STRUM_VEL_MAX        120
+#define FP_STRUM_VEL_FULL_DEG_S 500.0f   /* drag speed → max velocity */
+
+/* Arpeggiator tuning */
+#define FP_ARP_BPM_MIN         40.0f
+#define FP_ARP_BPM_MAX        240.0f
+#define FP_ARP_STEPS_PER_BEAT   2.0f     /* 8th notes */
+#define FP_ARP_BPM_PER_DEG    (1.0f / 6.0f)  /* clockwise: 1 BPM per 6° */
+#define FP_ARP_JOG_DEADBAND    0.05f     /* per ~10 ms sample */
+#define FP_ARP_VEL              95
+#define FP_ARP_PRESS_MUTE_US  150000     /* a fresh press owns the sound */
+
+static lv_obj_t *s_fp_disc_chip  = NULL;
+static lv_obj_t *s_fp_disc_label = NULL;
+
+/* STRUM state */
+static int16_t s_strum_last_notch = -1;
+static int64_t s_strum_last_us;
+static uint8_t s_strum_queue[FP_STRUM_MAX_NOTES];
+static uint8_t s_strum_q_head, s_strum_q_len;
+static int64_t s_strum_next_us;
+static uint8_t s_strum_vel;
+static int     s_strum_ui_held = -1;
+
+/* ARP state */
+static float   s_arp_bpm = 120.0f;
+static bool    s_arp_prev_valid;
+static float   s_arp_prev_deg;
+static bool    s_arp_running;
+static int64_t s_arp_next_us;
+static int     s_arp_idx;
+static uint8_t s_arp_off_note;      /* 0 = none pending */
+static int64_t s_arp_off_us;
+static int     s_arp_ui_bpm = -999;
+static int64_t s_arp_suppress_until_us;   /* fresh presses own the sound */
+static bool    s_arp_owned;               /* held sustains handed to the arp */
+
+/* Forward declarations (used before their definitions below) */
+static void freeplay_ui_refresh_disc_mode(void);
+static void fp_mode_chip_update(void);
+static void fp_disc_reset(void);
+static void freeplay_apply_disc_mode(void);
+static void fp_settings_strip_show(bool on);
+static void fp_settings_strip_sync(void);
+static void fp_apply_m1_for_disc_mode(void);
+static void fp_apply_param_role(void);
 
 /* ── Vibrant UI objects ────────────────────────── */
 static lv_obj_t *s_fp_ui_root      = NULL;   /* hidden outside Free Play */
@@ -55,9 +162,11 @@ static lv_obj_t *s_fp_val_txt      = NULL;   /* M1 value text */
 static int8_t    s_fp_last_octave  = -99;
 static uint32_t  s_fp_accent_color = 0x00FFCC;
 
-/* Per-role vibrant colours: BEND amber, MOD magenta, FILTER cyan, RES purple */
+/* Per-parameter vibrant colours (BEND amber, MOD magenta, FILT cyan,
+ * RES purple, VIB teal, ADSR warm / blue / violet) */
 static const uint32_t s_fp_role_colors[M1_ROLE_COUNT] = {
-    0xFFAA00, 0xFF55CC, 0x55CCFF, 0xAA88FF
+    0xFFAA00, 0xFF55CC, 0x55CCFF, 0xAA88FF,
+    0x33FFCC, 0xFFCC33, 0xFF8833, 0x33CCFF, 0x9966FF
 };
 /* Patch accent palette — cycles with the patch number */
 static const uint32_t s_fp_patch_accents[6] = {
@@ -87,6 +196,7 @@ static uint16_t key_octave_to_centideg(uint8_t note, int8_t octave)
 
 static void m0_update_position(uint8_t note, int8_t octave)
 {
+    if (s_disc_mode != FP_DISC_FREE) return;   /* M0 is the octave knob now */
     if (s_m0_manual_override) return;
     uint16_t cd = key_octave_to_centideg(note, octave);
     motor_comm_set_angle_fast(0, cd);
@@ -94,6 +204,7 @@ static void m0_update_position(uint8_t note, int8_t octave)
 
 static void m0_update_cycling(void)
 {
+    if (s_disc_mode != FP_DISC_FREE) return;
     if (s_m0_manual_override || s_held_note_count == 0) return;
     extern int8_t s_key_octave[12];       /* per-key press-time octave */
     extern int8_t s_btn_c_high_octave;     /* C_HIGH press-time octave */
@@ -216,6 +327,20 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_scrollbar_mode(s_fp_ui_root, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
 
+    /* Disc-mode chip — left of the patch chip (AUX1 cycles it) */
+    s_fp_disc_chip = fp_make_rect(s_fp_ui_root, 6, 0, 98, 20, 0x141B2A,
+                                  s_disc_mode_colors[s_disc_mode]);
+    s_fp_disc_label = lv_label_create(s_fp_disc_chip);
+    lv_label_set_text(s_fp_disc_label, s_disc_mode_names[s_disc_mode]);
+    lv_obj_set_style_text_color(s_fp_disc_label,
+                                lv_color_hex((int)s_disc_mode_colors[s_disc_mode]), 0);
+    lv_obj_set_style_text_font(s_fp_disc_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_fp_disc_label, 98);   /* full chip width → centred */
+    lv_label_set_long_mode(s_fp_disc_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(s_fp_disc_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_all(s_fp_disc_label, 0, 0);
+    lv_obj_center(s_fp_disc_label);
+
     /* OCT caption + 5-segment octave meter */
     s_fp_oct_cap = lv_label_create(s_fp_ui_root);
     lv_label_set_text(s_fp_oct_cap, "OCT");
@@ -265,6 +390,40 @@ void freeplay_ui_create(lv_obj_t *parent)
                                             never resize the label */
     lv_obj_set_style_text_align(s_fp_val_txt, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(s_fp_val_txt);
+
+    /* ── Global settings strip (AUX3) — all nine parameters at once ── */
+    s_fp_set_strip = lv_obj_create(s_fp_ui_root);
+    lv_obj_set_size(s_fp_set_strip, 424, 32);
+    lv_obj_set_pos(s_fp_set_strip, 2, 106);
+    lv_obj_set_style_bg_opa(s_fp_set_strip, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_fp_set_strip, 0, 0);
+    lv_obj_set_style_pad_all(s_fp_set_strip, 0, 0);
+    lv_obj_clear_flag(s_fp_set_strip, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(s_fp_set_strip, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_fp_set_strip, LV_OBJ_FLAG_HIDDEN);
+
+    for (int i = 0; i < M1_ROLE_COUNT; i++) {
+        s_fp_set_cell[i] = fp_make_rect(s_fp_set_strip, (lv_coord_t)(i * 47),
+                                        0, 46, 30, 0x101720, 0x2A3448);
+
+        lv_obj_t *nm = lv_label_create(s_fp_set_cell[i]);
+        lv_label_set_text(nm, s_m1_role_names[i]);
+        lv_obj_set_style_text_color(nm, lv_color_hex(0x7A7F8C), 0);
+        lv_obj_set_style_text_font(nm, &lv_font_montserrat_14, 0);
+        lv_obj_set_width(nm, 46);
+        lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_pad_all(nm, 0, 0);
+        lv_obj_set_pos(nm, 0, 0);
+
+        s_fp_set_val[i] = lv_label_create(s_fp_set_cell[i]);
+        lv_label_set_text(s_fp_set_val[i], "0");
+        lv_obj_set_style_text_color(s_fp_set_val[i], lv_color_hex(0x7A7F8C), 0);
+        lv_obj_set_style_text_font(s_fp_set_val[i], &lv_font_montserrat_14, 0);
+        lv_obj_set_width(s_fp_set_val[i], 46);
+        lv_obj_set_style_text_align(s_fp_set_val[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_pad_all(s_fp_set_val[i], 0, 0);
+        lv_obj_set_pos(s_fp_set_val[i], 0, 14);
+    }
 }
 
 void freeplay_ui_enter(void)
@@ -281,12 +440,18 @@ void freeplay_ui_enter(void)
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
     }
-    freeplay_ui_refresh_role();
+    /* The AUX3 menu always starts closed on entry. */
+    s_fp_menu_until_us = 0;
+    fp_settings_strip_show(false);
+    freeplay_ui_refresh_disc_mode();
+    fp_settings_strip_sync();
+    freeplay_restore_motor_state();
 }
 
 void freeplay_ui_exit(void)
 {
     if (!s_fp_ui_root) return;
+    fp_disc_reset();
     if (lvgl_port_lock(0)) {
         lv_obj_add_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
@@ -321,26 +486,478 @@ void freeplay_patch_prev(void) {
     s_last_sound_fx = -1;
 }
 
-void m1_cycle_role(void)
+void freeplay_menu_next(void)
 {
+    /* Leaving BEND: put the global bend back to centre. */
     if (s_m1_role == M1_BEND) {
         sound_comm_pitch_bend(8192);
+        s_pval[M1_BEND] = 0;
     }
     s_m1_role = (m1_role_t)(((int)s_m1_role + 1) % M1_ROLE_COUNT);
+    s_m1_value = 0;
+    s_m1_just_selected = true;
+    s_m1_sel_val = INT16_MIN;
+    s_fp_menu_until_us = esp_timer_get_time() + FP_MENU_HOLD_US;
+    fp_apply_param_role();
+    freeplay_ui_refresh_role();
+    fp_settings_strip_show(true);
+    fp_settings_strip_sync();
+    ESP_LOGI(TAG, "AUX3 menu → %s", s_m1_role_names[s_m1_role]);
+}
+
+/* ── AUX3 settings menu helpers ────────────────── */
+
+static bool fp_menu_active(void)
+{
+    return s_fp_menu_until_us != 0 && esp_timer_get_time() < s_fp_menu_until_us;
+}
+
+/* Hand M1 to the current parameter (spring for the two momentary
+ * expression roles, free spin for everything else). */
+static void fp_apply_param_role(void)
+{
     motor_mode_t foc = (s_m1_role <= M1_MOD) ? MOTOR_MODE_SPRING_RETURN
                                               : MOTOR_MODE_FREE_SPIN;
     motor_comm_set_mode(1, foc);
-    s_m1_value = 0;
-    freeplay_ui_refresh_role();
-    ESP_LOGI(TAG, "M1 role → %s (FOC=%s)", s_m1_role_names[s_m1_role],
-             (foc == MOTOR_MODE_SPRING_RETURN) ? "spring" : "free");
+}
+
+/* Give M1 back to the active disc mode (STRUM strummer / ARP tempo). */
+static void fp_apply_m1_for_disc_mode(void)
+{
+    if (s_disc_mode == FP_DISC_STRUM) {
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(1, FP_STRUM_DETENTS);
+        s_strum_last_notch = -1;              /* re-seed notch delta */
+    } else if (s_disc_mode == FP_DISC_ARP) {
+        motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+        s_arp_prev_valid = false;
+    } else {
+        fp_apply_param_role();
+    }
+}
+
+static void fp_settings_strip_show(bool on)
+{
+    if (!s_fp_set_strip) return;
+    if (lvgl_port_lock(0)) {
+        if (on) lv_obj_remove_flag(s_fp_set_strip, LV_OBJ_FLAG_HIDDEN);
+        else    lv_obj_add_flag(s_fp_set_strip, LV_OBJ_FLAG_HIDDEN);
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        lvgl_port_unlock();
+    }
+}
+
+static void fp_settings_strip_sync(void)
+{
+    if (!s_fp_set_strip) return;
+    if (lvgl_port_lock(0)) {
+        for (int i = 0; i < M1_ROLE_COUNT; i++) {
+            bool act = (i == (int)s_m1_role);
+            if (s_fp_set_cell[i]) {
+                lv_obj_set_style_border_color(s_fp_set_cell[i],
+                    lv_color_hex(act ? (int)s_fp_role_colors[i] : 0x2A3448), 0);
+            }
+            if (s_fp_set_val[i]) {
+                if (i == M1_BEND) {
+                    lv_label_set_text_fmt(s_fp_set_val[i], "%+d", (int)s_pval[i]);
+                } else {
+                    lv_label_set_text_fmt(s_fp_set_val[i], "%d", (int)s_pval[i]);
+                }
+                lv_obj_set_style_text_color(s_fp_set_val[i],
+                    lv_color_hex(act ? (int)s_fp_role_colors[i] : 0x7A7F8C), 0);
+            }
+        }
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        lvgl_port_unlock();
+    }
+}
+
+/* ── Disc-mode shared helpers ──────────────────── */
+
+/* Collect the held keys as ascending MIDI notes (press-time octave):
+ * the "fretted" set both disc modes play. */
+static int fp_collect_held(uint8_t *out, int max)
+{
+    extern int8_t s_key_octave[12];       /* per-key press-time octave */
+    extern int8_t s_btn_c_high_octave;    /* C_HIGH press-time octave */
+    uint8_t buf[12];
+    int n = 0;
+    for (int i = 0; i < 12; i++) {
+        uint8_t raw = s_held_midi_notes[i];
+        if (raw == 0) continue;
+        int note;
+        int8_t oct;
+        if (raw == 13) {
+            note = 72;
+            oct = s_btn_c_high_octave;
+        } else {
+            note = 59 + (int)raw;
+            oct = s_key_octave[raw - 1];
+        }
+        if (oct == -99) continue;         /* released between polls */
+        int midi = note + (int)oct * 12;
+        if (midi < 0) midi = 0;
+        if (midi > 127) midi = 127;
+        buf[n++] = (uint8_t)midi;
+    }
+    for (int i = 1; i < n; i++) {         /* insertion sort, ascending */
+        uint8_t v = buf[i];
+        int j = i - 1;
+        while (j >= 0 && buf[j] > v) { buf[j + 1] = buf[j]; j--; }
+        buf[j + 1] = v;
+    }
+    if (n > max) n = max;                 /* cap keeps the lowest notes */
+    for (int i = 0; i < n; i++) out[i] = buf[i];
+    return n;
+}
+
+/* Is this MIDI note still in the held ("fretted") set? */
+static bool fp_note_is_held(uint8_t midi)
+{
+    extern int8_t s_key_octave[12];
+    extern int8_t s_btn_c_high_octave;
+    for (int i = 0; i < 12; i++) {
+        uint8_t raw = s_held_midi_notes[i];
+        if (raw == 0) continue;
+        int note;
+        int8_t oct;
+        if (raw == 13) {
+            note = 72;
+            oct = s_btn_c_high_octave;
+        } else {
+            note = 59 + (int)raw;
+            oct = s_key_octave[raw - 1];
+        }
+        if (oct == -99) continue;
+        if (note + (int)oct * 12 == (int)midi) return true;
+    }
+    return false;
+}
+
+/* ── STRUM engine ──────────────────────────────── */
+
+static void fp_strum_reset(void)
+{
+    s_strum_q_head = 0;
+    s_strum_q_len  = 0;
+}
+
+/* One strum = the held notes rolled once (15 ms apart).  Each note is
+ * stopped then re-struck (the chord-mode retrigger idiom), so a strum
+ * is a fresh attack and voices can never stack.  The keys still sound
+ * on their own presses — a strum adds the rolled articulation. */
+static void fp_strum_trigger(bool ascending, uint8_t vel)
+{
+    fp_strum_reset();                 /* abort a roll still in flight */
+    uint8_t set[FP_STRUM_MAX_NOTES];
+    int n = fp_collect_held(set, FP_STRUM_MAX_NOTES);
+    if (n <= 0) return;
+    s_strum_vel = vel;
+    for (int i = 0; i < n; i++) {
+        uint8_t note = set[ascending ? i : (n - 1 - i)];
+        sound_comm_send_note(CMD_NOTE_OFF, note, 0);
+        s_strum_queue[i] = note;
+    }
+    s_strum_q_head  = 0;
+    s_strum_q_len   = (uint8_t)n;
+    s_strum_next_us = esp_timer_get_time();   /* first note fires now */
+    ESP_LOGI(TAG, "Strum %s: %d notes vel %u",
+             ascending ? "down" : "up", n, vel);
+}
+
+/* ── ARP engine ────────────────────────────────── */
+
+static void fp_arp_stop(void)
+{
+    /* After the takeover cut no key voice is sustaining the arp notes,
+     * so stopping must cut the pending one or it would hang. */
+    if (s_arp_off_note) {
+        sound_comm_send_note(CMD_NOTE_OFF, s_arp_off_note, 0);
+        s_arp_off_note = 0;
+    }
+    s_arp_running = false;
+    s_arp_idx     = 0;
+    s_arp_owned   = false;
+}
+
+/* Reset disc-mode sequencer state (mode change/exit) — deliberately
+ * does NOT cut held-key notes: sounds hold where they are until the
+ * keys or the patch release them. */
+static void fp_disc_reset(void)
+{
+    fp_strum_reset();
+    fp_arp_stop();
+    s_strum_last_notch = -1;                  /* re-seed on next entry */
+}
+
+/* Right-hand chip readout while a disc mode owns M1. */
+static void fp_mode_chip_update(void)
+{
+    if (s_disc_mode == FP_DISC_FREE || !s_fp_pitch_label) return;
+    char buf[24];
+    if (s_disc_mode == FP_DISC_STRUM) {
+        snprintf(buf, sizeof(buf), "%d HELD", s_held_note_count);
+    } else {
+        snprintf(buf, sizeof(buf), "BPM %d", (int)lroundf(s_arp_bpm));
+    }
+    uint32_t col = s_disc_mode_colors[s_disc_mode];
+    if (lvgl_port_lock(0)) {
+        lv_label_set_text(s_fp_pitch_label, buf);
+        lv_obj_set_style_text_color(s_fp_pitch_label, lv_color_hex((int)col), 0);
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        lvgl_port_unlock();
+    }
+}
+
+/* ── Disc engine tick (runs from freeplay_update, ~100 Hz) ── */
+static void fp_disc_tick(float m0_deg, float m1_deg)
+{
+    (void)m0_deg;
+    int64_t now = esp_timer_get_time();
+
+    if (s_disc_mode == FP_DISC_STRUM) {
+        /* Roll the queued strum, one note every 15 ms.  A note whose key
+         * was released mid-roll is skipped (its off already left). */
+        while (s_strum_q_len > 0 && now >= s_strum_next_us) {
+            uint8_t n = s_strum_queue[s_strum_q_head++];
+            s_strum_q_len--;
+            if (fp_note_is_held(n)) {
+                sound_comm_send_note(CMD_NOTE_ON, n, s_strum_vel);
+            }
+            s_strum_next_us += FP_STRUM_STAGGER_US;
+            if (s_strum_next_us < now) s_strum_next_us = now + FP_STRUM_STAGGER_US;
+        }
+        if (s_strum_q_len == 0) s_strum_q_head = 0;
+        /* All keys up: drop any roll still in flight (the key releases
+         * already sent the note-offs). */
+        if (s_held_note_count == 0) fp_strum_reset();
+        if (s_held_note_count != s_strum_ui_held) {
+            s_strum_ui_held = s_held_note_count;
+            if (!fp_menu_active()) fp_mode_chip_update();
+        }
+    } else if (s_disc_mode == FP_DISC_ARP) {
+        /* M1 free-spins: clockwise = BPM up, counter-clockwise = down.
+         * While the AUX3 menu holds M1, only track the angle. */
+        if (fp_menu_active()) {
+            s_arp_prev_valid = true;
+            s_arp_prev_deg = m1_deg;
+        } else {
+        if (!s_arp_prev_valid) {
+            s_arp_prev_valid = true;
+            s_arp_prev_deg = m1_deg;
+        }
+        float d = m1_deg - s_arp_prev_deg;
+        if (d > 180.0f) d -= 360.0f;
+        if (d < -180.0f) d += 360.0f;
+        s_arp_prev_deg = m1_deg;
+        if (fabsf(d) >= FP_ARP_JOG_DEADBAND) {
+            s_arp_bpm += d * FP_ARP_BPM_PER_DEG;
+            if (s_arp_bpm < FP_ARP_BPM_MIN) s_arp_bpm = FP_ARP_BPM_MIN;
+            if (s_arp_bpm > FP_ARP_BPM_MAX) s_arp_bpm = FP_ARP_BPM_MAX;
+            int shown = (int)lroundf(s_arp_bpm);
+            if (shown != s_arp_ui_bpm) {
+                s_arp_ui_bpm = shown;
+                fp_mode_chip_update();
+            }
+        }
+        }
+
+        /* Gate-off the arp note when its time is up. */
+        if (s_arp_off_note && now >= s_arp_off_us) {
+            sound_comm_send_note(CMD_NOTE_OFF, s_arp_off_note, 0);
+            s_arp_off_note = 0;
+        }
+
+        if (s_held_note_count > 0) {
+            if (now >= s_arp_suppress_until_us) {
+                if (!s_arp_running) {
+                    s_arp_running = true;
+                    s_arp_next_us = now;
+                    if (!s_arp_owned) {
+                        /* First takeover of this held chord: cut the key
+                         * sustains so the arp is the only voice.  Adding
+                         * notes later never re-cuts or restarts — the
+                         * cycle just carries on from where it was. */
+                        uint8_t held[FP_STRUM_MAX_NOTES];
+                        int nh = fp_collect_held(held, FP_STRUM_MAX_NOTES);
+                        for (int i = 0; i < nh; i++) {
+                            sound_comm_send_note(CMD_NOTE_OFF, held[i], 0);
+                        }
+                        s_arp_owned = true;
+                        s_arp_idx   = 0;
+                    }
+                }
+                if (now >= s_arp_next_us) {
+                    uint8_t set[FP_STRUM_MAX_NOTES];
+                    int n = fp_collect_held(set, FP_STRUM_MAX_NOTES);
+                    if (n > 0) {
+                        if (s_arp_idx >= n) s_arp_idx = 0;
+                        uint8_t note = set[s_arp_idx];
+                        s_arp_idx = (s_arp_idx + 1) % n;
+                        if (s_arp_off_note) {
+                            /* Restrike idiom: stop the previous step's
+                             * note before the next attack. */
+                            sound_comm_send_note(CMD_NOTE_OFF, s_arp_off_note, 0);
+                            s_arp_off_note = 0;
+                        }
+                        sound_comm_send_note(CMD_NOTE_OFF, note, 0);
+                        sound_comm_send_note(CMD_NOTE_ON, note, FP_ARP_VEL);
+                        s_arp_off_note = note;
+                        int64_t iv = (int64_t)(60000000.0f /
+                                               (s_arp_bpm * FP_ARP_STEPS_PER_BEAT));
+                        if (iv < 30000) iv = 30000;
+                        int64_t gate = iv * 4 / 5;
+                        if (gate < 40000) gate = 40000;
+                        s_arp_off_us  = now + gate;
+                        s_arp_next_us = now + iv;
+                    } else {
+                        s_arp_next_us = now + 100000;   /* empties later */
+                    }
+                }
+            }
+            /* else: a fresh press owns the sound — the arp waits, then
+             * resumes its cycle where it left off (no restart, no
+             * re-firing of notes that already played). */
+        } else if (s_arp_running || s_arp_off_note) {
+            fp_arp_stop();                        /* all keys up = stop */
+        }
+    }
+}
+
+static void freeplay_ui_refresh_disc_mode(void)
+{
+    if (!s_fp_disc_chip) return;
+    uint32_t col = s_disc_mode_colors[s_disc_mode];
+    if (lvgl_port_lock(0)) {
+        if (s_fp_disc_label) {
+            lv_label_set_text(s_fp_disc_label, s_disc_mode_names[s_disc_mode]);
+            lv_obj_set_style_text_color(s_fp_disc_label, lv_color_hex((int)col), 0);
+        }
+        lv_obj_set_style_border_color(s_fp_disc_chip, lv_color_hex((int)col), 0);
+        if (s_disc_mode != FP_DISC_FREE && s_fp_role_chip) {
+            lv_obj_set_style_border_color(s_fp_role_chip, lv_color_hex((int)col), 0);
+        }
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        lvgl_port_unlock();
+    }
+    if (s_disc_mode == FP_DISC_FREE) {
+        freeplay_ui_refresh_role();       /* chip back to the M1 role name */
+    } else {
+        fp_mode_chip_update();            /* "n HELD" / "BPM nnn" readout */
+    }
+}
+
+static void freeplay_apply_disc_mode(void)
+{
+    /* Reset sequencer state but hold every sounding note where it is —
+     * disc-mode switches never cut notes (the keys own them now). */
+    fp_disc_reset();
+
+    /* The AUX3 settings menu closes with the old mode. */
+    s_fp_menu_until_us = 0;
+    fp_settings_strip_show(false);
+
+    /* M0 is the octave knob in every disc mode — re-sending the detent
+     * mode also releases any leftover position hold from the tracker. */
+    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(0, 5);
+
+    if (s_disc_mode == FP_DISC_STRUM) {
+        /* M1 = the 20-detent strummer: every click the disc is dragged
+         * across plays the held keys once (rolled). */
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(1, FP_STRUM_DETENTS);
+        s_strum_last_notch = -1;              /* re-seed notch delta */
+        s_strum_last_us    = 0;
+        s_strum_ui_held    = -1;
+        ESP_LOGI(TAG, "Disc mode → STRUM (M0 octave, M1 %d-detent strummer)",
+                 FP_STRUM_DETENTS);
+    } else if (s_disc_mode == FP_DISC_ARP) {
+        /* M1 free-spins as a tempo wheel for the arpeggiator. */
+        if (s_m1_role == M1_BEND) {
+            sound_comm_pitch_bend(8192);      /* drop any leftover bend */
+        }
+        motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+        s_arp_prev_valid = false;
+        s_arp_ui_bpm     = -999;
+        fp_arp_stop();
+        ESP_LOGI(TAG, "Disc mode → ARP (M0 octave, M1 tempo wheel, bpm=%d)",
+                 (int)lroundf(s_arp_bpm));
+    } else {
+        /* M1 returns to the active settings parameter. */
+        fp_apply_param_role();
+        ESP_LOGI(TAG, "Disc mode → FREE PLAY");
+    }
+}
+
+void freeplay_cycle_disc_mode(void)
+{
+    s_disc_mode = (fp_disc_mode_t)(((int)s_disc_mode + 1) % FP_DISC_MODE_COUNT);
+    freeplay_apply_disc_mode();
+    freeplay_ui_refresh_disc_mode();
+}
+
+int freeplay_get_disc_mode(void)
+{
+    return (int)s_disc_mode;
+}
+
+void freeplay_disc_notches(uint8_t m0_notch, uint8_t m1_notch)
+{
+    (void)m0_notch;
+    if (s_disc_mode != FP_DISC_STRUM) return;
+    if (fp_menu_active()) return;         /* M1 is the settings knob right now */
+
+    int16_t m1 = (int16_t)m1_notch;
+    if (s_strum_last_notch < 0) {         /* first report after entry */
+        s_strum_last_notch = m1;
+        return;
+    }
+    int d = ((int)m1 - (int)s_strum_last_notch + FP_STRUM_DETENTS) %
+            FP_STRUM_DETENTS;
+    if (d == 0) return;
+    bool ascending = (d * 2 <= FP_STRUM_DETENTS);   /* shortest direction */
+    s_strum_last_notch = m1;
+
+    int64_t now = esp_timer_get_time();
+    if (now - s_strum_last_us < FP_STRUM_MIN_GAP_US) return;
+    s_strum_last_us = now;
+
+    /* Strum velocity from how hard the disc is being dragged. */
+    float v = 0.0f;
+    motor_comm_get_velocity_f(1, &v);
+    int vel = FP_STRUM_VEL_MIN +
+              (int)(fabsf(v) * (FP_STRUM_VEL_MAX - FP_STRUM_VEL_MIN) /
+                    FP_STRUM_VEL_FULL_DEG_S);
+    if (vel > FP_STRUM_VEL_MAX) vel = FP_STRUM_VEL_MAX;
+
+    fp_strum_trigger(ascending, (uint8_t)vel);
 }
 
 void freeplay_restore_motor_state(void)
 {
-    motor_mode_t m1_mode = (s_m1_role <= M1_MOD)
-        ? MOTOR_MODE_SPRING_RETURN : MOTOR_MODE_FREE_SPIN;
-    motor_comm_set_mode(1, m1_mode);
+    if (s_disc_mode == FP_DISC_STRUM) {
+        /* M0 = octave knob, M1 = the 20-detent strummer (or the AUX3
+         * settings parameter while its menu is up). */
+        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(0, 5);
+        if (fp_menu_active()) {
+            fp_apply_param_role();
+        } else {
+            motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+            motor_comm_set_detents(1, FP_STRUM_DETENTS);
+        }
+        return;
+    }
+    if (s_disc_mode == FP_DISC_ARP) {
+        /* M0 = octave knob, M1 = tempo wheel (or the settings knob). */
+        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(0, 5);
+        if (fp_menu_active()) fp_apply_param_role();
+        else motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+        return;
+    }
+    fp_apply_param_role();
 
     if (s_held_note_count > 0 && !s_m0_manual_override) {
         m0_update_cycling();
@@ -387,6 +1004,10 @@ void freeplay_note_on(uint8_t note, int8_t octave)
     s_held_note_count++;
     if (s_held_note_count == 1) s_m0_cycle_idx = 0;
     s_m0_manual_override = false;
+    /* ARP: a fresh press owns the sound for a moment (no doubling) */
+    if (s_disc_mode == FP_DISC_ARP) {
+        s_arp_suppress_until_us = esp_timer_get_time() + FP_ARP_PRESS_MUTE_US;
+    }
     m0_update_position(note, octave);
 }
 
@@ -405,6 +1026,9 @@ void freeplay_note_off(uint8_t idx)
 void freeplay_cycle_tick(void)
 {
     int64_t now = esp_timer_get_time();
+
+    if (s_disc_mode != FP_DISC_FREE) return;   /* tracker sleeps in STRUM/ARP */
+
     if (s_last_cycle_us < 0) s_last_cycle_us = now;
     if (s_held_note_count >= 2 && !s_m0_manual_override &&
         (now - s_last_cycle_us) >= s_m0_cycle_dwell_us) {
@@ -415,6 +1039,22 @@ void freeplay_cycle_tick(void)
 
 void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 {
+    /* ── Disc modes: STRUM roll queue + ARP tempo/step engine ── */
+    fp_disc_tick(m0_deg, m1_deg);
+
+    /* ── AUX3 settings menu auto-close ── */
+    {
+        int64_t now_us = esp_timer_get_time();
+        if (s_fp_menu_until_us != 0 && now_us >= s_fp_menu_until_us) {
+            s_fp_menu_until_us = 0;
+            fp_settings_strip_show(false);
+            if (s_disc_mode != FP_DISC_FREE) {
+                fp_apply_m1_for_disc_mode();   /* M1 back to strummer / tempo */
+                fp_mode_chip_update();         /* chip back to the mode readout */
+            }
+        }
+    }
+
     /* ── Send current patch to Board C if changed ── */
     if ((int16_t)s_current_patch != s_last_sound_fx) {
         s_last_sound_fx = (int16_t)s_current_patch;
@@ -434,8 +1074,10 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         }
     }
 
-    /* ── M1: map angle to active role parameter ── */
-    {
+    /* ── M1: map angle to the active parameter ──
+     * Runs in FREE PLAY always, and in STRUM/ARP while the AUX3 menu
+     * holds the disc. */
+    if (s_disc_mode == FP_DISC_FREE || fp_menu_active()) {
         float norm = m1_deg / 360.0f;
         if (norm < 0.0f) norm = 0.0f;
         if (norm > 1.0f) norm = 1.0f;
@@ -466,79 +1108,107 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         static int8_t s_last_m1_role = -1;
         static int64_t s_last_m1_update_us = 0;
 
-        /* 20Hz gate: angle packets arrive every ~5ms (200Hz). Repainting
-         * the bar/label on every packet keeps the display permanently
-         * dirty and the refr passes back-to-back.  A change that lands
-         * while the gate is closed is re-detected at the next slot. */
-        if (s_m1_value != s_last_m1_val ||
-            (int8_t)s_m1_role != s_last_m1_role) {
-            int64_t now_us = esp_timer_get_time();
-            if (now_us - s_last_m1_update_us >= 50000) {
-                s_last_m1_update_us = now_us;
-                s_last_m1_val = s_m1_value;
-                s_last_m1_role = (int8_t)s_m1_role;
+        /* A freshly selected parameter waits for the disc to actually
+         * move: selecting alone neither changes the stored value nor
+         * sends anything (so stepping past ADSR can't activate it). */
+        bool respond = true;
+        if (s_m1_just_selected) {
+            if (s_m1_sel_val == INT16_MIN) {
+                s_m1_sel_val = s_m1_value;
+                respond = false;
+            } else if (s_m1_value == s_m1_sel_val) {
+                respond = false;
+            } else {
+                s_m1_just_selected = false;
+            }
+        }
+        if (!respond) {
+            s_m1_value = s_pval[s_m1_role];       /* keep the stored readout */
+            s_last_m1_val = s_m1_value;
+            s_last_m1_role = (int8_t)s_m1_role;
+        } else {
+            s_pval[s_m1_role] = s_m1_value;
 
-                uint8_t param_id;
-                switch (s_m1_role) {
-                    case M1_BEND: {
-                        int32_t raw = 8192;
-                        if (s_m1_value >= 0) {
-                            raw += ((int32_t)s_m1_value * 8191) / 127;
-                        } else {
-                            raw += ((int32_t)s_m1_value * 8192) / 127;
-                        }
-                        sound_comm_pitch_bend((uint16_t)raw);
-                        break;
-                    }
-                    case M1_MOD:   param_id = PARAM_FX_TYPE;  goto send_param;
-                    case M1_FILTER: param_id = PARAM_FILTER_CUTOFF; goto send_param;
-                    case M1_RES:  param_id = PARAM_FILTER_RES; goto send_param;
-                    default: break;
-                    send_param:
-                        sound_comm_set_param(param_id, (uint8_t)s_m1_value);
-                        break;
-                }
+            /* 20Hz gate: angle packets arrive every ~5ms (200Hz). Repainting
+             * the bar/label on every packet keeps the display permanently
+             * dirty and the refr passes back-to-back.  A change that lands
+             * while the gate is closed is re-detected at the next slot. */
+            if (s_m1_value != s_last_m1_val ||
+                (int8_t)s_m1_role != s_last_m1_role) {
+                int64_t now_us = esp_timer_get_time();
+                if (now_us - s_last_m1_update_us >= 50000) {
+                    s_last_m1_update_us = now_us;
+                    s_last_m1_val = s_m1_value;
+                    s_last_m1_role = (int8_t)s_m1_role;
 
-                if (lvgl_port_lock(0)) {
-                    int32_t magnitude = s_m1_value < 0
-                        ? -(int32_t)s_m1_value : (int32_t)s_m1_value;
-                    if (s_fp_val_fill) {
-                        /* 88 = track content width (90 − 2×1px border).
-                         * Width is fully proportional: LVGL clamps the
-                         * corner radius to the width, so even a 1px fill
-                         * degrades to a plain rect — only 0px is illegal. */
-                        int32_t track_width = s_m1_role == M1_BEND ? 44 : 88;
-                        int32_t w = (magnitude * track_width) / 127;
-                        if (w <= 0) {
-                            /* hide instead of 0-width (degenerate area) */
-                            lv_obj_add_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
-                        } else {
-                            if (w > track_width) w = track_width;
-                            lv_obj_remove_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
-                            lv_obj_set_x(s_fp_val_fill,
-                                s_m1_role == M1_BEND
-                                    ? (s_m1_value < 0 ? 44 - w : 44)
-                                    : 0);
-                            lv_obj_set_size(s_fp_val_fill, (lv_coord_t)w, 18);
+                    uint8_t param_id;
+                    switch (s_m1_role) {
+                        case M1_BEND: {
+                            int32_t raw = 8192;
+                            if (s_m1_value >= 0) {
+                                raw += ((int32_t)s_m1_value * 8191) / 127;
+                            } else {
+                                raw += ((int32_t)s_m1_value * 8192) / 127;
+                            }
+                            sound_comm_pitch_bend((uint16_t)raw);
+                            break;
                         }
+                        case M1_MOD:    param_id = PARAM_FX_TYPE;        goto send_param;
+                        case M1_FILTER: param_id = PARAM_FILTER_CUTOFF;  goto send_param;
+                        case M1_RES:    param_id = PARAM_FILTER_RES;     goto send_param;
+                        case M1_VIB:    param_id = PARAM_VIBRATO;        goto send_param;
+                        case M1_ATK:    param_id = PARAM_ADSR_ATTACK;    goto send_param;
+                        case M1_DEC:    param_id = PARAM_ADSR_DECAY;     goto send_param;
+                        case M1_SUS:    param_id = PARAM_ADSR_SUSTAIN;   goto send_param;
+                        case M1_REL:    param_id = PARAM_ADSR_RELEASE;   goto send_param;
+                        default: break;
+                        send_param:
+                            sound_comm_set_param(param_id, (uint8_t)s_m1_value);
+                            break;
                     }
-                    if (s_fp_val_txt) {
-                        if (s_m1_role == M1_BEND) {
-                            lv_label_set_text_fmt(s_fp_val_txt, "%+d",
-                                                  (int)s_m1_value);
-                        } else {
-                            lv_label_set_text_fmt(s_fp_val_txt, "%d",
-                                                  (int)s_m1_value);
+
+                    if (lvgl_port_lock(0)) {
+                        int32_t magnitude = s_m1_value < 0
+                            ? -(int32_t)s_m1_value : (int32_t)s_m1_value;
+                        if (s_fp_val_fill) {
+                            /* 88 = track content width (90 − 2×1px border).
+                             * Width is fully proportional: LVGL clamps the
+                             * corner radius to the width, so even a 1px fill
+                             * degrades to a plain rect — only 0px is illegal. */
+                            int32_t track_width = s_m1_role == M1_BEND ? 44 : 88;
+                            int32_t w = (magnitude * track_width) / 127;
+                            if (w <= 0) {
+                                /* hide instead of 0-width (degenerate area) */
+                                lv_obj_add_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
+                            } else {
+                                if (w > track_width) w = track_width;
+                                lv_obj_remove_flag(s_fp_val_fill, LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_set_x(s_fp_val_fill,
+                                    s_m1_role == M1_BEND
+                                        ? (s_m1_value < 0 ? 44 - w : 44)
+                                        : 0);
+                                lv_obj_set_size(s_fp_val_fill, (lv_coord_t)w, 18);
+                            }
                         }
-                        /* Contrast flip: once the fill reaches the centred text,
-                         * switch to the dark bar-bg colour so it stays readable */
-                        uint32_t txt_col = (magnitude >= 64)
-                                               ? 0x141B2A
-                                               : s_fp_role_colors[s_m1_role];
-                        lv_obj_set_style_text_color(s_fp_val_txt,
-                                                    lv_color_hex((int)txt_col), 0);
+                        if (s_fp_val_txt) {
+                            if (s_m1_role == M1_BEND) {
+                                lv_label_set_text_fmt(s_fp_val_txt, "%+d",
+                                                      (int)s_m1_value);
+                            } else {
+                                lv_label_set_text_fmt(s_fp_val_txt, "%d",
+                                                      (int)s_m1_value);
+                            }
+                            /* Contrast flip: once the fill reaches the centred text,
+                             * switch to the dark bar-bg colour so it stays readable */
+                            uint32_t txt_col = (magnitude >= 64)
+                                                   ? 0x141B2A
+                                                   : s_fp_role_colors[s_m1_role];
+                            lv_obj_set_style_text_color(s_fp_val_txt,
+                                                        lv_color_hex((int)txt_col), 0);
+                        }
+                        lvgl_port_unlock();
                     }
-                    lvgl_port_unlock();
+                    fp_settings_strip_sync();
                 }
             }
         }

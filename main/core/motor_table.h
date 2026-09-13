@@ -57,7 +57,7 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .mode_name = "Free Play",
         .track_octave = true,
         .on_angles = mode_freeplay_angles,
-        .on_notches = NULL,
+        .on_notches = mode_freeplay_notches,
         .m = {
             /* M0: octave knob (5 positions = 5 octaves) */
             { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
