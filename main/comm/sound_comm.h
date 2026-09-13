@@ -117,6 +117,13 @@ esp_err_t sound_comm_pitch_bend(uint16_t value);
  */
 esp_err_t sound_comm_ping(void);
 
+/** Enable/disable Board C's ~30 Hz VU level stream (5-byte frames).
+ *  Board C stops sending immediately when disabled. */
+esp_err_t sound_comm_set_vu_stream(bool on);
+
+/** Latest VU level reported by Board C (0-100). */
+uint8_t sound_comm_get_vu_level(void);
+
 /**
  * Check if Board C is alive (PONG received within last 2 seconds).
  *

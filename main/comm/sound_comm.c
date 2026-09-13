@@ -41,6 +41,7 @@ static volatile uint8_t s_board_c_dj_playing_mask = 0;
 static volatile uint32_t s_board_c_dj_status_generation = 0;
 static volatile uint32_t s_board_c_dj_current[2] = {0, 0};
 static volatile uint32_t s_board_c_dj_total[2] = {0, 0};
+static volatile uint8_t s_vu_level = 0;   /* real VU level from Board C, 0-100 */
 
 static void log_usb_headset_report(const uint8_t *report, uint8_t length,
                                    uint8_t volume)
@@ -341,6 +342,10 @@ static void sound_comm_rx_task(void *pvParameters)
                     extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
                     looper_on_beat_pulse(buf[1], buf[2]);
                 }
+                else if (cmd == CMD_VU_LEVEL && data_idx >= 2) {
+                    /* Real VU: Board C's output peak, 0-100 (Free Play page) */
+                    s_vu_level = buf[1];
+                }
                 else if (cmd == CMD_HP_STATUS && data_idx >= 2) {
                     s_hp_plugged = (buf[1] != 0);
                     ESP_LOGD(TAG, "HP %s", s_hp_plugged ? "plugged" : "unplugged");
@@ -569,6 +574,17 @@ esp_err_t sound_comm_ping(void)
 {
     /* PING is CMD_PING (0xFF) with no payload */
     return sound_comm_send_frame(CMD_PING, NULL, 0);
+}
+
+uint8_t sound_comm_get_vu_level(void)
+{
+    return s_vu_level;
+}
+
+esp_err_t sound_comm_set_vu_stream(bool on)
+{
+    uint8_t en = on ? 1 : 0;
+    return sound_comm_send_frame(CMD_VU_STREAM, &en, 1);
 }
 
 bool sound_comm_is_alive(void)

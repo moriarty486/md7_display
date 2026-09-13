@@ -59,6 +59,13 @@ const char *synthesizer_app_mode_name(synth_mode_t mode);
 /** Persist an inline USB headset volume change for the active mode. */
 void synthesizer_app_set_usb_headset_volume(uint8_t volume);
 
+/** Volume (0-100) of the current mode for the active output (USB → HP →
+ *  SPK) — the same value the mode-nav menu's M1 volume knob edits. */
+uint8_t synthesizer_app_current_nav_volume(void);
+
+/** Active output: 0 = speaker, 1 = headphone, 2 = USB. */
+uint8_t synthesizer_app_current_nav_output(void);
+
 #ifdef __cplusplus
 }
 #endif

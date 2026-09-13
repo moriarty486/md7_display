@@ -91,6 +91,8 @@
                                       * last message; the audio position is
                                       * servoed onto the accumulated angle */
 #define CMD_USB_HEADSET_REPORT 0x5A  /* Board C→A: len(1)+raw HID report+USB volume(1) */
+#define CMD_VU_STREAM          0x5C  /* Board A→C: + enabled(1) — start/stop the 30 Hz VU feed */
+#define CMD_VU_LEVEL           0x5D  /* Board C→A: + level(1): AMY output peak 0-100 (log-mapped) */
 
 #define DJ_MIX_CROSSFADER      0x00
 #define DJ_MIX_MASTER          0x01

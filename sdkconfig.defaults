@@ -3,7 +3,7 @@ CONFIG_LV_USE_SNAPSHOT=y
 
 # LVGL memory pool — 64 KB was exhausted at boot by the nav-style SFX page
 # (lv_realloc NULL -> LV_ASSERT_NULL silent while(1) -> IDLE0 watchdog)
-CONFIG_LV_MEM_SIZE_KILOBYTES=96
+CONFIG_LV_MEM_SIZE_KILOBYTES=128
 
 # Main task stack — needs room for lv_refr_now() during boot
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

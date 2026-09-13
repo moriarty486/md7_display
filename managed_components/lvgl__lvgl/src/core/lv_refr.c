@@ -792,6 +792,11 @@ static void refr_invalid_areas(void)
             int32_t h = lv_area_get_height(&inv_a);
 
             int32_t max_row = get_max_row(disp_refr, w, h);
+            /* Degenerate-area guard (re-apply after any LVGL component update):
+             * a zero-height/width invalid area makes get_max_row() return 0 and
+             * `row += max_row` never advances -> infinite CPU-bound render on
+             * the LVGL core task -> IDLE1 watchdog. */
+            if(max_row <= 0) max_row = 1;
 
             int32_t row;
             int32_t row_last = 0;

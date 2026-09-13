@@ -190,6 +190,21 @@ void synthesizer_app_set_usb_headset_volume(uint8_t volume)
              synthesizer_app_mode_name(target_mode), volume);
 }
 
+/* Volume (0-100) of the current mode for the active output — exactly the
+ * value the mode-navigation menu's M1 knob edits (USB while streaming,
+ * headphone when plugged, speaker otherwise). Free Play's VOL knob and
+ * its readout mirror this. */
+uint8_t synthesizer_app_current_nav_volume(void)
+{
+    return nav_mode_volume(s_current_mode, nav_active_volume_kind());
+}
+
+/* Active output kind: 0 = speaker, 1 = headphone, 2 = USB. */
+uint8_t synthesizer_app_current_nav_output(void)
+{
+    return (uint8_t)nav_active_volume_kind();
+}
+
 /* Snap M1 once toward vol% and arm the release timer. */
 static void nav_m1_snap(uint8_t vol)
 {
