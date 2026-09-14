@@ -40,23 +40,38 @@ int     s_m0_cycle_idx = 0;
 int64_t s_last_cycle_us = -1;
 
 /* ── M1 parameter state (AUX3 menu — global in Free Play) ──
- * Nine parameters share the M1 disc: the four expression roles plus
- * Vibrato and the ADSR group.  AUX3 steps through them in every disc
- * mode and the bottom strip shows all nine values at once. */
+ * Twelve parameters share the M1 disc: the expression + filter roles
+ * (BEND/MOD/FILT/RES + filter ENV/KBD/TYPE) and the VIB/ADSR group.
+ * AUX3 steps through them in every disc mode and the bottom strip
+ * shows all twelve values at once. */
 typedef enum {
-    M1_BEND = 0, M1_MOD, M1_FILTER, M1_RES,
+    M1_BEND = 0, M1_MOD, M1_FILTER, M1_RES, M1_FENV, M1_KBD, M1_FTYPE,
     M1_VIB, M1_ATK, M1_DEC, M1_SUS, M1_REL,
     M1_ROLE_COUNT
 } m1_role_t;
 static m1_role_t s_m1_role = M1_BEND;
 static const char *s_m1_role_names[M1_ROLE_COUNT] = {
-    "BEND", "MOD", "FILT", "RES", "VIB", "ATK", "DEC", "SUS", "REL"
+    "BEND", "MOD", "FILT", "RES", "ENV", "KBD", "TYPE",
+    "VIB", "ATK", "DEC", "SUS", "REL"
+};
+/* Compact names for the Ø24 knob row and the 34-px AUX3 strip cells —
+ * "BEND" ("MOD") measure ~38 (29) px at Montserrat 12 and would wrap. */
+static const char *s_m1_short_names[M1_ROLE_COUNT] = {
+    "BND", "MOD", "FILT", "RES", "ENV", "KBD", "TYPE",
+    "VIB", "ATK", "DEC", "SUS", "REL"
 };
 static int16_t s_m1_value = 0;
-/* Last value per parameter — the strip displays all of them. */
-static int16_t s_pval[M1_ROLE_COUNT] = { 0, 0, 127, 64, 0, 0, 0, 127, 0 };
+/* Last value per parameter — the strip displays all of them.
+ * FTYPE starts at 48 (zone LP24) — the Juno voices' carrier filter is
+ * LPF24, so the selector's resting highlight matches the sounding patch. */
+static int16_t s_pval[M1_ROLE_COUNT] = { 0, 0, 127, 64, 64, 64, 48,
+                                         0, 0, 0, 127, 0 };
 static bool    s_m1_just_selected;    /* a selected param waits for a turn */
 static int16_t s_m1_sel_val = INT16_MIN;
+/* FTYPE 4-way selector: stepped by rotation deltas in freeplay_update() */
+static float   s_ftype_prev_deg;
+static float   s_ftype_acc;
+static bool    s_ftype_seeded;
 #define M1_BEND_TRAVEL_DEG          90.0f
 #define M1_BEND_CENTER_DEADBAND_DEG 1.5f
 
@@ -166,9 +181,11 @@ static int8_t    s_fp_last_octave  = -99;
 static uint32_t  s_fp_accent_color = 0x00FFCC;
 
 /* Per-parameter vibrant colours (BEND amber, MOD magenta, FILT cyan,
- * RES purple, VIB teal, ADSR warm / blue / violet) */
+ * RES purple, filter ENV rose / KBD green / TYPE yellow, VIB teal,
+ * ADSR warm / blue / violet) */
 static const uint32_t s_fp_role_colors[M1_ROLE_COUNT] = {
     0xFFAA00, 0xFF55CC, 0x55CCFF, 0xAA88FF,
+    0xFF6688, 0x44EE99, 0xEEDD44,
     0x33FFCC, 0xFFCC33, 0xFF8833, 0x33CCFF, 0x9966FF
 };
 /* Patch accent palette — cycles with the patch number */
@@ -181,6 +198,17 @@ static const uint32_t s_fp_patch_accents[6] = {
 static const uint32_t s_fp_oct_colors[5] = {
     0x640064, 0x001EB4, 0x787878, 0xB4B400, 0xC83C00
 };
+
+/* Filter-type selector — the FTYP role maps the M1 knob's travel to four
+ * zones (design node 1:2's LP / BP / HP buttons + AMY's 24 dB LPF). */
+static const char *s_ftype_names[4] = { "LP12", "LP24", "BP", "HP" };
+static int fp_ftype_zone(int16_t v)
+{
+    if (v >= 96) return 3;
+    if (v >= 64) return 2;
+    if (v >= 32) return 1;
+    return 0;
+}
 
 /* ── Helpers ───────────────────────────────────── */
 
@@ -313,6 +341,13 @@ static lv_obj_t *s_md_vol_dot  = NULL;
 static lv_obj_t *s_md_vol_cap  = NULL;   /* "SPEAKER VOL"/"HEADPHONE VOL"/"USB VOL" */
 static lv_obj_t *s_md_vol_val  = NULL;   /* active output volume, e.g. "62%" */
 static lv_obj_t *s_md_meter_bar[MD_VU_BARS] = { NULL };
+static lv_obj_t *s_md_knob_arc[6] = { NULL };   /* BEND/MOD/FILT/RES/ENV/KBD arcs */
+static lv_obj_t *s_md_knob_val[6] = { NULL };
+static int16_t   s_md_knob_last[6] = { INT16_MIN, INT16_MIN, INT16_MIN,
+                                       INT16_MIN, INT16_MIN, INT16_MIN };
+static lv_obj_t *s_md_ftype_btn[4] = { NULL };  /* LP12/LP24/BP/HP selector */
+static lv_obj_t *s_md_ftype_lbl[4] = { NULL };
+static int8_t    s_md_ftype_last = -1;
 static int16_t   s_md_env_last[4] = { -1, -1, -1, -1 };
 static uint8_t   s_md_vol_last = 255;
 static int8_t    s_md_vol_kind_last = -1;
@@ -326,6 +361,11 @@ static int64_t   s_vu_assert_us;
 
 static lv_point_precise_t s_md_env_pts[5];
 
+/* Waveform scope under the OCT meter */
+static lv_obj_t *s_md_wave_line = NULL;
+static lv_point_precise_t s_md_wave_pts[128];
+static float s_wave_gain = 6.0f;   /* display auto-gain (AMY output is quiet) */
+
 /* "FILT 64" — the role chip doubles as the live value readout. */
 static void fp_role_chip_refresh_text(void)
 {
@@ -334,6 +374,10 @@ static void fp_role_chip_refresh_text(void)
     if (s_m1_role == M1_BEND) {
         lv_label_set_text_fmt(s_fp_pitch_label, "%s %+d",
                               s_m1_role_names[s_m1_role], (int)s_pval[s_m1_role]);
+    } else if (s_m1_role == M1_FTYPE) {
+        lv_label_set_text_fmt(s_fp_pitch_label, "%s %s",
+                              s_m1_role_names[s_m1_role],
+                              s_ftype_names[fp_ftype_zone(s_pval[s_m1_role])]);
     } else {
         lv_label_set_text_fmt(s_fp_pitch_label, "%s %d",
                               s_m1_role_names[s_m1_role], (int)s_pval[s_m1_role]);
@@ -352,8 +396,8 @@ static void fp_md_env_update(void)
     if (lvgl_port_lock(0)) {
         /* Curve: rise to peak, decay to sustain, plateau, release.
          * Segment widths follow A/D/R, plateau height follows S.
-         * Box is 72×50 at (214,20): 3-4 px inner padding all round. */
-        const int x0 = 3, x1 = 68, y_top = 4, y_bot = 45;
+         * Box is 72×46 at (268,20): 3-4 px inner padding all round. */
+        const int x0 = 3, x1 = 68, y_top = 4, y_bot = 41;
         int xa = x0 + 2 + (v[0] * 16) / 127;
         int xd = xa + 4 + (v[1] * 16) / 127;
         int xr = x1 - 2 - (v[3] * 16) / 127;
@@ -376,9 +420,9 @@ static void fp_md_env_update(void)
             } else {
                 lv_obj_remove_flag(s_md_fader_fill[i], LV_OBJ_FLAG_HIDDEN);
                 lv_obj_set_size(s_md_fader_fill[i], 4, h);
-                lv_obj_set_y(s_md_fader_fill[i], 74 + MD_FADER_H - 1 - h);
+                lv_obj_set_y(s_md_fader_fill[i], 70 + MD_FADER_H - 1 - h);
             }
-            lv_obj_set_y(s_md_fader_thumb[i], 74 + MD_FADER_H - 3 - h);
+            lv_obj_set_y(s_md_fader_thumb[i], 70 + MD_FADER_H - 3 - h);
         }
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
@@ -402,22 +446,69 @@ static void fp_md_vol_update(void)
     if (lvgl_port_lock(0)) {
         lv_arc_set_value(s_md_vol_arc, (int32_t)vol);
 
-        /* Cyan tip dot riding the arc lane (centre (361,60), r 20.5) */
+        /* Cyan tip dot riding the arc lane (centre (389,53), r 17.5) */
         float ang = (135.0f + 270.0f * (float)vol / 100.0f) * 3.14159265f / 180.0f;
         lv_obj_set_pos(s_md_vol_dot,
-                       (lv_coord_t)(lroundf(361.0f + 20.5f * cosf(ang)) - 2),
-                       (lv_coord_t)(lroundf(60.0f + 20.5f * sinf(ang)) - 2));
+                       (lv_coord_t)(lroundf(389.0f + 17.5f * cosf(ang)) - 2),
+                       (lv_coord_t)(lroundf(53.0f + 17.5f * sinf(ang)) - 2));
         lv_obj_remove_flag(s_md_vol_dot, LV_OBJ_FLAG_HIDDEN);
 
         /* Readout of the active output only */
         static const char *out_names[3] = {
-            "SPEAKER VOL", "HEADPHONE VOL", "USB VOL"
+            "SPK VOL", "HP VOL", "USB VOL"
         };
         lv_label_set_text(s_md_vol_cap, out_names[kind > 2 ? 0 : kind]);
         lv_label_set_text_fmt(s_md_vol_val, "%u%%", (unsigned)vol);
 
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
+    }
+}
+
+/* Filter-section knobs: BEND/MOD/FILT/RES/ENV/KBD as round 270° arcs
+ * (same primitive as the VOL knob, per design node 1:2's FILTER column).
+ * BEND is bipolar (-127..127 shown centred on a 0..254 arc), the rest
+ * 0..127.  The LP12/LP24/BP/HP selector highlights the FTYP role's zone. */
+static void fp_md_knobs_update(void)
+{
+    for (int i = 0; i < 6; i++) {
+        int16_t v = s_pval[M1_BEND + i];
+        if (v == s_md_knob_last[i]) continue;
+        s_md_knob_last[i] = v;
+        if (!s_md_knob_arc[i] || !s_md_knob_val[i]) continue;
+        if (lvgl_port_lock(0)) {
+            if (i == 0) {                       /* M1_BEND — bipolar */
+                lv_arc_set_value(s_md_knob_arc[i], (int32_t)v + 127);
+                lv_label_set_text_fmt(s_md_knob_val[i], "%+d", (int)v);
+            } else {
+                lv_arc_set_value(s_md_knob_arc[i], (int32_t)v);
+                lv_label_set_text_fmt(s_md_knob_val[i], "%d", (int)v);
+            }
+            lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+            lvgl_port_unlock();
+        }
+    }
+
+    /* Filter-type selector — four equal zones across the FTYP value. */
+    int zone = fp_ftype_zone(s_pval[M1_FTYPE]);
+    if (zone != s_md_ftype_last) {
+        s_md_ftype_last = (int8_t)zone;
+        if (lvgl_port_lock(0)) {
+            for (int i = 0; i < 4; i++) {
+                if (!s_md_ftype_btn[i]) continue;
+                bool act = (i == zone);
+                uint32_t col = s_fp_role_colors[M1_FTYPE];
+                lv_obj_set_style_bg_color(s_md_ftype_btn[i],
+                    lv_color_hex(act ? 0x2B2714 : 0x101720), 0);
+                lv_obj_set_style_border_color(s_md_ftype_btn[i],
+                    lv_color_hex(act ? (int)col : 0x2A3448), 0);
+                if (s_md_ftype_lbl[i])
+                    lv_obj_set_style_text_color(s_md_ftype_lbl[i],
+                        lv_color_hex(act ? (int)col : 0x606078), 0);
+            }
+            lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+            lvgl_port_unlock();
+        }
     }
 }
 
@@ -437,7 +528,7 @@ static void fp_md_vu_paint(void)
     }
 }
 
-/* Real VU: Board C streams its output peak (~30 Hz) while this page is
+/* Real VU: Board C streams its output peak (50 Hz) while this page is
  * shown.  Instant attack onto the received level; 20-bar meter with
  * 50 ms/bar decay (~1 s full-scale fall). */
 static void fp_md_vu_step(void)
@@ -464,11 +555,86 @@ static void fp_md_vu_step(void)
         fp_md_vu_paint();
     }
 
-    /* Re-assert the stream periodically — covers a Board C reboot */
+    /* Re-assert the streams periodically — covers a Board C reboot */
     if (s_vu_stream_on && (now - s_vu_assert_us) >= VU_REASSERT_US) {
         s_vu_assert_us = now;
         sound_comm_set_vu_stream(true);
+        sound_comm_set_wave_stream(true);
     }
+}
+
+/* Waveform scope: redraw only when a fresh (stable) frame arrives.
+ * Display-side auto-gain: AMY's output is conservative (full-volume peaks
+ * are ~15 % of int16 range and the wire format is int16>>8), so a fixed
+ * scale draws a near-flat line. Each frame is normalised to ~110/127 of
+ * full scale and blended over a few frames — gain drops fast (0.6) to
+ * tame loud transients, rises slowly (0.25) so quiet tails still fill. */
+static void fp_md_wave_update(void)
+{
+    if (!s_md_wave_line) return;
+
+    static uint32_t s_wave_drawn_gen;
+    uint32_t gen = sound_comm_get_wave_gen();
+    if (gen == s_wave_drawn_gen) return;   /* no fresh frame yet */
+
+    int8_t w[128];
+    uint8_t n = sound_comm_get_waveform(w, sizeof(w));
+    if (n < 2) return;                     /* torn read — retry next call */
+
+    s_wave_drawn_gen = gen;
+
+    int32_t pk = 0;
+    for (int i = 0; i < n; i++) {
+        int32_t a = w[i] < 0 ? -w[i] : w[i];
+        if (a > pk) pk = a;
+    }
+    if (pk >= 6) {                       /* ignore silence / dither */
+        float target = 110.0f / (float)pk;
+        if (target < 2.0f)  target = 2.0f;
+        if (target > 12.0f) target = 12.0f;
+        float k = (target < s_wave_gain) ? 0.6f : 0.25f;
+        s_wave_gain += (target - s_wave_gain) * k;
+    }
+
+    /* Dense trace check: 64 output points (peak-preserving fold of pairs)
+     * is plenty for a 140-px box and halves lv_line's per-segment draw
+     * cost — the trace is the most expensive repaint on screen. */
+    uint8_t m = (uint8_t)((n + 1) / 2);
+    if (m < 2) return;                             /* degenerate frame */
+    for (int i = 0; i < m; i++) {
+        int32_t a = w[i * 2];
+        int32_t b = (i * 2 + 1 < n) ? w[i * 2 + 1] : a;
+        int32_t v = (a < 0 ? -a : a) >= (b < 0 ? -b : b) ? a : b;
+        v = (int32_t)((float)v * s_wave_gain);
+        if (v > 127)  v = 127;
+        if (v < -127) v = -127;
+        s_md_wave_pts[i].x = 2 + (i * 135) / (m - 1);
+        s_md_wave_pts[i].y = 23 - (v * 19) / 127;  /* centred in the 140×46 box */
+    }
+
+    if (lvgl_port_lock(0)) {
+        lv_line_set_points(s_md_wave_line, s_md_wave_pts, m);
+        lv_obj_remove_flag(s_md_wave_line, LV_OBJ_FLAG_HIDDEN);
+        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        lvgl_port_unlock();
+    }
+}
+
+/* Live MD-1 panel driver — runs inside the LVGL task at 50 Hz (timer
+ * created in freeplay_ui_enter). Running these from the poll task meant
+ * blocking on the LVGL mutex for a full render each frame, which capped
+ * the panel at ~33 fps and stuttered the scope whenever note-heavy
+ * renders got longer. The helpers' recursive port lock is a no-op here. */
+static lv_timer_t *s_md_live_timer = NULL;
+
+static void fp_md_live_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!s_fp_ui_root || lv_obj_has_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN)) return;
+    fp_md_vol_update();
+    fp_md_knobs_update();
+    fp_md_vu_step();
+    fp_md_wave_update();
 }
 
 /* Build the ENVELOPE + OUTPUT sections (called from ui_create). */
@@ -476,27 +642,27 @@ static void fp_md_panel_create(void)
 {
     static const char *fader_lbl = "ADSR";
 
-    /* Envelope curve display (72×50 box, curve starts hidden) */
-    fp_make_rect(s_fp_ui_root, 214, 20, 72, 50, 0x080810, 0x1E1E26);
+    /* Envelope curve display (72×46 box at (268,20), curve starts hidden) */
+    fp_make_rect(s_fp_ui_root, 268, 20, 72, 46, 0x080810, 0x1E1E26);
     s_md_env_line = lv_line_create(s_fp_ui_root);
-    lv_obj_set_pos(s_md_env_line, 214, 20);
+    lv_obj_set_pos(s_md_env_line, 268, 20);
     lv_obj_set_style_line_width(s_md_env_line, 2, 0);
     lv_obj_set_style_line_color(s_md_env_line, lv_color_hex(0x7B61FF), 0);
     lv_obj_set_style_line_rounded(s_md_env_line, true, 0);
     lv_obj_set_style_pad_all(s_md_env_line, 0, 0);
     lv_obj_add_flag(s_md_env_line, LV_OBJ_FLAG_HIDDEN);
 
-    /* A/D/S/R faders — 4 columns, 18 px pitch */
+    /* A/D/S/R faders — 4 columns, 17 px pitch */
     for (int i = 0; i < 4; i++) {
-        lv_coord_t cx = (lv_coord_t)(214 + i * 18);
-        fp_make_rect(s_fp_ui_root, cx + 5, 74, 6, MD_FADER_H, 0x17171C, 0x232330);
+        lv_coord_t cx = (lv_coord_t)(271 + i * 17);
+        fp_make_rect(s_fp_ui_root, cx + 5, 70, 6, MD_FADER_H, 0x17171C, 0x232330);
         s_md_fader_fill[i] = fp_make_rect(s_fp_ui_root, cx + 6,
-                                          74 + MD_FADER_H - 3, 4, 2,
+                                          70 + MD_FADER_H - 3, 4, 2,
                                           0x7B61FF, 0x7B61FF);
         lv_obj_set_style_radius(s_md_fader_fill[i], 2, 0);
         lv_obj_add_flag(s_md_fader_fill[i], LV_OBJ_FLAG_HIDDEN);
         s_md_fader_thumb[i] = fp_make_rect(s_fp_ui_root, cx + 3,
-                                           74 + MD_FADER_H - 3, 10, 6,
+                                           70 + MD_FADER_H - 3, 10, 6,
                                            0x2A2A38, 0x7B61FF);
         lv_obj_set_style_radius(s_md_fader_thumb[i], 2, 0);
 
@@ -507,14 +673,85 @@ static void fp_md_panel_create(void)
         lv_obj_set_style_pad_all(lab, 0, 0);
         lv_obj_set_width(lab, 16);
         lv_obj_set_style_text_align(lab, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(lab, cx + 2, 123);
+        lv_obj_set_pos(lab, cx + 2, 120);
     }
 
-    /* VOL knob (Ø44): full ring + true circular 270° value arc (lv_arc,
+    /* FILTER slot (design node 1:2): six round 270° arcs in a 4×2 grid —
+     * row 1 the expression + filter knobs (BEND/MOD/FILT/RES), row 2 the
+     * filter envelope amount (ENV) and key tracking (KBD) — plus the
+     * LP12/LP24/BP/HP type selector in the bottom row's free cells.
+     * Name above, value below; BEND bipolar (0..254, centre 127). */
+    for (int i = 0; i < 6; i++) {
+        lv_coord_t cx = (lv_coord_t)(165 + (i % 4) * 29);
+        lv_coord_t cy = (lv_coord_t)((i < 4) ? 50 : 104);
+        uint32_t col = s_fp_role_colors[M1_BEND + i];
+
+        lv_obj_t *kring = lv_obj_create(s_fp_ui_root);
+        lv_obj_set_size(kring, 24, 24);
+        lv_obj_set_pos(kring, cx - 12, cy - 12);
+        lv_obj_set_style_radius(kring, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(kring, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(kring, 3, 0);
+        lv_obj_set_style_border_color(kring, lv_color_hex(0x22222A), 0);
+        lv_obj_clear_flag(kring, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollbar_mode(kring, LV_SCROLLBAR_MODE_OFF);
+
+        s_md_knob_arc[i] = lv_arc_create(s_fp_ui_root);
+        lv_obj_set_size(s_md_knob_arc[i], 24, 24);
+        lv_obj_set_pos(s_md_knob_arc[i], cx - 12, cy - 12);
+        lv_arc_set_rotation(s_md_knob_arc[i], 135);
+        lv_arc_set_bg_angles(s_md_knob_arc[i], 0, 270);
+        lv_arc_set_range(s_md_knob_arc[i], 0, (i == 0) ? 254 : 127);
+        lv_obj_remove_style(s_md_knob_arc[i], NULL, LV_PART_KNOB);
+        lv_obj_remove_flag(s_md_knob_arc[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(s_md_knob_arc[i], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scrollbar_mode(s_md_knob_arc[i], LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_style_pad_all(s_md_knob_arc[i], 0, 0);
+        lv_obj_set_style_arc_opa(s_md_knob_arc[i], LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(s_md_knob_arc[i], 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(s_md_knob_arc[i], lv_color_hex((int)col),
+                                   LV_PART_INDICATOR);
+        lv_obj_set_style_arc_rounded(s_md_knob_arc[i], true, LV_PART_INDICATOR);
+
+        lv_obj_t *klab = lv_label_create(s_fp_ui_root);
+        lv_label_set_text(klab, s_m1_short_names[M1_BEND + i]);
+        lv_obj_set_style_text_color(klab, lv_color_hex((int)col), 0);
+        lv_obj_set_style_text_font(klab, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_pad_all(klab, 0, 0);
+        lv_obj_set_width(klab, 36);
+        lv_obj_set_style_text_align(klab, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(klab, cx - 18, cy - 24);
+
+        s_md_knob_val[i] = lv_label_create(s_fp_ui_root);
+        lv_label_set_text(s_md_knob_val[i], "0");
+        lv_obj_set_style_text_color(s_md_knob_val[i], lv_color_hex((int)col), 0);
+        lv_obj_set_style_text_font(s_md_knob_val[i], &lv_font_montserrat_12, 0);
+        lv_obj_set_style_pad_all(s_md_knob_val[i], 0, 0);
+        lv_obj_set_width(s_md_knob_val[i], 36);
+        lv_obj_set_style_text_align(s_md_knob_val[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(s_md_knob_val[i], cx - 18, cy + 14);
+    }
+
+    /* Filter-type selector — 2×2 cluster in the bottom row's free cells
+     * (design node 1:2's LP / BP / HP buttons + AMY's 24 dB LPF). */
+    for (int i = 0; i < 4; i++) {
+        lv_coord_t bx = (lv_coord_t)(207 + (i % 2) * 31);
+        lv_coord_t by = (lv_coord_t)((i < 2) ? 82 : 100);
+        s_md_ftype_btn[i] = fp_make_rect(s_fp_ui_root, bx, by, 30, 15,
+                                         0x101720, 0x2A3448);
+        s_md_ftype_lbl[i] = lv_label_create(s_md_ftype_btn[i]);
+        lv_label_set_text(s_md_ftype_lbl[i], s_ftype_names[i]);
+        lv_obj_set_style_text_color(s_md_ftype_lbl[i], lv_color_hex(0x606078), 0);
+        lv_obj_set_style_text_font(s_md_ftype_lbl[i], &lv_font_montserrat_12, 0);
+        lv_obj_set_style_pad_all(s_md_ftype_lbl[i], 0, 0);
+        lv_obj_center(s_md_ftype_lbl[i]);
+    }
+
+    /* VOL knob (Ø38): full ring + true circular 270° value arc (lv_arc,
      * the project's proven gauge primitive) + hub + cyan tip dot */
     lv_obj_t *ring = lv_obj_create(s_fp_ui_root);
-    lv_obj_set_size(ring, 44, 44);
-    lv_obj_set_pos(ring, 339, 38);
+    lv_obj_set_size(ring, 38, 38);
+    lv_obj_set_pos(ring, 370, 34);
     lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(ring, 3, 0);
@@ -523,8 +760,8 @@ static void fp_md_panel_create(void)
     lv_obj_set_scrollbar_mode(ring, LV_SCROLLBAR_MODE_OFF);
 
     s_md_vol_arc = lv_arc_create(s_fp_ui_root);
-    lv_obj_set_size(s_md_vol_arc, 44, 44);
-    lv_obj_set_pos(s_md_vol_arc, 339, 38);
+    lv_obj_set_size(s_md_vol_arc, 38, 38);
+    lv_obj_set_pos(s_md_vol_arc, 370, 34);
     lv_arc_set_rotation(s_md_vol_arc, 135);   /* 270° gauge, open at the bottom */
     lv_arc_set_bg_angles(s_md_vol_arc, 0, 270);
     lv_arc_set_range(s_md_vol_arc, 0, 100);
@@ -539,8 +776,8 @@ static void fp_md_panel_create(void)
     lv_obj_set_style_arc_rounded(s_md_vol_arc, true, LV_PART_INDICATOR);
 
     lv_obj_t *hub = lv_obj_create(s_fp_ui_root);
-    lv_obj_set_size(hub, 20, 20);
-    lv_obj_set_pos(hub, 351, 50);
+    lv_obj_set_size(hub, 18, 18);
+    lv_obj_set_pos(hub, 380, 44);
     lv_obj_set_style_radius(hub, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(hub, lv_color_hex(0x1C1C24), 0);
     lv_obj_set_style_bg_opa(hub, LV_OPA_COVER, 0);
@@ -563,24 +800,25 @@ static void fp_md_panel_create(void)
     lv_obj_set_style_text_color(s_md_vol_cap, lv_color_hex(0x606078), 0);
     lv_obj_set_style_text_font(s_md_vol_cap, &lv_font_montserrat_14, 0);
     lv_obj_set_style_pad_all(s_md_vol_cap, 0, 0);
-    lv_obj_set_width(s_md_vol_cap, 130);
+    lv_obj_set_width(s_md_vol_cap, 78);
     lv_label_set_long_mode(s_md_vol_cap, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_md_vol_cap, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s_md_vol_cap, 296, 22);
+    lv_obj_set_pos(s_md_vol_cap, 348, 18);
 
     s_md_vol_val = lv_label_create(s_fp_ui_root);
     lv_label_set_text(s_md_vol_val, "--");
     lv_obj_set_style_text_color(s_md_vol_val, lv_color_hex(0x00CFFF), 0);
     lv_obj_set_style_text_font(s_md_vol_val, &lv_font_montserrat_14, 0);
     lv_obj_set_style_pad_all(s_md_vol_val, 0, 0);
-    lv_obj_set_width(s_md_vol_val, 124);
+    lv_obj_set_width(s_md_vol_val, 78);
     lv_obj_set_style_text_align(s_md_vol_val, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s_md_vol_val, 299, 84);
+    lv_obj_set_pos(s_md_vol_val, 348, 73);
 
-    /* Wide hi-res VU — 20 slim segments along the bottom edge */
+    /* VU — 20 slim segments stacked vertically under the VOL knob
+     * (design node 1:2's OUTPUT meter), bottom-up like a level meter */
     for (int i = 0; i < MD_VU_BARS; i++) {
         s_md_meter_bar[i] = fp_make_rect(s_fp_ui_root,
-                                         (lv_coord_t)(303 + i * 6), 126, 4, 12,
+                                         363, (lv_coord_t)(126 - i * 2), 48, 2,
                                          0x18181E, 0x18181E);
         lv_obj_set_style_radius(s_md_meter_bar[i], 1, 0);
     }
@@ -636,17 +874,30 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(s_fp_disc_label, 0, 0);
     lv_obj_center(s_fp_disc_label);
 
-    /* OCT caption + 5-segment octave meter */
+    /* OCT caption + 5-segment octave meter — lives UNDER the waveform
+     * window (design node 1:2's OSCILLATOR column) */
     s_fp_oct_cap = lv_label_create(s_fp_ui_root);
     lv_label_set_text(s_fp_oct_cap, "OCT");
     lv_obj_set_style_text_color(s_fp_oct_cap, lv_color_hex(0x556077), 0);
     lv_obj_set_style_text_font(s_fp_oct_cap, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_fp_oct_cap, 4, 30);
+    lv_obj_set_pos(s_fp_oct_cap, 2, 78);
 
     for (int i = 0; i < 5; i++) {
-        s_fp_oct_seg[i] = fp_make_rect(s_fp_ui_root, 36 + i * 34, 30, 30, 16,
+        s_fp_oct_seg[i] = fp_make_rect(s_fp_ui_root, 26 + i * 24, 76, 22, 16,
                                        0x000000, 0x2A3448);
     }
+
+    /* Waveform scope — top-left of the panel (128-sample trace from
+     * Board C at 50 Hz while this page is shown); narrowed to 140 px to
+     * give the FILTER column room for six knobs + the type selector. */
+    fp_make_rect(s_fp_ui_root, 6, 24, 140, 46, 0x080810, 0x1E1E26);
+    s_md_wave_line = lv_line_create(s_fp_ui_root);
+    lv_obj_set_pos(s_md_wave_line, 6, 24);
+    lv_obj_set_style_line_width(s_md_wave_line, 2, 0);
+    lv_obj_set_style_line_color(s_md_wave_line, lv_color_hex(0x00CFFF), 0);
+    lv_obj_set_style_line_rounded(s_md_wave_line, true, 0);
+    lv_obj_set_style_pad_all(s_md_wave_line, 0, 0);
+    lv_obj_add_flag(s_md_wave_line, LV_OBJ_FLAG_HIDDEN);   /* shows on first frame */
 
     /* M1 role chip — slim, stuck to the right edge */
     s_fp_role_chip = fp_make_rect(s_fp_ui_root, 334, 0, 90, 20, 0x1E1428,
@@ -664,7 +915,7 @@ void freeplay_ui_create(lv_obj_t *parent)
     /* (The old M1 value bar at 334,22 was retired — the role chip now
      * carries the live value and the OUTPUT section takes that corner.) */
 
-    /* ── Global settings strip (AUX3) — all nine parameters at once ── */
+    /* ── Global settings strip (AUX3) — all twelve parameters at once ── */
     s_fp_set_strip = lv_obj_create(s_fp_ui_root);
     lv_obj_set_size(s_fp_set_strip, 424, 32);
     lv_obj_set_pos(s_fp_set_strip, 2, 106);
@@ -676,23 +927,23 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_add_flag(s_fp_set_strip, LV_OBJ_FLAG_HIDDEN);
 
     for (int i = 0; i < M1_ROLE_COUNT; i++) {
-        s_fp_set_cell[i] = fp_make_rect(s_fp_set_strip, (lv_coord_t)(i * 47),
-                                        0, 46, 30, 0x101720, 0x2A3448);
+        s_fp_set_cell[i] = fp_make_rect(s_fp_set_strip, (lv_coord_t)(i * 35),
+                                        0, 34, 30, 0x101720, 0x2A3448);
 
         lv_obj_t *nm = lv_label_create(s_fp_set_cell[i]);
-        lv_label_set_text(nm, s_m1_role_names[i]);
+        lv_label_set_text(nm, s_m1_short_names[i]);
         lv_obj_set_style_text_color(nm, lv_color_hex(0x7A7F8C), 0);
-        lv_obj_set_style_text_font(nm, &lv_font_montserrat_14, 0);
-        lv_obj_set_width(nm, 46);
+        lv_obj_set_style_text_font(nm, &lv_font_montserrat_12, 0);
+        lv_obj_set_width(nm, 34);
         lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_pad_all(nm, 0, 0);
-        lv_obj_set_pos(nm, 0, 0);
+        lv_obj_set_pos(nm, 0, 1);
 
         s_fp_set_val[i] = lv_label_create(s_fp_set_cell[i]);
         lv_label_set_text(s_fp_set_val[i], "0");
         lv_obj_set_style_text_color(s_fp_set_val[i], lv_color_hex(0x7A7F8C), 0);
-        lv_obj_set_style_text_font(s_fp_set_val[i], &lv_font_montserrat_14, 0);
-        lv_obj_set_width(s_fp_set_val[i], 46);
+        lv_obj_set_style_text_font(s_fp_set_val[i], &lv_font_montserrat_12, 0);
+        lv_obj_set_width(s_fp_set_val[i], 34);
         lv_obj_set_style_text_align(s_fp_set_val[i], LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_pad_all(s_fp_set_val[i], 0, 0);
         lv_obj_set_pos(s_fp_set_val[i], 0, 14);
@@ -716,6 +967,17 @@ void freeplay_ui_enter(void)
         lv_obj_remove_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
         fp_ui_apply_accent_locked();  /* paint chip border with current patch accent */
         fp_ui_oct_segments_locked();  /* paint meter with WS2812 octave colours */
+        if (s_md_wave_line) {         /* stale trace — wait for a fresh frame */
+            lv_obj_add_flag(s_md_wave_line, LV_OBJ_FLAG_HIDDEN);
+        }
+        /* Live panel updates run inside the LVGL task from here on.
+         * Period 10 ms: the port task adds vTaskDelay(1) (=1 tick, 10 ms)
+         * after every pass, so a 20 ms timer would only be serviced at
+         * ~33 Hz (20 ms wait + 10 ms delay). A 10 ms period keeps the
+         * pass cadence at ~2 ticks → ~50 Hz updates/renders. */
+        if (!s_md_live_timer) {
+            s_md_live_timer = lv_timer_create(fp_md_live_timer_cb, 10, NULL);
+        }
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
     }
@@ -726,12 +988,15 @@ void freeplay_ui_enter(void)
     fp_settings_strip_sync();
     fp_md_env_update();          /* paint the ADSR curve + faders */
     fp_md_vol_update();          /* paint the VOL knob from the nav volume */
-    /* Start Board C's real VU stream (auto-stops on page exit) */
+    fp_md_knobs_update();        /* paint BEND/MOD/FILT/RES arcs */
+    /* Start Board C's VU + waveform streams (auto-stop on page exit) */
     s_md_vu_level = 0;
     s_md_vu_shown = -1;          /* force first paint */
+    s_wave_gain = 6.0f;          /* scope re-adapts from a neutral gain */
     s_vu_stream_on = true;
     s_vu_assert_us = esp_timer_get_time();
     sound_comm_set_vu_stream(true);
+    sound_comm_set_wave_stream(true);
     freeplay_restore_motor_state();
 }
 
@@ -739,10 +1004,11 @@ void freeplay_ui_exit(void)
 {
     if (!s_fp_ui_root) return;
     fp_disc_reset();
-    /* Auto-stop the VU feed — it resumes when the page is shown again */
+    /* Auto-stop the VU + waveform feeds — they resume when the page is shown */
     s_vu_stream_on = false;
     s_md_vu_level = 0;
     sound_comm_set_vu_stream(false);
+    sound_comm_set_wave_stream(false);
     if (lvgl_port_lock(0)) {
         lv_obj_add_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
@@ -788,6 +1054,7 @@ void freeplay_menu_next(void)
     s_m1_value = 0;
     s_m1_just_selected = true;
     s_m1_sel_val = INT16_MIN;
+    s_ftype_seeded = false;       /* TYPE picks up deltas from the new disc position */
     s_fp_menu_until_us = esp_timer_get_time() + FP_MENU_HOLD_US;
     fp_apply_param_role();
     freeplay_ui_refresh_role();
@@ -851,6 +1118,9 @@ static void fp_settings_strip_sync(void)
             if (s_fp_set_val[i]) {
                 if (i == M1_BEND) {
                     lv_label_set_text_fmt(s_fp_set_val[i], "%+d", (int)s_pval[i]);
+                } else if (i == M1_FTYPE) {
+                    lv_label_set_text(s_fp_set_val[i],
+                        s_ftype_names[fp_ftype_zone(s_pval[i])]);
                 } else {
                     lv_label_set_text_fmt(s_fp_set_val[i], "%d", (int)s_pval[i]);
                 }
@@ -952,7 +1222,7 @@ static void fp_strum_trigger(bool ascending, uint8_t vel)
     s_strum_q_head  = 0;
     s_strum_q_len   = (uint8_t)n;
     s_strum_next_us = esp_timer_get_time();   /* first note fires now */
-    ESP_LOGI(TAG, "Strum %s: %d notes vel %u",
+    ESP_LOGD(TAG, "Strum %s: %d notes vel %u",
              ascending ? "down" : "up", n, vel);
 }
 
@@ -1346,9 +1616,11 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         }
     }
 
-    /* ── MD-1 panel: VOL knob + neon VU meter ── */
-    fp_md_vol_update();
-    fp_md_vu_step();
+    /* ── MD-1 panel live updates now run in the LVGL task ──
+     * (fp_md_live_timer_cb, 50 Hz — see freeplay_ui_enter). Running them
+     * here made this task block on the LVGL mutex for a full render each
+     * frame: the panel was capped at ~33 fps and the scope stuttered
+     * when note-heavy renders got longer. */
 
     /* ── Send current patch to Board C if changed ── */
     if ((int16_t)s_current_patch != s_last_sound_fx) {
@@ -1395,6 +1667,33 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
             if (norm < 0.0f) norm = 0.0f;
             if (norm > 1.0f) norm = 1.0f;
             s_m1_value = (int16_t)(norm * 127.0f);
+        } else if (s_m1_role == M1_FTYPE) {
+            /* Stepped 4-way selector: ~40° of rotation = one click,
+             * wrapping LP12 → LP24 → BP → HP.  Absolute-angle mapping
+             * (like the continuous roles) made the type jump to whatever
+             * zone the disc happened to rest in — unusable as a switch. */
+            if (!s_ftype_seeded) {
+                s_ftype_seeded   = true;
+                s_ftype_prev_deg = m1_deg;
+                s_ftype_acc      = 0.0f;
+                s_m1_value       = s_pval[M1_FTYPE];  /* hold the stored type */
+            } else {
+                float d = m1_deg - s_ftype_prev_deg;
+                if (d > 180.0f)  d -= 360.0f;
+                if (d < -180.0f) d += 360.0f;
+                s_ftype_prev_deg = m1_deg;
+                s_ftype_acc += d;
+                int steps = 0;
+                while (s_ftype_acc >= 40.0f)  { s_ftype_acc -= 40.0f; ++steps; }
+                while (s_ftype_acc <= -40.0f) { s_ftype_acc += 40.0f; --steps; }
+                if (steps != 0) {
+                    int zone = fp_ftype_zone(s_pval[M1_FTYPE]);
+                    zone = ((zone + steps) % 4 + 4) % 4;
+                    s_m1_value = (int16_t)(zone * 32 + 16);
+                } else {
+                    s_m1_value = s_pval[M1_FTYPE];    /* no click yet */
+                }
+            }
         } else {
             s_m1_value = (int16_t)(norm * 127.0f);
         }
@@ -1448,9 +1747,21 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                             sound_comm_pitch_bend((uint16_t)raw);
                             break;
                         }
-                        case M1_MOD:    param_id = PARAM_FX_TYPE;        goto send_param;
+                        case M1_MOD:    param_id = PARAM_FILTER_MOD;     goto send_param;
                         case M1_FILTER: param_id = PARAM_FILTER_CUTOFF;  goto send_param;
                         case M1_RES:    param_id = PARAM_FILTER_RES;     goto send_param;
+                        case M1_FENV:   param_id = PARAM_FILTER_ENV;     goto send_param;
+                        case M1_KBD:    param_id = PARAM_FILTER_KBD;     goto send_param;
+                        case M1_FTYPE: {
+                            /* Four equal zones across the knob's travel */
+                            static uint8_t s_last_ftype_sent = 0xFF;
+                            uint8_t zone = (uint8_t)fp_ftype_zone(s_m1_value);
+                            if (zone != s_last_ftype_sent) {
+                                s_last_ftype_sent = zone;
+                                sound_comm_set_param(PARAM_FILTER_TYPE, zone);
+                            }
+                            break;
+                        }
                         case M1_VIB:    param_id = PARAM_VIBRATO;        goto send_param;
                         case M1_ATK:    param_id = PARAM_ADSR_ATTACK;    goto send_param;
                         case M1_DEC:    param_id = PARAM_ADSR_DECAY;     goto send_param;

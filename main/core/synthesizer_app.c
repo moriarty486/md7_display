@@ -298,7 +298,7 @@ static void create_ui(lv_display_t *disp) {
     lv_label_set_text(s_fp_octave_label, "C4");
     lv_obj_set_style_text_color(s_fp_octave_label, lv_color_hex(0x66CCFF), 0);
     lv_obj_set_style_text_font(s_fp_octave_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_fp_octave_label, 4, 54);
+    lv_obj_set_pos(s_fp_octave_label, 2, 92);
 
     /* Chord mode UI — own patch chip + centered chord display */
     chord_ui_create(s_page_objs[PAGE_MAIN]);
@@ -453,6 +453,34 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     (void)velocity;
     (void)user_data;
 
+    /* ── C_HIGH virtual key (note 72) ──
+     * Scanned with the keyboard so it triggers as promptly as every
+     * other key. Chord mode cycles the accidental; elsewhere it plays
+     * C5 (72 + octave) and, in Free Play, joins the disc's held-note
+     * set like a normal key. Scan sends velocity 100/0. */
+    if (note == 72) {
+        if (mode_nav_is_active()) return;
+        if (s_current_mode == SYNTH_MODE_CHORD) {
+            if (on) chord_accidental_toggle();
+            return;
+        }
+        s_btn_c_high_pressed = on;
+        int8_t oct = on ? s_synth_state.current_octave : s_btn_c_high_octave;
+        if (on) s_btn_c_high_octave = oct;  /* save for matching note-off */
+        int midi_note = 72 + (int)oct * 12;
+        if (midi_note > 127) midi_note = 127;
+        sound_comm_send_note(on ? CMD_NOTE_ON : CMD_NOTE_OFF,
+                             (uint8_t)midi_note, velocity);
+        if (on && s_current_mode == SYNTH_MODE_SETTINGS) {
+            settings_handle_c_high();
+        } else if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
+            if (on) freeplay_note_on(72, oct);
+            else    freeplay_note_off(12);
+        }
+        led_refresh();
+        return;
+    }
+
     int idx = (int)note - 60;  /* C4=60 → index 0, B4=71 → index 11 */
     if (idx < 0 || idx >= NUM_KEYS) return;
 
@@ -511,7 +539,9 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         if (midi_note < 0) midi_note = 0;
         if (midi_note > 127) midi_note = 127;
 
-        ESP_LOGI(TAG, "Note ON: %d vel %d oct=%d midi=%d ang=%.1f°",
+        /* DEBUG only — at INFO this blocks the key path ~5 ms/note at
+         * 115200 baud and visibly stutters the UI while playing. */
+        ESP_LOGD(TAG, "Note ON: %d vel %d oct=%d midi=%d ang=%.1f°",
                  note, velocity, oct, midi_note,
                  (double)(0 / 100.0));
 
@@ -533,7 +563,7 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         if (midi_note > 127) midi_note = 127;
 
         s_key_octave[idx] = -99;  /* off */
-        ESP_LOGI(TAG, "Note OFF: %d", note);
+        ESP_LOGD(TAG, "Note OFF: %d", note);
 
         if (s_current_mode == SYNTH_MODE_FREE_PLAY || sfx_mode_is_active())
             sound_comm_send_note(CMD_NOTE_OFF, (uint8_t)midi_note, 0);
@@ -550,7 +580,7 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 static void btn_gpio_poll(void) {
     static bool s_initialised = false;
     static const int s_pins[] = {
-        PIN_BTN_C_HIGH, PIN_BTN_FN,    PIN_BTN_AUX1,
+        PIN_BTN_FN,    PIN_BTN_AUX1,
         PIN_BTN_AUX2,  PIN_BTN_AUX3
     };
     #define N_BTNS (sizeof(s_pins) / sizeof(s_pins[0]))
@@ -563,8 +593,8 @@ static void btn_gpio_poll(void) {
         s_initialised = true;
     }
 
-    /* Read all 5 pins — active-low: 0 = pressed */
-    bool c_high  = (gpio_get_level((gpio_num_t)PIN_BTN_C_HIGH) == 0);
+    /* Read all 4 pins — active-low: 0 = pressed.
+     * (C_HIGH is scanned by piano_keyboard.c instead.) */
     bool fn      = (gpio_get_level((gpio_num_t)PIN_BTN_FN)     == 0);
     bool aux1    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX1)   == 0);
     bool aux2    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX2)   == 0);
@@ -593,7 +623,6 @@ static void btn_gpio_poll(void) {
     }
 
     s_btn_fn_pressed     = fn;
-    s_btn_c_high_pressed = c_high;
     s_btn_aux1_pressed   = aux1;
     s_btn_aux2_pressed   = aux2;
     s_btn_aux3_pressed   = aux3;
@@ -612,37 +641,8 @@ static void fn_key_poll(void) {
         fn_key_state_update(s_btn_fn_pressed);
     }
 
-    /* C_HIGH: sends sound in all modes, motor tracking in freeplay.
-     * In chord mode it cycles the accidental instead (no note sent). */
-    static bool s_prev_c_high = false;
-    if (s_btn_c_high_pressed != s_prev_c_high) {
-        s_prev_c_high = s_btn_c_high_pressed;
-        if (mode_nav_is_active()) {
-            /* Nav overlay active — skip C_HIGH action */
-        } else if (s_current_mode == SYNTH_MODE_CHORD) {
-            if (s_btn_c_high_pressed) chord_accidental_toggle();
-        } else if (s_btn_c_high_pressed) {
-            int8_t oct = s_synth_state.current_octave;
-            s_btn_c_high_octave = oct;  /* save for matching note-off */
-            int midi_note = 72 + (int)oct * 12;
-            if (midi_note > 127) midi_note = 127;
-            /* Always send sound — Board C no longer triggers local note */
-            sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi_note, 100);
-            if (s_current_mode == SYNTH_MODE_SETTINGS) {
-                settings_handle_c_high();
-            } else if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
-                freeplay_note_on(72, oct);
-            }
-        } else {
-            int8_t oct = s_btn_c_high_octave;
-            int midi_note = 72 + (int)oct * 12;
-            if (midi_note > 127) midi_note = 127;
-            sound_comm_send_note(CMD_NOTE_OFF, (uint8_t)midi_note, 0);
-            if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active()) {
-                freeplay_note_off(12);
-            }
-        }
-    }
+    /* C_HIGH is scanned by piano_keyboard.c → kb_note_handler (note 72),
+     * grouped with the other keys so it triggers just as promptly. */
 
     /* ── AUX2: mode-owned actions, then SFX on synth pages only ── */
     {

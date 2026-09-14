@@ -117,12 +117,25 @@ esp_err_t sound_comm_pitch_bend(uint16_t value);
  */
 esp_err_t sound_comm_ping(void);
 
-/** Enable/disable Board C's ~30 Hz VU level stream (5-byte frames).
+/** Enable/disable Board C's ~50 Hz VU level stream (5-byte frames).
  *  Board C stops sending immediately when disabled. */
 esp_err_t sound_comm_set_vu_stream(bool on);
 
 /** Latest VU level reported by Board C (0-100). */
 uint8_t sound_comm_get_vu_level(void);
+
+/** Enable/disable Board C's ~50 Hz waveform stream (128 samples/frame). */
+esp_err_t sound_comm_set_wave_stream(bool on);
+
+/** Copy the latest waveform frame (signed 8-bit samples).  Returns the
+ *  number of samples copied, or 0 if no (stable) frame is available. */
+uint8_t sound_comm_get_waveform(int8_t *dst, uint8_t max_len);
+
+/* ── Stream/link diagnostics ── */
+/** Waveform frames received since boot (fresh-frame detector). */
+uint32_t sound_comm_get_wave_gen(void);
+/** RX checksum failures since boot (link integrity). */
+uint32_t sound_comm_get_csum_errors(void);
 
 /**
  * Check if Board C is alive (PONG received within last 2 seconds).

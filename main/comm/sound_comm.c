@@ -42,6 +42,11 @@ static volatile uint32_t s_board_c_dj_status_generation = 0;
 static volatile uint32_t s_board_c_dj_current[2] = {0, 0};
 static volatile uint32_t s_board_c_dj_total[2] = {0, 0};
 static volatile uint8_t s_vu_level = 0;   /* real VU level from Board C, 0-100 */
+/* Waveform scope frame from Board C (128 signed samples, 50 Hz while on) */
+static uint8_t s_wave_buf[128];
+static volatile uint8_t  s_wave_len = 0;
+static volatile uint32_t s_wave_gen = 0;
+static volatile uint32_t s_rx_csum_err = 0;  /* RX checksum failures (link health) */
 
 static void log_usb_headset_report(const uint8_t *report, uint8_t length,
                                    uint8_t volume)
@@ -239,14 +244,16 @@ static void sound_comm_rx_task(void *pvParameters)
             if (b == calc) {
                 cmd = buf[0];
 
-                /* Print received frame */
-                char hex_buf[256];
-                size_t hex_off = 0;
-                for (uint8_t i = 0; i < data_idx && hex_off < sizeof(hex_buf) - 4; i++) {
-                    hex_off += snprintf(hex_buf + hex_off, sizeof(hex_buf) - hex_off,
-                                        "%02X ", buf[i]);
-                }
-                if (cmd != CMD_PONG) {
+                /* Hex dump only for low-rate frames — building it costs
+                 * ~133 snprintf() for every 30 Hz waveform frame otherwise. */
+                if (cmd != CMD_PONG && cmd != CMD_VU_LEVEL &&
+                    cmd != CMD_WAVE_DATA) {
+                    char hex_buf[256];
+                    size_t hex_off = 0;
+                    for (uint8_t i = 0; i < data_idx && hex_off < sizeof(hex_buf) - 4; i++) {
+                        hex_off += snprintf(hex_buf + hex_off, sizeof(hex_buf) - hex_off,
+                                            "%02X ", buf[i]);
+                    }
                     ESP_LOGD(TAG, "RX cmd=0x%02X  data[%d]: %s", cmd, data_idx, hex_buf);
                 }
 
@@ -255,7 +262,7 @@ static void sound_comm_rx_task(void *pvParameters)
                     if (data_idx >= 2) {
                         s_ack_received = true;
                         s_ack_note     = buf[1];
-                        ESP_LOGI(TAG, "ACK keypress note=%d", buf[1]);
+                        ESP_LOGD(TAG, "ACK keypress note=%d", buf[1]);
                     }
                 } else if (cmd == CMD_PONG) {
                     s_last_pong_us = esp_timer_get_time();
@@ -346,6 +353,14 @@ static void sound_comm_rx_task(void *pvParameters)
                     /* Real VU: Board C's output peak, 0-100 (Free Play page) */
                     s_vu_level = buf[1];
                 }
+                else if (cmd == CMD_WAVE_DATA && data_idx >= 2) {
+                    /* Waveform frame: signed samples in buf[1..] */
+                    uint8_t n = (uint8_t)(data_idx - 1);
+                    if (n > sizeof(s_wave_buf)) n = sizeof(s_wave_buf);
+                    for (uint8_t i = 0; i < n; i++) s_wave_buf[i] = buf[1 + i];
+                    s_wave_len = n;
+                    s_wave_gen++;
+                }
                 else if (cmd == CMD_HP_STATUS && data_idx >= 2) {
                     s_hp_plugged = (buf[1] != 0);
                     ESP_LOGD(TAG, "HP %s", s_hp_plugged ? "plugged" : "unplugged");
@@ -381,6 +396,7 @@ static void sound_comm_rx_task(void *pvParameters)
                     sound_comm_test_ack(seq);
                 }
             } else {
+                s_rx_csum_err++;
                 ESP_LOGW(TAG, "RX checksum mismatch: calc=0x%02X got=0x%02X", calc, b);
             }
             state = RXS_SYNC;
@@ -494,7 +510,7 @@ static esp_err_t sound_comm_send_note_with_retry(uint8_t cmd,
             ESP_LOGW(TAG, "Retransmit attempt %d/%d for cmd=0x%02X note=%d",
                      attempt + 1, KEYPRESS_MAX_RETRIES, cmd, note);
         } else {
-            ESP_LOGI(TAG, "NOTE_%s  note=%d  velocity=%d",
+            ESP_LOGD(TAG, "NOTE_%s  note=%d  velocity=%d",
                      (cmd == CMD_NOTE_ON) ? "ON" : "OFF", note, velocity);
         }
 
@@ -586,6 +602,24 @@ esp_err_t sound_comm_set_vu_stream(bool on)
     uint8_t en = on ? 1 : 0;
     return sound_comm_send_frame(CMD_VU_STREAM, &en, 1);
 }
+
+esp_err_t sound_comm_set_wave_stream(bool on)
+{
+    uint8_t en = on ? 1 : 0;
+    return sound_comm_send_frame(CMD_WAVE_STREAM, &en, 1);
+}
+
+uint8_t sound_comm_get_waveform(int8_t *dst, uint8_t max_len)
+{
+    uint32_t g1 = s_wave_gen;
+    uint8_t n = s_wave_len;
+    if (n > max_len) n = max_len;
+    for (uint8_t i = 0; i < n; i++) dst[i] = (int8_t)s_wave_buf[i];
+    return (s_wave_gen == g1) ? n : 0;   /* torn frame — retry next tick */
+}
+
+uint32_t sound_comm_get_wave_gen(void)    { return s_wave_gen; }
+uint32_t sound_comm_get_csum_errors(void) { return s_rx_csum_err; }
 
 bool sound_comm_is_alive(void)
 {

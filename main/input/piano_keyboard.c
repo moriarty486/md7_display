@@ -15,22 +15,28 @@
 
 static const char *TAG = "KB";
 
-/* MIDI note numbers for C4 through B4 (12 keys) */
-static const uint8_t s_note_map[NUM_PIANO_KEYS] = {
-    60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71
+/* Scanned inputs: the 12 piano keys + the C_HIGH virtual key (the button
+ * now lives on Board A). C_HIGH rides the same 10 ms scan as the piano
+ * keys so it triggers just as promptly. Note: bit 12 of the keypress
+ * bitmask carries C_HIGH; Board C's 12-entry diff map ignores it. */
+#define NUM_SCAN_KEYS (NUM_PIANO_KEYS + 1)
+
+/* MIDI note numbers for C4 through B4, plus C_HIGH (C5 = 72) */
+static const uint8_t s_note_map[NUM_SCAN_KEYS] = {
+    60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72
 };
 
 /* GPIO pins in order */
-static const int s_key_pins[NUM_PIANO_KEYS] = {
+static const int s_key_pins[NUM_SCAN_KEYS] = {
     PIN_KEY_1,  PIN_KEY_2,  PIN_KEY_3,  PIN_KEY_4,  PIN_KEY_5,
     PIN_KEY_6,  PIN_KEY_7,  PIN_KEY_8,  PIN_KEY_9,  PIN_KEY_10,
-    PIN_KEY_11, PIN_KEY_12
+    PIN_KEY_11, PIN_KEY_12, PIN_BTN_C_HIGH
 };
 
 static TaskHandle_t s_scan_task = NULL;
 static piano_key_callback_t s_callback = NULL;
 static void *s_cb_user_data = NULL;
-static int s_previous_state[NUM_PIANO_KEYS];
+static int s_previous_state[NUM_SCAN_KEYS];
 static piano_bitmask_sender_t s_bitmask_sender = NULL;
 
 /* 1 FreeRTOS tick at 100 Hz = 10 ms.
@@ -39,16 +45,16 @@ static piano_bitmask_sender_t s_bitmask_sender = NULL;
 #define SCAN_PERIOD_MS 10
 
 static void scan_task(void *arg) {
-    int current_state[NUM_PIANO_KEYS];
+    int current_state[NUM_SCAN_KEYS];
 
     for (;;) {
-        for (int i = 0; i < NUM_PIANO_KEYS; i++) {
+        for (int i = 0; i < NUM_SCAN_KEYS; i++) {
             current_state[i] = gpio_get_level(s_key_pins[i]);
         }
 
         /* Build bitmask of currently pressed keys (active low: 0 = pressed) */
         uint16_t mask = 0;
-        for (int i = 0; i < NUM_PIANO_KEYS; i++) {
+        for (int i = 0; i < NUM_SCAN_KEYS; i++) {
             if (current_state[i] == 0) {
                 mask |= (1U << i);
             }
@@ -61,7 +67,7 @@ static void scan_task(void *arg) {
             s_bitmask_sender(mask);
         }
 
-        for (int i = 0; i < NUM_PIANO_KEYS; i++) {
+        for (int i = 0; i < NUM_SCAN_KEYS; i++) {
             if (current_state[i] != s_previous_state[i]) {
                 s_previous_state[i] = current_state[i];
 
@@ -87,7 +93,7 @@ esp_err_t piano_keyboard_init(piano_key_callback_t callback,
         .intr_type = GPIO_INTR_DISABLE,
     };
 
-    for (int i = 0; i < NUM_PIANO_KEYS; i++) {
+    for (int i = 0; i < NUM_SCAN_KEYS; i++) {
         cfg.pin_bit_mask |= (1ULL << s_key_pins[i]);
     }
 
@@ -101,7 +107,7 @@ esp_err_t piano_keyboard_init(piano_key_callback_t callback,
     s_cb_user_data = user_data;
 
     /* Initialise previous state */
-    for (int i = 0; i < NUM_PIANO_KEYS; i++) {
+    for (int i = 0; i < NUM_SCAN_KEYS; i++) {
         s_previous_state[i] = gpio_get_level(s_key_pins[i]);
     }
 
@@ -112,7 +118,7 @@ esp_err_t piano_keyboard_init(piano_key_callback_t callback,
         return ESP_ERR_NO_MEM;
     }
 
-    ESP_LOGI(TAG, "Piano keyboard initialised (%d keys)", NUM_PIANO_KEYS);
+    ESP_LOGI(TAG, "Piano keyboard initialised (%d keys + C_HIGH)", NUM_PIANO_KEYS);
     return ESP_OK;
 }
 

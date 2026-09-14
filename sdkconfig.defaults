@@ -1,9 +1,23 @@
 # LVGL Snapshot support (required by screen_capture)
 CONFIG_LV_USE_SNAPSHOT=y
 
+# 1 kHz FreeRTOS tick — the esp_lvgl_port task adds vTaskDelay(1) after
+# every pass; at the 100 Hz default that wasted 10 ms per pass and capped
+# the whole UI at ~33 fps. At 1 kHz the penalty is 1 ms (~50 fps).
+CONFIG_FREERTOS_HZ=1000
+
 # LVGL memory pool — 64 KB was exhausted at boot by the nav-style SFX page
 # (lv_realloc NULL -> LV_ASSERT_NULL silent while(1) -> IDLE0 watchdog)
 CONFIG_LV_MEM_SIZE_KILOBYTES=128
 
+# Display refresh at 50 Hz (was the 33 ms default) — the Free Play VU meter
+# and waveform scope stream at 50 Hz from Board C and need the cadence to
+# render each frame without beating.
+CONFIG_LV_DEF_REFR_PERIOD=20
+
 # Main task stack — needs room for lv_refr_now() during boot
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+
+# Montserrat 12 — dense FILTER column labels (BEND/MOD/FILT/RES/ENV/KBD
+# at Ø24, LP12/LP24/BP/HP type selector)
+CONFIG_LV_FONT_MONTSERRAT_12=y
