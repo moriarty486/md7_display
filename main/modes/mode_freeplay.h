@@ -22,7 +22,6 @@ extern int64_t s_last_cycle_us;
 extern int64_t s_m0_cycle_dwell_us;
 extern int   s_m0_cycle_idx;
 extern lv_obj_t *s_fp_engine_label;
-extern lv_obj_t *s_fp_octave_label;
 extern lv_obj_t *s_fp_pitch_label;
 
 /* ── Public API ────────────────────────────────── */

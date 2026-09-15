@@ -294,12 +294,6 @@ static void create_ui(lv_display_t *disp) {
     freeplay_ui_create(s_page_objs[PAGE_MAIN]);
     ESP_LOGI(TAG, "create_ui: freeplay");
 
-    s_fp_octave_label = lv_label_create(s_page_objs[PAGE_MAIN]);
-    lv_label_set_text(s_fp_octave_label, "C4");
-    lv_obj_set_style_text_color(s_fp_octave_label, lv_color_hex(0x66CCFF), 0);
-    lv_obj_set_style_text_font(s_fp_octave_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_fp_octave_label, 2, 92);
-
     /* Chord mode UI — own patch chip + centered chord display */
     chord_ui_create(s_page_objs[PAGE_MAIN]);
     ESP_LOGI(TAG, "create_ui: chord");
@@ -1386,17 +1380,16 @@ static void app_flush_cb(lv_display_t *disp, const lv_area_t *area,
     uint16_t y1 = (uint16_t)(area->y1 + 12);
     uint16_t y2 = (uint16_t)(area->y2 + 12);
 
+    /* Window commands batched into 2-byte-pair SPI transactions: each
+     * polling transmit costs ~100s of µs on this bus, and the old
+     * byte-at-a-time path (11 transactions per flush) was a measurable
+     * chunk of every render pass. */
     uint8_t d[4];
-
-    lcd_cmd(0x2A);                 /* SET_COLUMN_ADDRESS */
     d[0] = x1 >> 8; d[1] = x1 & 0xFF; d[2] = x2 >> 8; d[3] = x2 & 0xFF;
-    for (int i = 0; i < 4; i++) lcd_data(d[i]);
-
-    lcd_cmd(0x2B);                 /* SET_PAGE_ADDRESS */
+    lcd_cmd4(0x2A, d);            /* SET_COLUMN_ADDRESS */
     d[0] = y1 >> 8; d[1] = y1 & 0xFF; d[2] = y2 >> 8; d[3] = y2 & 0xFF;
-    for (int i = 0; i < 4; i++) lcd_data(d[i]);
-
-    lcd_cmd(0x2C);                 /* WRITE_MEMORY_START */
+    lcd_cmd4(0x2B, d);            /* SET_PAGE_ADDRESS */
+    lcd_cmd(0x2C);                /* WRITE_MEMORY_START */
 
     size_t len = (size_t)(area->x2 - area->x1 + 1) *
                  (size_t)(area->y2 - area->y1 + 1) * 2;
@@ -1440,7 +1433,7 @@ esp_err_t synthesizer_app_init(void) {
     port_cfg.task_max_sleep_ms = 5;  /* never idle-sleep long — responsive rendering */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
-    ESP_LOGI(TAG, "Creating LVGL display (428x142, single-buffer, PARTIAL, 40MHz SPI)");
+    ESP_LOGI(TAG, "Creating LVGL display (428x142, single-buffer, PARTIAL, 80MHz SPI)");
 
     if (lvgl_port_lock(0)) {
         lcd_raw_init();
@@ -1476,8 +1469,8 @@ esp_err_t synthesizer_app_init(void) {
      *     Pinned to CPU1: it must never busy-loop on CPU0 and
      *     starve IDLE0 into the task watchdog.  */
     xTaskCreatePinnedToCore(synth_octave_poll_task, "octave_poll", 8192, NULL,
-                            4, NULL, 1);
-    ESP_LOGI(TAG, "Octave poll task created (stack 8K, priority 4, CPU1)");
+                            4, NULL, 0);
+    ESP_LOGI(TAG, "Octave poll task created (stack 8K, priority 4, CPU0)");
 
     boot_bar_set(8);
 

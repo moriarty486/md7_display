@@ -219,7 +219,7 @@ void chord_ui_exit(void)
     if (!s_ui_root) return;
     if (lvgl_port_lock(0)) {
         lv_obj_add_flag(s_ui_root, LV_OBJ_FLAG_HIDDEN);
-        freeplay_ui_hide_shared(false);  /* restore Free Play chip + octave label */
+        freeplay_ui_hide_shared(false);  /* restore Free Play chip */
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
     }

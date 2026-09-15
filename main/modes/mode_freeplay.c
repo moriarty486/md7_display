@@ -23,7 +23,6 @@ extern synth_state_t s_synth_state;   /* shared synth state (octave) */
 
 /* ── UI labels (set by create_ui) ──────────────── */
 lv_obj_t *s_fp_engine_label = NULL;
-lv_obj_t *s_fp_octave_label = NULL;
 lv_obj_t *s_fp_pitch_label  = NULL;
 
 /* ── Patch browsing ────────────────────────────── */
@@ -75,12 +74,11 @@ static bool    s_ftype_seeded;
 #define M1_BEND_TRAVEL_DEG          90.0f
 #define M1_BEND_CENTER_DEADBAND_DEG 1.5f
 
-/* ── AUX3 settings menu (global across the disc modes) ── */
-#define FP_MENU_HOLD_US  8000000      /* strip stays up this long after AUX3 */
+/* ── AUX3 settings menu (global across the disc modes) ──
+ * No overlay strip any more: the selected control lights up directly on
+ * the panel (fp_role_highlight_update) for this long after AUX3. */
+#define FP_MENU_HOLD_US  8000000
 static int64_t s_fp_menu_until_us;
-static lv_obj_t *s_fp_set_strip = NULL;
-static lv_obj_t *s_fp_set_cell[M1_ROLE_COUNT];
-static lv_obj_t *s_fp_set_val[M1_ROLE_COUNT];
 
 /* ── Disc modes (AUX1 cycles) ─────────────────────────────
  * FREE PLAY : M0 = note tracker + octave knob, M1 = expression disc
@@ -159,8 +157,8 @@ static void freeplay_ui_refresh_disc_mode(void);
 static void fp_mode_chip_update(void);
 static void fp_disc_reset(void);
 static void freeplay_apply_disc_mode(void);
-static void fp_settings_strip_show(bool on);
-static void fp_settings_strip_sync(void);
+static void fp_role_highlight_update(void);
+static void fp_role_chip_sync(void);
 static void fp_apply_m1_for_disc_mode(void);
 static void fp_apply_param_role(void);
 static void fp_role_chip_refresh_text(void);
@@ -172,11 +170,7 @@ static lv_obj_t *s_fp_ui_root      = NULL;   /* hidden outside Free Play */
 static lv_obj_t *s_fp_engine_chip  = NULL;   /* patch chip (shared w/ sampler) */
 static lv_obj_t *s_fp_patch_lbl    = NULL;   /* "#123" inside chip */
 static lv_obj_t *s_fp_role_chip    = NULL;   /* M1 role chip */
-static lv_obj_t *s_fp_oct_cap      = NULL;   /* "OCT" caption */
 static lv_obj_t *s_fp_oct_seg[5]   = { NULL };  /* octave meter segments */
-static lv_obj_t *s_fp_val_bar      = NULL;   /* M1 value meter track */
-static lv_obj_t *s_fp_val_fill     = NULL;   /* M1 value meter fill */
-static lv_obj_t *s_fp_val_txt      = NULL;   /* M1 value text */
 static int8_t    s_fp_last_octave  = -99;
 static uint32_t  s_fp_accent_color = 0x00FFCC;
 
@@ -303,9 +297,11 @@ static void fp_ui_apply_accent_locked(void)
                                       lv_color_hex((int)s_fp_accent_color), 0);
 }
 
-/* Recolour role chip / value bar for the active M1 role (locks LVGL) */
+/* Recolour role chip for the active M1 role (FREE PLAY only — in
+ * STRUM/ARP the chip always shows the mode readout, never AUX3 state). */
 static void freeplay_ui_refresh_role(void)
 {
+    if (s_disc_mode != FP_DISC_FREE) return;
     uint32_t c = s_fp_role_colors[s_m1_role];
     if (lvgl_port_lock(0)) {
         if (s_fp_role_chip)
@@ -332,10 +328,16 @@ static void freeplay_ui_refresh_role(void)
 #define MD_VU_GREEN    0x39FF14
 #define MD_VU_RED      0xFF2D2D
 #define MD_VU_RED_FROM 16
+/* Repaint cap for the meter: with notes sounding the level stream moves
+ * at up to 50 Hz, and every level-change repaint costs a render area —
+ * 25 Hz is visually identical for a level meter. */
+#define MD_VU_PAINT_MIN_US 40000
 
 static lv_obj_t *s_md_env_line = NULL;
 static lv_obj_t *s_md_fader_fill[4]  = { NULL };
 static lv_obj_t *s_md_fader_thumb[4] = { NULL };
+static lv_obj_t *s_md_fader_track[4] = { NULL };   /* AUX3 highlight target */
+static lv_obj_t *s_md_fader_lbl[4]   = { NULL };
 static lv_obj_t *s_md_vol_arc  = NULL;   /* lv_arc — real circular value arc */
 static lv_obj_t *s_md_vol_dot  = NULL;
 static lv_obj_t *s_md_vol_cap  = NULL;   /* "SPEAKER VOL"/"HEADPHONE VOL"/"USB VOL" */
@@ -343,17 +345,23 @@ static lv_obj_t *s_md_vol_val  = NULL;   /* active output volume, e.g. "62%" */
 static lv_obj_t *s_md_meter_bar[MD_VU_BARS] = { NULL };
 static lv_obj_t *s_md_knob_arc[6] = { NULL };   /* BEND/MOD/FILT/RES/ENV/KBD arcs */
 static lv_obj_t *s_md_knob_val[6] = { NULL };
+static lv_obj_t *s_md_knob_ring[6] = { NULL };  /* ring outlines — AUX3 highlight */
 static int16_t   s_md_knob_last[6] = { INT16_MIN, INT16_MIN, INT16_MIN,
                                        INT16_MIN, INT16_MIN, INT16_MIN };
 static lv_obj_t *s_md_ftype_btn[4] = { NULL };  /* LP12/LP24/BP/HP selector */
 static lv_obj_t *s_md_ftype_lbl[4] = { NULL };
+static lv_obj_t *s_md_ftype_frame = NULL;       /* selector outline — AUX3 highlight */
+static lv_obj_t *s_md_vib_chip = NULL;          /* VIB readout — AUX3 highlight */
+static lv_obj_t *s_md_vib_lbl  = NULL;
 static int8_t    s_md_ftype_last = -1;
 static int16_t   s_md_env_last[4] = { -1, -1, -1, -1 };
 static uint8_t   s_md_vol_last = 255;
 static int8_t    s_md_vol_kind_last = -1;
 static int8_t    s_md_vu_level = 0;
 static int8_t    s_md_vu_shown = -1;
+static bool      s_md_vu_lit[MD_VU_BARS] = { false };  /* mirrored on-screen state */
 static int64_t   s_md_vu_step_us;
+static int64_t   s_md_vu_paint_us;
 /* Real-VU stream control (Board C streams only while this page is shown) */
 static bool      s_vu_stream_on = false;
 static int64_t   s_vu_assert_us;
@@ -365,12 +373,15 @@ static lv_point_precise_t s_md_env_pts[5];
 static lv_obj_t *s_md_wave_line = NULL;
 static lv_point_precise_t s_md_wave_pts[128];
 static float s_wave_gain = 6.0f;   /* display auto-gain (AMY output is quiet) */
+/* Last (role, value) pushed to the role chip by fp_role_chip_sync */
+static int16_t s_chip_sync_val  = INT16_MIN;
+static int8_t  s_chip_sync_role = -1;
 
 /* "FILT 64" — the role chip doubles as the live value readout. */
 static void fp_role_chip_refresh_text(void)
 {
     if (!s_fp_pitch_label) return;
-    if (s_disc_mode != FP_DISC_FREE && !fp_menu_active()) return;
+    if (s_disc_mode != FP_DISC_FREE) return;   /* the disc mode owns the chip */
     if (s_m1_role == M1_BEND) {
         lv_label_set_text_fmt(s_fp_pitch_label, "%s %+d",
                               s_m1_role_names[s_m1_role], (int)s_pval[s_m1_role]);
@@ -471,10 +482,20 @@ static void fp_md_vol_update(void)
  * 0..127.  The LP12/LP24/BP/HP selector highlights the FTYP role's zone. */
 static void fp_md_knobs_update(void)
 {
+    /* Values change at most every poll tick; the knob labels/arcs are a
+     * secondary readout of the same value the role chip shows, and every
+     * extra invalidated area costs a full small-area render pass.  Cap
+     * their refresh at 20 Hz — the chip stays at full rate. */
+    static int64_t s_knob_upd_us = 0;
+    int64_t knob_now = esp_timer_get_time();
+    bool knob_due = (knob_now - s_knob_upd_us) >= 50000;
+
     for (int i = 0; i < 6; i++) {
         int16_t v = s_pval[M1_BEND + i];
         if (v == s_md_knob_last[i]) continue;
+        if (!knob_due) continue;             /* draw later, keep last */
         s_md_knob_last[i] = v;
+        s_knob_upd_us = knob_now;
         if (!s_md_knob_arc[i] || !s_md_knob_val[i]) continue;
         if (lvgl_port_lock(0)) {
             if (i == 0) {                       /* M1_BEND — bipolar */
@@ -514,16 +535,27 @@ static void fp_md_knobs_update(void)
 
 static void fp_md_vu_paint(void)
 {
+    /* Only restyle segments whose lit state actually changed: a full
+     * 20-bar repaint issues 40 style refreshes, and on this board every
+     * extra invalidated area costs a whole small-area render pass.  With
+     * notes sounding the level arrives at up to 50 Hz, which made the
+     * scope and value readouts visibly drop while a chord was held. */
     if (lvgl_port_lock(0)) {
+        bool any = false;
         for (int i = 0; i < MD_VU_BARS; i++) {
-            uint32_t col = 0x18181E;   /* unlit */
-            if (i < s_md_vu_level) {
-                col = (i >= MD_VU_RED_FROM) ? MD_VU_RED : MD_VU_GREEN;
-            }
+            bool lit = (i < s_md_vu_level);
+            if (lit == s_md_vu_lit[i]) continue;
+            s_md_vu_lit[i] = lit;
+            uint32_t col = lit
+                ? (uint32_t)((i >= MD_VU_RED_FROM) ? MD_VU_RED : MD_VU_GREEN)
+                : 0x18181E;   /* unlit */
             lv_obj_set_style_bg_color(s_md_meter_bar[i], lv_color_hex((int)col), 0);
             lv_obj_set_style_border_color(s_md_meter_bar[i], lv_color_hex((int)col), 0);
+            any = true;
         }
-        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        if (any) {
+            lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        }
         lvgl_port_unlock();
     }
 }
@@ -550,7 +582,9 @@ static void fp_md_vu_step(void)
         s_md_vu_step_us = now;
         s_md_vu_level--;
     }
-    if (s_md_vu_level != s_md_vu_shown) {
+    if (s_md_vu_level != s_md_vu_shown &&
+        (now - s_md_vu_paint_us) >= MD_VU_PAINT_MIN_US) {
+        s_md_vu_paint_us = now;
         s_md_vu_shown = s_md_vu_level;
         fp_md_vu_paint();
     }
@@ -577,6 +611,17 @@ static void fp_md_wave_update(void)
     uint32_t gen = sound_comm_get_wave_gen();
     if (gen == s_wave_drawn_gen) return;   /* no fresh frame yet */
 
+    /* Every 2nd frame: a full-area SW redraw of the 64-segment trace is
+     * the single most expensive repaint on this bus, and with it running
+     * at Board C's full stream rate the LVGL pass couldn't also repaint
+     * the M1 value readouts every frame.  ~15 Hz still reads as a live
+     * scope; the value chips now update on every pass. */
+    static uint8_t s_wave_skip;
+    if (++s_wave_skip & 1) {
+        s_wave_drawn_gen = gen;
+        return;
+    }
+
     int8_t w[128];
     uint8_t n = sound_comm_get_waveform(w, sizeof(w));
     if (n < 2) return;                     /* torn read — retry next call */
@@ -597,7 +642,7 @@ static void fp_md_wave_update(void)
     }
 
     /* Dense trace check: 64 output points (peak-preserving fold of pairs)
-     * is plenty for a 140-px box and halves lv_line's per-segment draw
+     * is plenty for a 90-px box and halves lv_line's per-segment draw
      * cost — the trace is the most expensive repaint on screen. */
     uint8_t m = (uint8_t)((n + 1) / 2);
     if (m < 2) return;                             /* degenerate frame */
@@ -608,8 +653,8 @@ static void fp_md_wave_update(void)
         v = (int32_t)((float)v * s_wave_gain);
         if (v > 127)  v = 127;
         if (v < -127) v = -127;
-        s_md_wave_pts[i].x = 2 + (i * 135) / (m - 1);
-        s_md_wave_pts[i].y = 23 - (v * 19) / 127;  /* centred in the 140×46 box */
+        s_md_wave_pts[i].x = 2 + (i * 85) / (m - 1);
+        s_md_wave_pts[i].y = 23 - (v * 19) / 127;  /* centred in the 90×46 box */
     }
 
     if (lvgl_port_lock(0)) {
@@ -631,10 +676,12 @@ static void fp_md_live_timer_cb(lv_timer_t *t)
 {
     (void)t;
     if (!s_fp_ui_root || lv_obj_has_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN)) return;
+    fp_role_chip_sync();          /* role chip text + AUX3 highlight (value-driven) */
+    fp_md_env_update();           /* ADSR curve + faders */
     fp_md_vol_update();
     fp_md_knobs_update();
     fp_md_vu_step();
-    fp_md_wave_update();
+    fp_md_wave_update();          /* scope trace (decimated, see update fn) */
 }
 
 /* Build the ENVELOPE + OUTPUT sections (called from ui_create). */
@@ -655,7 +702,8 @@ static void fp_md_panel_create(void)
     /* A/D/S/R faders — 4 columns, 17 px pitch */
     for (int i = 0; i < 4; i++) {
         lv_coord_t cx = (lv_coord_t)(271 + i * 17);
-        fp_make_rect(s_fp_ui_root, cx + 5, 70, 6, MD_FADER_H, 0x17171C, 0x232330);
+        s_md_fader_track[i] = fp_make_rect(s_fp_ui_root, cx + 5, 70, 6,
+                                           MD_FADER_H, 0x17171C, 0x232330);
         s_md_fader_fill[i] = fp_make_rect(s_fp_ui_root, cx + 6,
                                           70 + MD_FADER_H - 3, 4, 2,
                                           0x7B61FF, 0x7B61FF);
@@ -674,7 +722,19 @@ static void fp_md_panel_create(void)
         lv_obj_set_width(lab, 16);
         lv_obj_set_style_text_align(lab, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(lab, cx + 2, 120);
+        s_md_fader_lbl[i] = lab;
     }
+
+    /* VIB readout (it has no knob on the panel) — sits in the OSC column's
+     * empty bottom-left corner; lights up while VIB owns the AUX3 edit. */
+    s_md_vib_chip = fp_make_rect(s_fp_ui_root, 2, 110, 56, 16,
+                                 0x101720, 0x2A3448);
+    s_md_vib_lbl = lv_label_create(s_md_vib_chip);
+    lv_label_set_text(s_md_vib_lbl, "VIB 0");
+    lv_obj_set_style_text_color(s_md_vib_lbl, lv_color_hex(0x606078), 0);
+    lv_obj_set_style_text_font(s_md_vib_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_pad_all(s_md_vib_lbl, 0, 0);
+    lv_obj_center(s_md_vib_lbl);
 
     /* FILTER slot (design node 1:2): six round 270° arcs in a 4×2 grid —
      * row 1 the expression + filter knobs (BEND/MOD/FILT/RES), row 2 the
@@ -695,6 +755,7 @@ static void fp_md_panel_create(void)
         lv_obj_set_style_border_color(kring, lv_color_hex(0x22222A), 0);
         lv_obj_clear_flag(kring, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scrollbar_mode(kring, LV_SCROLLBAR_MODE_OFF);
+        s_md_knob_ring[i] = kring;
 
         s_md_knob_arc[i] = lv_arc_create(s_fp_ui_root);
         lv_obj_set_size(s_md_knob_arc[i], 24, 24);
@@ -733,7 +794,12 @@ static void fp_md_panel_create(void)
     }
 
     /* Filter-type selector — 2×2 cluster in the bottom row's free cells
-     * (design node 1:2's LP / BP / HP buttons + AMY's 24 dB LPF). */
+     * (design node 1:2's LP / BP / HP buttons + AMY's 24 dB LPF).  The
+     * outline lights up while TYPE owns the AUX3 edit. */
+    s_md_ftype_frame = fp_make_rect(s_fp_ui_root, 204, 79, 66, 39,
+                                    0x000000, 0x22222A);
+    lv_obj_set_style_bg_opa(s_md_ftype_frame, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(s_md_ftype_frame, 4, 0);
     for (int i = 0; i < 4; i++) {
         lv_coord_t bx = (lv_coord_t)(207 + (i % 2) * 31);
         lv_coord_t by = (lv_coord_t)((i < 2) ? 82 : 100);
@@ -874,23 +940,17 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(s_fp_disc_label, 0, 0);
     lv_obj_center(s_fp_disc_label);
 
-    /* OCT caption + 5-segment octave meter — lives UNDER the waveform
-     * window (design node 1:2's OSCILLATOR column) */
-    s_fp_oct_cap = lv_label_create(s_fp_ui_root);
-    lv_label_set_text(s_fp_oct_cap, "OCT");
-    lv_obj_set_style_text_color(s_fp_oct_cap, lv_color_hex(0x556077), 0);
-    lv_obj_set_style_text_font(s_fp_oct_cap, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_fp_oct_cap, 2, 78);
-
+    /* 5-segment octave meter — lives UNDER the waveform window with the
+     * same 90-px span (the lit segment's colour shows the octave). */
     for (int i = 0; i < 5; i++) {
-        s_fp_oct_seg[i] = fp_make_rect(s_fp_ui_root, 26 + i * 24, 76, 22, 16,
+        s_fp_oct_seg[i] = fp_make_rect(s_fp_ui_root, 6 + i * 18, 76, 16, 16,
                                        0x000000, 0x2A3448);
     }
 
     /* Waveform scope — top-left of the panel (128-sample trace from
-     * Board C at 50 Hz while this page is shown); narrowed to 140 px to
-     * give the FILTER column room for six knobs + the type selector. */
-    fp_make_rect(s_fp_ui_root, 6, 24, 140, 46, 0x080810, 0x1E1E26);
+     * Board C at 50 Hz while this page is shown); 90 px wide, the same
+     * width as the role chip next to the patch name. */
+    fp_make_rect(s_fp_ui_root, 6, 24, 90, 46, 0x080810, 0x1E1E26);
     s_md_wave_line = lv_line_create(s_fp_ui_root);
     lv_obj_set_pos(s_md_wave_line, 6, 24);
     lv_obj_set_style_line_width(s_md_wave_line, 2, 0);
@@ -915,45 +975,8 @@ void freeplay_ui_create(lv_obj_t *parent)
     /* (The old M1 value bar at 334,22 was retired — the role chip now
      * carries the live value and the OUTPUT section takes that corner.) */
 
-    /* ── Global settings strip (AUX3) — all twelve parameters at once ── */
-    s_fp_set_strip = lv_obj_create(s_fp_ui_root);
-    lv_obj_set_size(s_fp_set_strip, 424, 32);
-    lv_obj_set_pos(s_fp_set_strip, 2, 106);
-    lv_obj_set_style_bg_opa(s_fp_set_strip, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_fp_set_strip, 0, 0);
-    lv_obj_set_style_pad_all(s_fp_set_strip, 0, 0);
-    lv_obj_clear_flag(s_fp_set_strip, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scrollbar_mode(s_fp_set_strip, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_add_flag(s_fp_set_strip, LV_OBJ_FLAG_HIDDEN);
-
-    for (int i = 0; i < M1_ROLE_COUNT; i++) {
-        s_fp_set_cell[i] = fp_make_rect(s_fp_set_strip, (lv_coord_t)(i * 35),
-                                        0, 34, 30, 0x101720, 0x2A3448);
-
-        lv_obj_t *nm = lv_label_create(s_fp_set_cell[i]);
-        lv_label_set_text(nm, s_m1_short_names[i]);
-        lv_obj_set_style_text_color(nm, lv_color_hex(0x7A7F8C), 0);
-        lv_obj_set_style_text_font(nm, &lv_font_montserrat_12, 0);
-        lv_obj_set_width(nm, 34);
-        lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_pad_all(nm, 0, 0);
-        lv_obj_set_pos(nm, 0, 1);
-
-        s_fp_set_val[i] = lv_label_create(s_fp_set_cell[i]);
-        lv_label_set_text(s_fp_set_val[i], "0");
-        lv_obj_set_style_text_color(s_fp_set_val[i], lv_color_hex(0x7A7F8C), 0);
-        lv_obj_set_style_text_font(s_fp_set_val[i], &lv_font_montserrat_12, 0);
-        lv_obj_set_width(s_fp_set_val[i], 34);
-        lv_obj_set_style_text_align(s_fp_set_val[i], LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_pad_all(s_fp_set_val[i], 0, 0);
-        lv_obj_set_pos(s_fp_set_val[i], 0, 14);
-    }
-
     /* MD-1 design panel: ENVELOPE + OUTPUT sections (Figma node 1:2) */
     fp_md_panel_create();
-
-    /* The AUX3 strip is a modal overlay — keep it above the panel. */
-    lv_obj_move_foreground(s_fp_set_strip);
 }
 
 void freeplay_ui_enter(void)
@@ -962,7 +985,7 @@ void freeplay_ui_enter(void)
     /* Force patch re-send — another mode (sampler/SFX/drum looper) may have
      * changed Board C's active FX while we were away. */
     s_last_sound_fx = -1;
-    freeplay_ui_hide_shared(false);  /* make sure chip + octave label visible */
+    freeplay_ui_hide_shared(false);  /* make sure the shared chip is visible */
     if (lvgl_port_lock(0)) {
         lv_obj_remove_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
         fp_ui_apply_accent_locked();  /* paint chip border with current patch accent */
@@ -983,12 +1006,12 @@ void freeplay_ui_enter(void)
     }
     /* The AUX3 menu always starts closed on entry. */
     s_fp_menu_until_us = 0;
-    fp_settings_strip_show(false);
+    s_chip_sync_val = INT16_MIN;             /* force the chip sync */
     freeplay_ui_refresh_disc_mode();
-    fp_settings_strip_sync();
+    fp_role_highlight_update();  /* panel highlights (all dim on entry) */
     fp_md_env_update();          /* paint the ADSR curve + faders */
     fp_md_vol_update();          /* paint the VOL knob from the nav volume */
-    fp_md_knobs_update();        /* paint BEND/MOD/FILT/RES arcs */
+    fp_md_knobs_update();        /* paint the six knob arcs */
     /* Start Board C's VU + waveform streams (auto-stop on page exit) */
     s_md_vu_level = 0;
     s_md_vu_shown = -1;          /* force first paint */
@@ -1023,10 +1046,6 @@ void freeplay_ui_hide_shared(bool hidden)
         if (hidden) lv_obj_add_flag(s_fp_engine_chip, LV_OBJ_FLAG_HIDDEN);
         else        lv_obj_remove_flag(s_fp_engine_chip, LV_OBJ_FLAG_HIDDEN);
     }
-    if (s_fp_octave_label) {
-        if (hidden) lv_obj_add_flag(s_fp_octave_label, LV_OBJ_FLAG_HIDDEN);
-        else        lv_obj_remove_flag(s_fp_octave_label, LV_OBJ_FLAG_HIDDEN);
-    }
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
 }
@@ -1058,8 +1077,7 @@ void freeplay_menu_next(void)
     s_fp_menu_until_us = esp_timer_get_time() + FP_MENU_HOLD_US;
     fp_apply_param_role();
     freeplay_ui_refresh_role();
-    fp_settings_strip_show(true);
-    fp_settings_strip_sync();
+    fp_role_highlight_update();   /* light the selected control on the panel */
     ESP_LOGI(TAG, "AUX3 menu → %s", s_m1_role_names[s_m1_role]);
 }
 
@@ -1094,41 +1112,73 @@ static void fp_apply_m1_for_disc_mode(void)
     }
 }
 
-static void fp_settings_strip_show(bool on)
+/* AUX3 selection feedback, directly on the panel: the selected control's
+ * outline lights in its role colour while the menu holds M1, and dims
+ * when the menu window closes (the 12-cell overlay strip was removed —
+ * the panel already shows every value). */
+static void fp_role_highlight_update(void)
 {
-    if (!s_fp_set_strip) return;
-    if (lvgl_port_lock(0)) {
-        if (on) lv_obj_remove_flag(s_fp_set_strip, LV_OBJ_FLAG_HIDDEN);
-        else    lv_obj_add_flag(s_fp_set_strip, LV_OBJ_FLAG_HIDDEN);
-        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
-        lvgl_port_unlock();
+    if (!s_fp_ui_root) return;
+    bool on = fp_menu_active();
+    int role = on ? (int)s_m1_role : -1;
+    if (!lvgl_port_lock(0)) return;
+
+    for (int i = 0; i < 6; i++) {                    /* BND..KBD knobs */
+        if (!s_md_knob_ring[i]) continue;
+        lv_obj_set_style_border_color(s_md_knob_ring[i],
+            lv_color_hex(role == M1_BEND + i ? (int)s_fp_role_colors[M1_BEND + i]
+                                             : 0x22222A), 0);
     }
+    for (int i = 0; i < 4; i++) {                    /* A/D/S/R faders */
+        bool act = (role == M1_ATK + i);
+        if (s_md_fader_track[i])
+            lv_obj_set_style_border_color(s_md_fader_track[i],
+                lv_color_hex(act ? (int)s_fp_role_colors[M1_ATK + i] : 0x232330), 0);
+        if (s_md_fader_lbl[i])
+            lv_obj_set_style_text_color(s_md_fader_lbl[i],
+                lv_color_hex(act ? (int)s_fp_role_colors[M1_ATK + i] : 0x606078), 0);
+    }
+    if (s_md_ftype_frame)                            /* LP12..HP selector */
+        lv_obj_set_style_border_color(s_md_ftype_frame,
+            lv_color_hex(role == M1_FTYPE ? (int)s_fp_role_colors[M1_FTYPE]
+                                          : 0x22222A), 0);
+    if (s_md_vib_chip) {                             /* VIB readout */
+        bool act = (role == M1_VIB);
+        lv_obj_set_style_border_color(s_md_vib_chip,
+            lv_color_hex(act ? (int)s_fp_role_colors[M1_VIB] : 0x2A3448), 0);
+        if (s_md_vib_lbl) {
+            lv_label_set_text_fmt(s_md_vib_lbl, "VIB %d", (int)s_pval[M1_VIB]);
+            lv_obj_set_style_text_color(s_md_vib_lbl,
+                lv_color_hex(act ? (int)s_fp_role_colors[M1_VIB] : 0x606078), 0);
+        }
+    }
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
 }
 
-static void fp_settings_strip_sync(void)
+/* Role chip + AUX3 highlight sync — runs from the LVGL task timer (50 Hz)
+ * so the displayed value follows s_pval within one frame of the poll
+ * task's update, no matter what the poll task is doing.  Previously this
+ * repaint lived inside the poll task's 20 Hz send gate, so the readout
+ * lagged by whole gate periods (and by LVGL-lock stalls in the poll
+ * task).  Only repaints when the role or its value actually changes. */
+static void fp_role_chip_sync(void)
 {
-    if (!s_fp_set_strip) return;
+    if (s_chip_sync_role == (int8_t)s_m1_role &&
+        s_chip_sync_val == s_pval[s_m1_role]) return;
+    s_chip_sync_role = (int8_t)s_m1_role;
+    s_chip_sync_val  = s_pval[s_m1_role];
     if (lvgl_port_lock(0)) {
-        for (int i = 0; i < M1_ROLE_COUNT; i++) {
-            bool act = (i == (int)s_m1_role);
-            if (s_fp_set_cell[i]) {
-                lv_obj_set_style_border_color(s_fp_set_cell[i],
-                    lv_color_hex(act ? (int)s_fp_role_colors[i] : 0x2A3448), 0);
-            }
-            if (s_fp_set_val[i]) {
-                if (i == M1_BEND) {
-                    lv_label_set_text_fmt(s_fp_set_val[i], "%+d", (int)s_pval[i]);
-                } else if (i == M1_FTYPE) {
-                    lv_label_set_text(s_fp_set_val[i],
-                        s_ftype_names[fp_ftype_zone(s_pval[i])]);
-                } else {
-                    lv_label_set_text_fmt(s_fp_set_val[i], "%d", (int)s_pval[i]);
-                }
-                lv_obj_set_style_text_color(s_fp_set_val[i],
-                    lv_color_hex(act ? (int)s_fp_role_colors[i] : 0x7A7F8C), 0);
-            }
+        fp_role_chip_refresh_text();   /* "FILT 64" / "BEND +12" */
+        /* The panel highlight colours only change when the ROLE changes
+         * (handled on menu_next / entry / close).  Re-styling all eleven
+         * panel objects here on every value tick invalidated most of the
+         * screen each pass — the renderer then re-painted nearly
+         * everything at ~6 fps.  Only the VIB readout digit follows the
+         * value. */
+        if (s_m1_role == M1_VIB && s_md_vib_lbl) {
+            lv_label_set_text_fmt(s_md_vib_lbl, "VIB %d", (int)s_pval[M1_VIB]);
         }
-        lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
     }
 }
@@ -1294,7 +1344,7 @@ static void fp_disc_tick(float m0_deg, float m1_deg)
         if (s_held_note_count == 0) fp_strum_reset();
         if (s_held_note_count != s_strum_ui_held) {
             s_strum_ui_held = s_held_note_count;
-            if (!fp_menu_active()) fp_mode_chip_update();
+            fp_mode_chip_update();    /* chip always shows M1's mode function */
         }
     } else if (s_disc_mode == FP_DISC_ARP) {
         /* M1 free-spins: clockwise = BPM up, counter-clockwise = down.
@@ -1416,7 +1466,7 @@ static void freeplay_apply_disc_mode(void)
 
     /* The AUX3 settings menu closes with the old mode. */
     s_fp_menu_until_us = 0;
-    fp_settings_strip_show(false);
+    fp_role_highlight_update();           /* clear panel highlights */
 
     /* M0 is the octave knob in every disc mode — re-sending the detent
      * mode also releases any leftover position hold from the tracker. */
@@ -1608,10 +1658,10 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         int64_t now_us = esp_timer_get_time();
         if (s_fp_menu_until_us != 0 && now_us >= s_fp_menu_until_us) {
             s_fp_menu_until_us = 0;
-            fp_settings_strip_show(false);
+            fp_role_highlight_update();        /* dim the panel highlights */
             if (s_disc_mode != FP_DISC_FREE) {
                 fp_apply_m1_for_disc_mode();   /* M1 back to strummer / tempo */
-                fp_mode_chip_update();         /* chip back to the mode readout */
+                fp_mode_chip_update();         /* chip stays the mode readout */
             }
         }
     }
@@ -1723,14 +1773,15 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         } else {
             s_pval[s_m1_role] = s_m1_value;
 
-            /* 20Hz gate: angle packets arrive every ~5ms (200Hz). Repainting
-             * the bar/label on every packet keeps the display permanently
-             * dirty and the refr passes back-to-back.  A change that lands
-             * while the gate is closed is re-detected at the next slot. */
+            /* 50Hz send gate: this ONLY paces the UART frames to Board C.
+             * The on-screen value follows s_pval from the LVGL timer
+             * (fp_role_chip_sync at 10 ms) — the repaint used to sit
+             * inside this gate AND take the LVGL lock in the poll task,
+             * so the readout lagged visibly while a disc was turning. */
             if (s_m1_value != s_last_m1_val ||
                 (int8_t)s_m1_role != s_last_m1_role) {
                 int64_t now_us = esp_timer_get_time();
-                if (now_us - s_last_m1_update_us >= 50000) {
+                if (now_us - s_last_m1_update_us >= 20000) {
                     s_last_m1_update_us = now_us;
                     s_last_m1_val = s_m1_value;
                     s_last_m1_role = (int8_t)s_m1_role;
@@ -1772,32 +1823,15 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                             sound_comm_set_param(param_id, (uint8_t)s_m1_value);
                             break;
                     }
-
-                    if (lvgl_port_lock(0)) {
-                        fp_role_chip_refresh_text();   /* "FILT 64" in the chip */
-                        lvgl_port_unlock();
-                    }
-                    fp_settings_strip_sync();
-                    fp_md_env_update();                /* live A/D/S/R curve + faders */
                 }
             }
         }
     }
 
-    /* ── Octave display + meter ── */
+    /* ── Octave meter (the lit segment's colour shows the octave) ── */
     if (octave != s_fp_last_octave) {
         s_fp_last_octave = octave;
         if (lvgl_port_lock(0)) {
-            if (s_fp_octave_label) {
-                char obuf[24];
-                int oct_num = 4 + (int)octave;
-                if (s_held_note_count >= 2)
-                    snprintf(obuf, sizeof(obuf), "Cycle: C%d", oct_num);
-                else
-                    snprintf(obuf, sizeof(obuf), "C%d", oct_num);
-                lv_label_set_text(s_fp_octave_label, obuf);
-            }
-            /* Recolour meter with WS2812 octave colours */
             fp_ui_oct_segments_locked();
             lvgl_port_unlock();
         }

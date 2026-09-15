@@ -116,6 +116,26 @@ void lcd_data(uint8_t data) {
     ESP_ERROR_CHECK(spi_device_polling_transmit(lcd_spi_dev, &t));
 }
 
+/** Send a command followed by 4 parameter bytes — 2 SPI transactions
+ *  instead of 5.  Used by the display flush window setup, where the
+ *  per-transaction driver overhead (bus lock + ISR handshake) is the
+ *  dominant cost for small partial-mode areas. */
+void lcd_cmd4(uint8_t cmd, const uint8_t *params) {
+    spi_transaction_t t = {
+        .length = 8,
+        .tx_data = {cmd},
+        .flags = SPI_TRANS_USE_TXDATA,
+        .user = (void *)0, /* DC=0 command */
+    };
+    ESP_ERROR_CHECK(spi_device_polling_transmit(lcd_spi_dev, &t));
+    spi_transaction_t d = {
+        .length = 32,
+        .tx_buffer = params,
+        .user = (void *)1, /* DC=1 data */
+    };
+    ESP_ERROR_CHECK(spi_device_polling_transmit(lcd_spi_dev, &d));
+}
+
 /* ================================================================ */
 /*  Raw NV3007 init sequence  (from lvgl.c — DO NOT MODIFY)        */
 /* ================================================================ */
