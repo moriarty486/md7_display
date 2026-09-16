@@ -63,11 +63,22 @@ static const int s_key_led_index[NUM_KEYS] = {
 #define LED_BTN_FN       5
 #define LED_BTN_C_HIGH   6
 
+/* First of the 4 extra LEDs appended to the strip (physical 14-17) */
+#define LED_EXTRA_FIRST  14
+
 static inline void led_set_scaled(uint8_t idx, uint8_t r, uint8_t g, uint8_t b) {
     led_strip_set_pixel(s_led_strip, idx,
         (uint8_t)((uint16_t)r * s_brightness / 100),
         (uint8_t)((uint16_t)g * s_brightness / 100),
         (uint8_t)((uint16_t)b * s_brightness / 100));
+}
+
+/* TEMP (2026-09-16): the four new extra LEDs are held white so their
+ * wiring / colour order can be verified on hardware.  Remove this and
+ * give them their real function when defined. */
+static void led_set_extras_white(void) {
+    for (int i = LED_EXTRA_FIRST; i < LED_STRIP_NUM_LEDS; i++)
+        led_set_scaled(i, 255, 255, 255);
 }
 
 /* ── Public API ─────────────────────────────────── */
@@ -149,6 +160,7 @@ void led_refresh(void)
             for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
                 led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
         }
+        led_set_extras_white();   /* TEMP test */
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
         if (s_led_mutex) xSemaphoreGive(s_led_mutex);
@@ -196,6 +208,7 @@ void led_refresh(void)
                 i == LED_BTN_FN || i == LED_BTN_C_HIGH) continue;
             led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
         }
+        led_set_extras_white();   /* TEMP test */
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
         if (s_led_mutex) xSemaphoreGive(s_led_mutex);
@@ -229,6 +242,7 @@ void led_refresh(void)
         led_set_scaled(LED_BTN_C_HIGH, cur_r, cur_g, cur_b);
     }
 
+    led_set_extras_white();   /* TEMP test */
     led_strip_refresh(s_led_strip);
     ets_delay_us(300);
     if (s_led_mutex) xSemaphoreGive(s_led_mutex);

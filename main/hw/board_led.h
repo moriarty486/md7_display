@@ -1,7 +1,8 @@
 /*
  * led_strip.h — WS2812 LED strip driver for Board A
  *
- * Manages 14 LEDs: 12 piano keys + 2 function buttons (FN, C_HIGH).
+ * Manages 18 LEDs: 12 piano keys + 2 function buttons (FN, C_HIGH)
+ * + 4 extra LEDs (indices 14-17, currently held white for wiring test).
  * Called from synthesizer main loop and sound_comm RX task.
  */
 #pragma once
@@ -13,7 +14,7 @@
 extern "C" {
 #endif
 
-#define LED_STRIP_NUM_LEDS  14
+#define LED_STRIP_NUM_LEDS  18
 #define NUM_KEYS            12
 
 /* ── Public API ────────────────────────────────── */
