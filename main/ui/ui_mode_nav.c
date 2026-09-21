@@ -1,5 +1,5 @@
 /*
- * ui_mode_nav.c — Fn mode-navigation overlay (7 modes)
+ * ui_mode_nav.c — Fn mode-navigation overlay (8 modes)
  *
  * Semi-transparent overlay stacked above all pages. The selected
  * row is highlighted teal; M0 notches move the highlight; releasing
@@ -8,8 +8,9 @@
 #include "ui_mode_nav.h"
 #include "esp_lvgl_port.h"
 
-#define NAV_ROW_H    18
-#define NAV_ROW_Y0   16
+/* 8 rows must fit the 142 px screen: 14 + 8 x 15 = 134 px */
+#define NAV_ROW_H    15
+#define NAV_ROW_Y0   14
 
 #define C_ROW_BG       0x14161C   /* idle row background */
 #define C_ROW_SEL_BG   0x123A2C   /* highlighted row background */
@@ -20,7 +21,7 @@
 
 static const char *const s_mode_names[SYNTH_MODE_COUNT] = {
     "Free Play", "Chord", "Drum Looper", "Beat & Sampler",
-    "Sequencer", "DJ Mixer", "Settings"
+    "Sequencer", "DJ Mixer", "Music Player", "Settings"
 };
 
 static bool         s_active     = false;

@@ -24,6 +24,7 @@
 #include "modes/mode_sfx.h"
 #include "modes/mode_drum_looper.h"
 #include "modes/mode_dj_mixer.h"
+#include "modes/mode_music_player.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
 #include "ui/ui_chord_mode.h"
@@ -119,16 +120,17 @@ static uint8_t  s_nav_shown_output     = 0xFF;
 static int      s_nav_vol_mode         = -1;    /* mode whose volume is displayed */
 
 /* Per-mode M0 home angle (centideg) — the disc jumps here on nav open
- * and returns here on nav close. Each is i × 360°/7 (rounded to
- * centideg), splitting the circle perfectly into 7 equal segments. */
+ * and returns here on nav close. Each is i × 360°/8 (rounded to
+ * centideg), splitting the circle perfectly into 8 equal segments. */
 static const uint16_t s_nav_m0_home_cd[SYNTH_MODE_COUNT] = {
-    [SYNTH_MODE_FREE_PLAY]    = 0,      /* 0.0°   = 0 × 360/7 */
-    [SYNTH_MODE_CHORD]        = 5143,   /* 51.4°  = 1 × 360/7 */
-    [SYNTH_MODE_LOOPER]       = 10286,  /* 102.9° = 2 × 360/7 */
-    [SYNTH_MODE_BEAT_SAMPLER] = 15429,  /* 154.3° = 3 × 360/7 */
-    [SYNTH_MODE_SEQUENCER]    = 20571,  /* 205.7° = 4 × 360/7 */
-    [SYNTH_MODE_DJ_MIXER]     = 25714,  /* 257.1° = 5 × 360/7 */
-    [SYNTH_MODE_SETTINGS]     = 30857,  /* 308.6° = 6 × 360/7 */
+    [SYNTH_MODE_FREE_PLAY]    = 0,      /* 0.0°   = 0 × 360/8 */
+    [SYNTH_MODE_CHORD]        = 4500,   /* 45.0°  = 1 × 360/8 */
+    [SYNTH_MODE_LOOPER]       = 9000,   /* 90.0°  = 2 × 360/8 */
+    [SYNTH_MODE_BEAT_SAMPLER] = 13500,  /* 135.0° = 3 × 360/8 */
+    [SYNTH_MODE_SEQUENCER]    = 18000,  /* 180.0° = 4 × 360/8 */
+    [SYNTH_MODE_DJ_MIXER]     = 22500,  /* 225.0° = 5 × 360/8 */
+    [SYNTH_MODE_MUSIC_PLAYER] = 27000,  /* 270.0° = 6 × 360/8 */
+    [SYNTH_MODE_SETTINGS]     = 31500,  /* 315.0° = 7 × 360/8 */
 };
 
 /* M0 snap-on-open and restore-on-close state. */
@@ -156,7 +158,8 @@ static bool mode_has_volume(synth_mode_t m)
            m == SYNTH_MODE_CHORD ||
            m == SYNTH_MODE_LOOPER ||
            m == SYNTH_MODE_BEAT_SAMPLER ||
-           m == SYNTH_MODE_DJ_MIXER;
+           m == SYNTH_MODE_DJ_MIXER ||
+           m == SYNTH_MODE_MUSIC_PLAYER;
 }
 
 static nav_volume_kind_t nav_active_volume_kind(void)
@@ -403,6 +406,19 @@ static void create_ui(lv_display_t *disp) {
     dj_browser_page_create(s_page_objs[PAGE_DJ_BROWSER]);
     ESP_LOGI(TAG, "create_ui: dj browser");
 
+    /* PAGE_MUSIC_PLAYER — single-deck WAV player (no Board B) */
+    s_page_objs[PAGE_MUSIC_PLAYER] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_MUSIC_PLAYER], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_MUSIC_PLAYER], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_MUSIC_PLAYER], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MUSIC_PLAYER], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_MUSIC_PLAYER], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_MUSIC_PLAYER], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MUSIC_PLAYER], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_MUSIC_PLAYER], LV_OBJ_FLAG_HIDDEN);
+    music_player_page_create(s_page_objs[PAGE_MUSIC_PLAYER]);
+    ESP_LOGI(TAG, "create_ui: music player");
+
     /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
     s_page_objs[PAGE_MODE_NAV] = lv_obj_create(scr);
     lv_obj_set_size(s_page_objs[PAGE_MODE_NAV], LCD_H_RES, LCD_V_RES);
@@ -516,6 +532,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         return;
     }
 
+    /* ── Music Player: keys are transport controls, no notes ── */
+    if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) {
+        music_player_handle_key(note, on);
+        led_refresh();
+        return;
+    }
+
     /* ── DJ Mixer: black keys trigger drums, white keys control mix ── */
     if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
         dj_mode_handle_key(note, on);
@@ -601,6 +624,7 @@ static void btn_gpio_poll(void) {
         if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
+        else if (m == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
         else if (m == SYNTH_MODE_FREE_PLAY) freeplay_cycle_disc_mode();
     }
@@ -614,6 +638,8 @@ static void btn_gpio_poll(void) {
             chord_cycle_m1_role();
         else if (synthesizer_app_get_mode() == SYNTH_MODE_DJ_MIXER)
             dj_mode_handle_aux3();
+        else if (synthesizer_app_get_mode() == SYNTH_MODE_MUSIC_PLAYER)
+            music_player_handle_aux3();
     }
 
     s_btn_fn_pressed     = fn;
@@ -647,6 +673,8 @@ static void fn_key_poll(void) {
             if (s_btn_aux2_pressed && !mode_nav_is_active()) {
                 if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
                     dj_mode_handle_aux2();
+                } else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) {
+                    music_player_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
                     beat_sampler_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_LOOPER) {
@@ -726,6 +754,7 @@ const char *synthesizer_app_mode_name(synth_mode_t mode) {
     case SYNTH_MODE_BEAT_SAMPLER: return "Beat & Sampler";
     case SYNTH_MODE_SEQUENCER: return "Sequencer";
     case SYNTH_MODE_DJ_MIXER:  return "DJ Mixer";
+    case SYNTH_MODE_MUSIC_PLAYER: return "Music Player";
     case SYNTH_MODE_SETTINGS:  return "Settings";
     default:                   return "Unknown";
     }
@@ -804,6 +833,9 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (s_current_mode == SYNTH_MODE_DJ_MIXER && mode != SYNTH_MODE_DJ_MIXER) {
         dj_mode_exit();
     }
+    if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER && mode != SYNTH_MODE_MUSIC_PLAYER) {
+        music_player_mode_exit();
+    }
 
     /* Close file explorer when leaving sampler mode */
     if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER && mode != SYNTH_MODE_BEAT_SAMPLER) {
@@ -878,6 +910,10 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     case SYNTH_MODE_DJ_MIXER:
         synthesizer_app_show_page(PAGE_DJ_MIXER);
         dj_mode_enter();
+        break;
+    case SYNTH_MODE_MUSIC_PLAYER:
+        synthesizer_app_show_page(PAGE_MUSIC_PLAYER);
+        music_player_mode_enter();
         break;
     case SYNTH_MODE_SETTINGS:
         /* Show page FIRST so user sees the settings UI while motors snap */
@@ -1277,6 +1313,7 @@ static void synth_octave_poll_task(void *pvParameters)
 
         /* ── Poll the active SD-backed mode; the response queue is shared. ── */
         if (s_current_mode == SYNTH_MODE_DJ_MIXER) dj_mode_poll();
+        else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) music_player_poll();
         else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_poll();
 
         /* CONFIG_FREERTOS_HZ=100 → 1 tick = 10 ms. Must stay ≥1 tick:
@@ -1336,7 +1373,8 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_LOOPER ? "Looper" :
              page == PAGE_SEQUENCER ? "Sequencer" :
              page == PAGE_DJ_MIXER ? "DJ Mixer" :
-             page == PAGE_DJ_BROWSER ? "DJ Browser" : "?");
+             page == PAGE_DJ_BROWSER ? "DJ Browser" :
+             page == PAGE_MUSIC_PLAYER ? "Music Player" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;
@@ -1666,6 +1704,10 @@ esp_err_t synthesizer_app_init(void) {
         break;
     case SYNTH_MODE_DJ_MIXER:
         synthesizer_app_show_page(PAGE_DJ_MIXER);
+        break;
+    case SYNTH_MODE_MUSIC_PLAYER:
+        synthesizer_app_show_page(PAGE_MUSIC_PLAYER);
+        music_player_mode_enter();
         break;
     case SYNTH_MODE_SETTINGS:
         synthesizer_app_show_page(PAGE_SETTINGS);

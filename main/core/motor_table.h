@@ -135,6 +135,19 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=12, .snap_on_enter=false },
         }
     },
+    /* ── Music Player ──────────────────────────── */
+    [SYNTH_MODE_MUSIC_PLAYER] = {
+        .mode_name = "Music Player",
+        .track_octave = false,
+        .on_angles = NULL,
+        .on_notches = NULL,
+        .m = {
+            /* No Board B involvement — both discs stay free-spinning;
+             * playback is driven entirely by buttons/keys. */
+            { .label="--", .role=MOTOR_ROLE_FREE_SPIN, .detents=0, .snap_on_enter=false },
+            { .label="--", .role=MOTOR_ROLE_FREE_SPIN, .detents=0, .snap_on_enter=false },
+        }
+    },
     /* ── Settings ──────────────────────────────── */
     [SYNTH_MODE_SETTINGS] = {
         .mode_name = "Settings",

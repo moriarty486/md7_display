@@ -31,6 +31,12 @@ static const char *TAG = "DJ_MIXER";
 #define DJ_NOMINAL_DEG_S 200.0f
 #define DJ_RATE_MAX_PERMILLE 2500
 #define DJ_RATE_ZERO_DEG_S 5.0f     /* below this the deck is commanded to stop */
+/* Hysteresis for the stop deadband: leaving the stopped state needs a
+ * clearly intentional push.  Without it, a disc dragged slowly across the
+ * 5 deg/s boundary toggles stop/start every poll — each stop freezes the
+ * stream and each restart re-triggers the oscillator, so the audio rattles
+ * between frozen and restarting (heard as corruption on slow spins). */
+#define DJ_RATE_RESUME_DEG_S 15.0f
 /* Response time of the platter-speed estimate.  Board B reports its own
  * shaft velocity (measured and filtered in its 1 kHz control loop) in every
  * status frame, so this only has to blend what already arrives smooth: ~1
@@ -367,7 +373,10 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
              * direction.  Board C plays the stream backwards for a negative
              * rate, so back-scrubbing is audible.  Sent as soon as it changes
              * by >0.3% so holding or releasing the disc is immediate. */
-            long rate = (fabsf(v) < DJ_RATE_ZERO_DEG_S)
+            float stop_deg_s = (s_audio_rate_pm[deck] == 0)
+                             ? DJ_RATE_RESUME_DEG_S  /* must exceed this to start */
+                             : DJ_RATE_ZERO_DEG_S;   /* once rolling, stops below this */
+            long rate = (fabsf(v) < stop_deg_s)
                       ? 0
                       : lroundf(v / DJ_NOMINAL_DEG_S * 1000.0f);
             if (rate > DJ_RATE_MAX_PERMILLE) rate = DJ_RATE_MAX_PERMILLE;

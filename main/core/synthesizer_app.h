@@ -26,6 +26,7 @@ typedef enum {
     PAGE_SEQUENCER,    /* Sequencer placeholder */
     PAGE_DJ_MIXER,     /* DJ Mixer placeholder */
     PAGE_DJ_BROWSER,   /* DJ dual-deck SD file browser */
+    PAGE_MUSIC_PLAYER, /* single-deck WAV music player */
     PAGE_MODE_NAV,     /* Fn mode-navigation overlay */
     PAGE_COUNT
 } synthesizer_page_t;
@@ -38,6 +39,7 @@ typedef enum {
     SYNTH_MODE_BEAT_SAMPLER,  /* merged Beat & Sampler */
     SYNTH_MODE_SEQUENCER,     /* placeholder page */
     SYNTH_MODE_DJ_MIXER,      /* placeholder page */
+    SYNTH_MODE_MUSIC_PLAYER,  /* single-deck WAV player, no Board B */
     SYNTH_MODE_SETTINGS,  /* always last for Fn-cycle wrap */
     SYNTH_MODE_COUNT
 } synth_mode_t;
