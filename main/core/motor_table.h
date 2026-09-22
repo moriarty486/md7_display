@@ -68,19 +68,20 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=0,        .snap_on_enter=false },
         }
     },
-    /* ── Chord ─────────────────────────────────── */
+    /* ── Chord (2026-09 redesign) ──────────────── */
     [SYNTH_MODE_CHORD] = {
         .mode_name = "Chord",
         .track_octave = false,
-        .on_angles = NULL,
-        .on_notches = mode_chord_notches,
+        .on_angles = mode_chord_angles,
+        .on_notches = NULL,
         .m = {
-            /* M0: unused — chord colour now lives on the black keys */
-            { .label="--",       .role=MOTOR_ROLE_NONE,
+            /* M0: spring wheel — slide left steps chord types,
+             * slide right steps the range (LOW/HIGH) */
+            { .label="Tone",     .role=MOTOR_ROLE_SPRING_MOD,
               .detents=0,        .snap_on_enter=false },
-            /* M1: octave shift */
-            { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=5,        .snap_on_enter=false },
+            /* M1: spring wheel — slide left = arp, slide right = strum */
+            { .label="Play",     .role=MOTOR_ROLE_SPRING_MOD,
+              .detents=0,        .snap_on_enter=false },
         }
     },
     /* ── Looper ────────────────────────────────── */

@@ -44,7 +44,7 @@
 /* Per-mode forward declarations (must precede motor_table.h) */
 static void mode_freeplay_angles(float m0, float m1, int8_t oct);
 static void mode_freeplay_notches(uint8_t m0n, uint8_t m1n);
-static void mode_chord_notches(uint8_t m0n, uint8_t m1n);
+static void mode_chord_angles(float m0, float m1, int8_t oct);
 static void mode_beat_sampler_notches(uint8_t m0n, uint8_t m1n);
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 
@@ -465,13 +465,16 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 
     /* ── C_HIGH virtual key (note 72) ──
      * Scanned with the keyboard so it triggers as promptly as every
-     * other key. Chord mode cycles the accidental; elsewhere it plays
-     * C5 (72 + octave) and, in Free Play, joins the disc's held-note
-     * set like a normal key. Scan sends velocity 100/0. */
+     * other key. In Chord mode it LATCHES the highlighted octave (M0 →
+     * right); elsewhere it plays C5 (72 + octave) and, in
+     * Free Play, joins the disc's held-note set like a normal key.
+     * Scan sends velocity 100/0. */
     if (note == 72) {
         if (mode_nav_is_active()) return;
         if (s_current_mode == SYNTH_MODE_CHORD) {
-            if (on) chord_accidental_toggle();
+            /* C_HIGH latches the highlighted octave: MIN (M0 ≤90° right)
+             * or MAX (M0 >90° right) — press edge only. */
+            if (on && !sfx_mode_is_active()) chord_confirm_range();
             return;
         }
         s_btn_c_high_pressed = on;
@@ -525,8 +528,8 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         return;
     }
 
-    /* ── Chord mode: white keys play chords, black keys toggle modifiers ── */
-    if (s_current_mode == SYNTH_MODE_CHORD) {
+    /* ── Chord mode: keys lock the chord root (SFX preview passes through) ── */
+    if (s_current_mode == SYNTH_MODE_CHORD && !sfx_mode_is_active()) {
         chord_key_event(note, velocity, on);
         led_refresh();
         return;
@@ -625,7 +628,7 @@ static void btn_gpio_poll(void) {
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
         else if (m == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux1();
-        else if (m == SYNTH_MODE_CHORD)  chord_cycle_m0_role();
+        else if (m == SYNTH_MODE_CHORD)  chord_handle_aux1();
         else if (m == SYNTH_MODE_FREE_PLAY) freeplay_cycle_disc_mode();
     }
 
@@ -635,7 +638,7 @@ static void btn_gpio_poll(void) {
         if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER)
             looper_handle_aux3();
         else if (synthesizer_app_get_mode() == SYNTH_MODE_CHORD)
-            chord_cycle_m1_role();
+            chord_handle_aux3();
         else if (synthesizer_app_get_mode() == SYNTH_MODE_DJ_MIXER)
             dj_mode_handle_aux3();
         else if (synthesizer_app_get_mode() == SYNTH_MODE_MUSIC_PLAYER)
@@ -1092,8 +1095,9 @@ static void mode_freeplay_notches(uint8_t m0n, uint8_t m1n) {
     freeplay_disc_notches(m0n, m1n);
 }
 
-static void mode_chord_notches(uint8_t m0n, uint8_t m1n) {
-    chord_update_notches(m0n, m1n);
+static void mode_chord_angles(float m0, float m1, int8_t oct) {
+    (void)oct;
+    chord_update_angles(m0, m1);
 }
 
 static void mode_beat_sampler_notches(uint8_t m0n, uint8_t m1n) {
@@ -1314,6 +1318,7 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Poll the active SD-backed mode; the response queue is shared. ── */
         if (s_current_mode == SYNTH_MODE_DJ_MIXER) dj_mode_poll();
         else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) music_player_poll();
+        else if (s_current_mode == SYNTH_MODE_CHORD) chord_mode_poll();
         else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_poll();
 
         /* CONFIG_FREERTOS_HZ=100 → 1 tick = 10 ms. Must stay ≥1 tick:

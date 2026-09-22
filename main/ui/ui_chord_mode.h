@@ -1,9 +1,9 @@
 /*
  * ui_chord_mode.h — Chord mode UI (individual file, not shared with Free Play)
  *
- * Contains the patch chip (same design as Free Play's engine chip), the
- * chord name display, the accidental indicator (C_HIGH) and the five
- * black-key status chips.  Chord mode no longer touches Free Play objects.
+ * 2026-09 redesign: patch chip (same design as Free Play's engine chip),
+ * big latched-chord display, type/range chip, ARP and STRUM status chips,
+ * and a hint line.  Owns its objects — nothing shared with mode_freeplay.c.
  */
 #pragma once
 
@@ -24,19 +24,35 @@ void chord_ui_enter(void);
 /** Hide chord UI (mode exited) — restores Free Play's shared objects. */
 void chord_ui_exit(void);
 
-/** Push the whole machine state to the screen:
- *  name    — chord symbol (e.g. "Gm7", "Dsus4", "Bdim")
- *  acc     — 0=Natural, 1=Sharp, 2=Flat (C_HIGH state)
- *  third   — 0=Maj, 1=Min          (C# key)
- *  seventh — 0=Off, 1=Dom7, 2=Maj7  (D# key)
- *  fifth   — 0=P5, 1=b5, 2=#5       (F# key)
- *  sus     — 0=Off, 1=Sus2, 2=Sus4  (G# key)
- *  ext     — 0=Off, 1=Add9, 2=#9    (A# key)
- *  m0_role — M0 role index (AUX1, bottom-left chip y=88..107)
- *  m1_role — M1 role index (AUX3, bottom-right chip y=88..107) */
-void chord_ui_update(const char *name, uint8_t acc, uint8_t third,
-                     uint8_t seventh, uint8_t fifth, uint8_t sus,
-                     uint8_t ext, uint8_t m0_role, uint8_t m1_role);
+/* Chord machine state pushed to the screen (2026-09 redesign, rev 2). */
+typedef struct {
+    const char *chord_name;   /* e.g. "C#m" */
+    const char *root_name;    /* "C#" — always shown */
+    const char *type_name;    /* "MAJOR", "SUS", … */
+    const char *range_text;   /* "C4-G5" — root octave → top-note octave */
+    bool        range_high;   /* unused (kept for ABI calm) */
+    bool        root_locked;  /* a key press has locked the root */
+    bool        arp_on;
+    uint16_t    arp_bpm;
+    const char *arp_mode;     /* "UP", "DOWN", "UP-DN", "RND" */
+    uint8_t     arp_notes;    /* notes cycling in the arp */
+    bool        strum_on;
+    uint8_t     strum_notes;  /* notes the strum plays (k) */
+    uint8_t     strum_max;    /* notes in the range = detent count (N) */
+    bool        auto_on;      /* AUX3 auto-strum active */
+
+    /* Octave selector strip — M0 → right highlight, latched with C_HIGH */
+    uint8_t     oct_low;      /* latched MIN octave (flash display) */
+    uint8_t     oct_high;     /* latched MAX octave (flash display) */
+    uint8_t     oct_sel;      /* octave under the highlight */
+    uint8_t     oct_min;      /* first octave in the row (2) */
+    uint8_t     oct_max;      /* last octave in the row (6) */
+    bool        oct_zone_max; /* highlight edits the MAX octave */
+    bool        oct_show;     /* show the strip (sliding / flash) */
+    bool        oct_flash;    /* result flash after C_HIGH */
+} chord_view_t;
+
+void chord_ui_update(const chord_view_t *view);
 
 #ifdef __cplusplus
 }
