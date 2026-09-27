@@ -574,6 +574,19 @@ esp_err_t sound_comm_set_sound_fx(uint16_t fx_id)
     return sound_comm_send_frame(CMD_SET_SOUND_FX, data, sizeof(data));
 }
 
+esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank)
+{
+    uint8_t data[2] = { on ? 1 : 0, bank };
+    ESP_LOGI(TAG, "SAMPLER_MODE  on=%d bank=%u", data[0], bank);
+    return sound_comm_send_frame(CMD_SAMPLER_MODE, data, sizeof(data));
+}
+
+esp_err_t sound_comm_set_sampler_kit(const uint8_t *banks)
+{
+    if (!banks) return ESP_ERR_INVALID_ARG;
+    return sound_comm_send_frame(CMD_SAMPLER_KIT, banks, 13);
+}
+
 esp_err_t sound_comm_set_mute(bool mute)
 {
     uint8_t data[1] = { mute ? 1 : 0 };
@@ -839,7 +852,7 @@ esp_err_t sound_comm_sd_request_list(void)
 
 esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_idx)
 {
-    if (bank > 3) return ESP_ERR_INVALID_ARG;
+    if (bank > 15) return ESP_ERR_INVALID_ARG;
     size_t fname_len = strlen(filename);
     if (fname_len > SD_FILENAME_MAX - 1) fname_len = SD_FILENAME_MAX - 1;
 
@@ -852,6 +865,14 @@ esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_
     ESP_LOGI(TAG, "SD_LOAD bank=%d preset=%d file=%s", bank, preset_idx, filename);
     s_sd_loaded_pending = false;
     return sound_comm_send_frame(CMD_SD_LOAD, data, 3 + fname_len);
+}
+
+esp_err_t sound_comm_sd_unload(uint8_t bank)
+{
+    if (bank > 15) return ESP_ERR_INVALID_ARG;
+    uint8_t data[1] = { bank };
+    ESP_LOGI(TAG, "SD_UNLOAD bank=%d", bank);
+    return sound_comm_send_frame(CMD_SD_UNLOAD, data, 1);
 }
 
 esp_err_t sound_comm_dj_load(uint8_t deck, const char *filename)

@@ -18,8 +18,18 @@ extern "C" {
 /** Enter SFX browser mode — save previous state, switch M0 to free spin. */
 void sfx_mode_enter(void);
 
+/** Enter SFX browser in PASSIVE mode (Beat & Sampler slot views):
+ *  the disc still browses slots, but scrolling never pushes the patch to
+ *  Board C and exit applies/persists nothing. */
+void sfx_mode_enter_passive(void);
+
 /** Exit SFX browser — restore previous mode, apply selected FX. */
 void sfx_mode_exit(void);
+
+/** Jump the selection to `slot` (0..359) — used by the Beat & Sampler
+ *  loader / assign views to start on a useful slot.  Moves M0 onto the
+ *  slot angle (1 slot = 1°) and re-baselines the tracker. */
+void sfx_mode_set_fx(uint16_t slot);
 
 /** Poll M0 angle for browsing — call from main loop. */
 void sfx_mode_poll(void);

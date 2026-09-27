@@ -5,7 +5,7 @@
  *   ─ "CHORD" title + patch chip (same design as Free Play's engine chip)
  *   ─ big latched-chord display (accent when the root is locked)
  *   ─ type / range chip        (MAJOR  LOW)
- *   ─ hint line                (KEYS=LOCK  M0=TONE/RANGE  M1=ARP/STRUM)
+ *   ─ hint line                (KEYS=LOCK  M0=QUALITY  M1=ARP/STRUM)
  *   ─ bottom band: ARP chip + STRUM chip
  * Owns its objects — nothing shared with mode_freeplay.c except the patch
  * state accessors and the shared-chip hide/restore calls.
@@ -24,12 +24,13 @@ static lv_obj_t *s_chord_name   = NULL;   /* big latched chord display */
 static lv_obj_t *s_type_chip    = NULL;
 static lv_obj_t *s_type_label   = NULL;   /* "MAJOR  LOW" */
 static lv_obj_t *s_hint_label   = NULL;
-static lv_obj_t *s_range_chip   = NULL;   /* octave selector strip */
-static lv_obj_t *s_range_label  = NULL;   /* "MIN  2 3 [4] 5 6  C-HIGH" */
 static lv_obj_t *s_arp_chip     = NULL;
 static lv_obj_t *s_arp_label    = NULL;   /* "ARP 120 UP - 5n" */
 static lv_obj_t *s_strum_chip   = NULL;
 static lv_obj_t *s_strum_label  = NULL;   /* "STRUM 55%" / "STRUM AUTO" */
+static lv_obj_t *s_rng_panel    = NULL;   /* octave-range window (C_HIGH) */
+static lv_obj_t *s_rng_min_lbl  = NULL;   /* "MIN   2 3 [4] 5 6" */
+static lv_obj_t *s_rng_max_lbl  = NULL;   /* "MAX   2 3 4 [5] 6" */
 
 /* Patch accent palette — mirrors mode_freeplay.c (cycles with patch #) */
 static const uint32_t s_patch_accents[6] = {
@@ -94,17 +95,18 @@ static void chord_ui_refresh_patch_locked(void)
     }
 }
 
-/* Build the octave row with the selected octave in brackets, e.g.
- * "2 3 [4] 5 6 " — every octave stays visible while one is highlighted. */
-static void chord_ui_oct_row(char *buf, size_t len, const chord_view_t *view)
+/* "MIN   2 3 [4] 5 6" — bracket marks the current octave. */
+static void chord_ui_rng_row(char *buf, size_t len, const char *tag,
+                             uint8_t sel, uint8_t lo, uint8_t hi)
 {
-    size_t used = 0;
-    for (uint8_t o = view->oct_min; o <= view->oct_max; o++) {
-        int n = (o == view->oct_sel)
-                    ? snprintf(buf + used, len - used, "[%u] ", (unsigned)o)
-                    : snprintf(buf + used, len - used, "%u ", (unsigned)o);
-        if (n < 0 || (size_t)n >= len - used) break;
-        used += (size_t)n;
+    int used = snprintf(buf, len, "%s   ", tag);
+    if (used < 0 || (size_t)used >= len) return;
+    for (uint8_t o = lo; o <= hi; o++) {
+        int n = (o == sel)
+                    ? snprintf(buf + used, len - (size_t)used, "[%u] ", (unsigned)o)
+                    : snprintf(buf + used, len - (size_t)used, "%u ", (unsigned)o);
+        if (n < 0 || (size_t)used + (size_t)n >= len) break;
+        used += n;
     }
     buf[len - 1] = '\0';
 }
@@ -162,19 +164,8 @@ void chord_ui_create(lv_obj_t *parent)
 
     /* Hint line */
     s_hint_label = chord_make_label(s_ui_root,
-        "KEYS=LOCK  M0=TONE/RANGE  M1=ARP/STRUM",
+        "KEYS=LOCK  M0=QUALITY  M1=ARP/STRUM",
         0, 70, 428, CH_MUTED, LV_TEXT_ALIGN_CENTER);
-
-    /* Octave selector strip (M0 → right; C_HIGH latches) —
-     * overlays the hint line only while relevant. */
-    s_range_chip = chord_make_rect(s_ui_root, 34, 68, 360, 20, CH_PANEL,
-                                   CH_BORDER);
-    s_range_label = lv_label_create(s_range_chip);
-    lv_label_set_text(s_range_label, "MIN  2 3 4 5 6  C-HIGH = SET");
-    lv_obj_set_style_text_color(s_range_label, lv_color_hex(CH_ACCENT), 0);
-    lv_obj_set_style_text_font(s_range_label, &lv_font_montserrat_14, 0);
-    lv_obj_center(s_range_label);
-    lv_obj_add_flag(s_range_chip, LV_OBJ_FLAG_HIDDEN);
 
     /* ARP chip — bottom-left band */
     s_arp_chip = chord_make_rect(s_ui_root, 1, 88, 209, 20, CH_PANEL,
@@ -193,6 +184,20 @@ void chord_ui_create(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_strum_label, lv_color_hex(CH_MUTED), 0);
     lv_obj_set_style_text_font(s_strum_label, &lv_font_montserrat_14, 0);
     lv_obj_center(s_strum_label);
+
+    /* Octave-range window (C_HIGH) — panel on top of everything else.
+     * M0 picks the MIN octave (top row), M1 the MAX (bottom row). */
+    s_rng_panel = chord_make_rect(s_ui_root, 74, 22, 280, 100, CH_PANEL,
+                                  CH_ACCENT);
+    chord_make_label(s_rng_panel, "OCTAVE RANGE", 0, 4, 280, CH_ACCENT,
+                     LV_TEXT_ALIGN_CENTER);
+    s_rng_min_lbl = chord_make_label(s_rng_panel, "MIN   2 3 4 5 6", 0, 26,
+                                     280, CH_TEXT, LV_TEXT_ALIGN_CENTER);
+    s_rng_max_lbl = chord_make_label(s_rng_panel, "MAX   2 3 4 5 6", 0, 48,
+                                     280, CH_TEXT, LV_TEXT_ALIGN_CENTER);
+    chord_make_label(s_rng_panel, "C-HIGH = CLOSE", 0, 76, 280, CH_MUTED,
+                     LV_TEXT_ALIGN_CENTER);
+    lv_obj_add_flag(s_rng_panel, LV_OBJ_FLAG_HIDDEN);
 }
 
 void chord_ui_enter(void)
@@ -265,28 +270,20 @@ void chord_ui_update(const chord_view_t *view)
     lv_obj_set_style_text_color(s_strum_label, lv_color_hex((int)strum_col), 0);
     lv_obj_set_style_border_color(s_strum_chip, lv_color_hex((int)strum_col), 0);
 
-    /* Octave selector strip — every octave visible, the one under the
-     * highlight in brackets; C_HIGH latches it as MIN (≤90°) or MAX. */
-    if (view->oct_show) {
-        lv_obj_remove_flag(s_range_chip, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_hint_label, LV_OBJ_FLAG_HIDDEN);
+    /* Octave-range window — MIN row (M0) + MAX row (M1), brackets mark
+     * the selected octaves. */
+    if (view->rng_open) {
+        lv_obj_remove_flag(s_rng_panel, LV_OBJ_FLAG_HIDDEN);
+        char row[40];
+        chord_ui_rng_row(row, sizeof(row), "MIN", view->rng_min,
+                         view->rng_lo, view->rng_hi);
+        lv_label_set_text(s_rng_min_lbl, row);
+        chord_ui_rng_row(row, sizeof(row), "MAX", view->rng_max,
+                         view->rng_lo, view->rng_hi);
+        lv_label_set_text(s_rng_max_lbl, row);
     } else {
-        lv_obj_add_flag(s_range_chip, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(s_hint_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_rng_panel, LV_OBJ_FLAG_HIDDEN);
     }
-    uint32_t rng_col = view->oct_flash ? 0xFFAA00 : CH_ACCENT;
-    if (view->oct_flash) {
-        lv_label_set_text_fmt(s_range_label, "MIN = %u    MAX = %u",
-                              (unsigned)view->oct_low,
-                              (unsigned)view->oct_high);
-    } else {
-        char row[32];
-        chord_ui_oct_row(row, sizeof(row), view);
-        lv_label_set_text_fmt(s_range_label, "%s   %s C-HIGH = SET",
-                              view->oct_zone_max ? "MAX" : "MIN", row);
-    }
-    lv_obj_set_style_text_color(s_range_label, lv_color_hex((int)rng_col), 0);
-    lv_obj_set_style_border_color(s_range_chip, lv_color_hex((int)rng_col), 0);
 
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();

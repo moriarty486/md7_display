@@ -56,6 +56,15 @@ esp_err_t sound_comm_set_param(uint8_t param_id, uint8_t value);
  *  Sends CMD_SET_SOUND_FX with 2-byte little-endian ID. */
 esp_err_t sound_comm_set_sound_fx(uint16_t fx_id);
 
+/** Enable/disable SD sampler mode on Board C: while enabled, note on/off
+ *  play the file-backed WAV of SD bank `bank` (0-3, 0xFF = last loaded)
+ *  pitched from C4 instead of the AMY patch. */
+esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank);
+
+/** Kit map: WAV bank (0-3) per key, C4..C-HIGH (13 entries); 0xFF =
+ *  the default (last loaded) bank.  Sends CMD_SAMPLER_KIT. */
+esp_err_t sound_comm_set_sampler_kit(const uint8_t *banks);
+
 /** Request the current CPU load / underrun flag from Board C. */
 esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun);
 
@@ -188,14 +197,19 @@ esp_err_t sound_comm_sd_request_list(void);
 void sound_comm_sd_discard_responses(void);
 
 /**
- * Request Board C to load a sample file into a sampler bank.
+ * Request Board C to load a sample file into a WAV bank (streamed from
+ * SD — pick a bank up to 15; banks 0/1 are the DJ decks, 2..14 the kit).
  *
- * @param bank        Sampler bank index (0-3)
- * @param filename    File name (e.g. "Piano.sf2")
+ * @param bank        WAV bank index (0-15)
+ * @param filename    Root-directory file name (e.g. "Kick.wav")
  * @param preset_idx  For SF2: file-order phdr index to load (0 for WAV)
  * @return ESP_OK if the request was sent
  */
 esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_idx);
+
+/** Unload a WAV bank on Board C — closes its stream file handle and frees
+ *  the PSRAM buffers.  Empty/failed banks are a no-op. */
+esp_err_t sound_comm_sd_unload(uint8_t bank);
 
 /** Load a root-directory WAV file into DJ deck 0 or 1. */
 esp_err_t sound_comm_dj_load(uint8_t deck, const char *filename);

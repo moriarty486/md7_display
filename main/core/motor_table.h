@@ -73,12 +73,14 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .mode_name = "Chord",
         .track_octave = false,
         .on_angles = mode_chord_angles,
-        .on_notches = NULL,
+        .on_notches = mode_chord_notches,
         .m = {
-            /* M0: spring wheel — slide left steps chord types,
-             * slide right steps the range (LOW/HIGH) */
-            { .label="Tone",     .role=MOTOR_ROLE_SPRING_MOD,
-              .detents=0,        .snap_on_enter=false },
+            /* M0: 12-detent chord-quality selector (clicks, NO spring
+             * return).  Detent index = quality (MAJOR..ADD9); entering
+             * the mode snaps the wheel onto detent 0 (MAJOR).
+             * Keep the 12 in sync with CH_TYPE_COUNT in mode_chord.c! */
+            { .label="Quality",  .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=12,       .snap_on_enter=true  },
             /* M1: spring wheel — slide left = arp, slide right = strum */
             { .label="Play",     .role=MOTOR_ROLE_SPRING_MOD,
               .detents=0,        .snap_on_enter=false },
@@ -104,9 +106,11 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .on_angles = NULL,
         .on_notches = mode_beat_sampler_notches,
         .m = {
-            /* M0: sample bank selector (Piano, Drums, SFX, Custom) */
-            { .label="Bank",     .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=4,        .snap_on_enter=true  },
+            /* M0: kit cursor — one detent per key (12 keys + C-HIGH).
+             * Keep 13 in sync with BS_KEY_COUNT (ui_beat_sampler.h) and
+             * the modulo in beat_sampler_update_notches(). */
+            { .label="Key",      .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=13,       .snap_on_enter=true  },
             /* M1: octave shift */
             { .label="Octave",   .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=5,        .snap_on_enter=false },

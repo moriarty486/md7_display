@@ -41,15 +41,12 @@ typedef struct {
     uint8_t     strum_max;    /* notes in the range = detent count (N) */
     bool        auto_on;      /* AUX3 auto-strum active */
 
-    /* Octave selector strip — M0 → right highlight, latched with C_HIGH */
-    uint8_t     oct_low;      /* latched MIN octave (flash display) */
-    uint8_t     oct_high;     /* latched MAX octave (flash display) */
-    uint8_t     oct_sel;      /* octave under the highlight */
-    uint8_t     oct_min;      /* first octave in the row (2) */
-    uint8_t     oct_max;      /* last octave in the row (6) */
-    bool        oct_zone_max; /* highlight edits the MAX octave */
-    bool        oct_show;     /* show the strip (sliding / flash) */
-    bool        oct_flash;    /* result flash after C_HIGH */
+    /* Octave-range window (C_HIGH) — M0 = MIN, M1 = MAX */
+    bool        rng_open;     /* window visible */
+    uint8_t     rng_min;      /* current MIN octave */
+    uint8_t     rng_max;      /* current MAX octave */
+    uint8_t     rng_lo;       /* first octave in the rows (2) */
+    uint8_t     rng_hi;       /* last octave in the rows (6) */
 } chord_view_t;
 
 void chord_ui_update(const chord_view_t *view);

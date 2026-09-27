@@ -22,6 +22,7 @@ static const char *TAG = "SFX";
 #define SFX_NVS_KEY        "sound_fx"
 
 static bool    s_active = false;
+static bool    s_apply = true;   /* false = passive: no patch sends, no persist */
 static uint16_t s_fx_id = 0;
 static float    s_entry_angle = -1.0f;  /* M0 angle at entry — moved from = FX changes */
 static uint16_t s_last_fx = 0xFFFF;    /* last displayed FX */
@@ -92,11 +93,12 @@ uint16_t sfx_get_current_fx(void)
 const char *sfx_get_patch_name(uint16_t fx_id)
 {
     if (fx_id < SFX_NUM_FX) return s_patch_names[fx_id];
-    return "— reserved —";
+    return "- reserved -";
 }
 
 void sfx_mode_enter(void)
 {
+    s_apply = true;
     s_active = true;
 
     /* Capture entry angle so we don't auto-switch FX on first poll */
@@ -112,8 +114,32 @@ void sfx_mode_enter(void)
     motor_comm_set_mode(0, MOTOR_MODE_DETENT);
     motor_comm_set_detents(0, SFX_NUM_SLOTS);
 
-    ESP_LOGI(TAG, "SFX browser entered (fx=%d: %s, M0=%.1f°)", s_fx_id,
+    ESP_LOGI(TAG, "SFX browser entered (fx=%d: %s, M0=%.1f\u00b0)", s_fx_id,
              sfx_get_patch_name(s_fx_id), (double)s_entry_angle);
+}
+
+void sfx_mode_enter_passive(void)
+{
+    sfx_mode_enter();
+    s_apply = false;   /* set after: enter() resets it to true */
+    ESP_LOGI(TAG, "SFX browser entered (passive — selection only)");
+}
+
+void sfx_mode_set_fx(uint16_t slot)
+{
+    if (slot >= SFX_NUM_SLOTS) return;
+    s_fx_id = slot;
+    /* Jump the disc onto the slot (1 slot = 1°) and re-baseline so the
+     * next turn reads from the new position, not the old one. */
+    s_angle_slot = -1;
+    s_angle_direction = 0;
+    motor_comm_set_angle(0, (uint16_t)(slot * 100));
+    float raw = 0.0f;
+    motor_comm_get_angle_f(0, &raw);
+    s_entry_angle = raw;
+    if (s_apply && slot < SFX_NUM_FX) {
+        sound_comm_set_sound_fx(slot);
+    }
 }
 
 void sfx_mode_exit(void)
@@ -124,11 +150,15 @@ void sfx_mode_exit(void)
     ESP_LOGI(TAG, "SFX browser exit (fx=%d: %s)", s_fx_id,
              sfx_get_patch_name(s_fx_id));
 
-    /* Apply selected FX to Board C */
-    sound_comm_set_sound_fx(s_fx_id);
-
-    /* Persist */
-    sfx_save_to_nvs();
+    if (s_apply) {
+        /* Apply selected FX to Board C */
+        sound_comm_set_sound_fx(s_fx_id);
+        /* Persist */
+        sfx_save_to_nvs();
+    } else {
+        ESP_LOGI(TAG, "SFX browser exit (passive — no apply/persist)");
+    }
+    s_apply = true;
 }
 
 void sfx_mode_poll(void)
@@ -156,11 +186,13 @@ void sfx_mode_poll(void)
 
     if (slot != s_fx_id) {
         s_fx_id = slot;
-        if (slot < SFX_NUM_FX) {
-            sound_comm_set_sound_fx(slot);
-        }
-        else {
-            ESP_LOGI(TAG, "Slot %u reserved — no sound", (unsigned)slot);
+        if (s_apply) {
+            if (slot < SFX_NUM_FX) {
+                sound_comm_set_sound_fx(slot);
+            }
+            else {
+                ESP_LOGI(TAG, "Slot %u reserved — no sound", (unsigned)slot);
+            }
         }
     }
 

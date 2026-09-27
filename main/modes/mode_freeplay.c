@@ -3,6 +3,7 @@
  * Extracted from synthesizer_app.c
  */
 #include "mode_freeplay.h"
+#include "core/synthesizer_app.h"
 #include "core/patch_names.h"
 #include "core/cmd_protocol.h"
 #include "comm/motor_comm.h"
@@ -222,6 +223,10 @@ static uint16_t key_octave_to_centideg(uint8_t note, int8_t octave)
 static void m0_update_position(uint8_t note, int8_t octave)
 {
     if (s_disc_mode != FP_DISC_FREE) return;   /* M0 is the octave knob now */
+    /* M0 note-tracking is a Free Play feature — key presses in other modes
+     * (Beat & Sampler's kit cursor, Sequencer, …) must never move or
+     * engage M0 via set_angle. */
+    if (synthesizer_app_get_mode() != SYNTH_MODE_FREE_PLAY) return;
     if (s_m0_manual_override) return;
     uint16_t cd = key_octave_to_centideg(note, octave);
     motor_comm_set_angle_fast(0, cd);

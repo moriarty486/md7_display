@@ -27,6 +27,8 @@ typedef enum {
     PAGE_DJ_MIXER,     /* DJ Mixer placeholder */
     PAGE_DJ_BROWSER,   /* DJ dual-deck SD file browser */
     PAGE_MUSIC_PLAYER, /* single-deck WAV music player */
+    PAGE_BEAT_SAMPLER, /* 13-key kit map (Beat & Sampler) */
+    PAGE_SD_BROWSER,   /* single-list SD file browser (Beat & Sampler) */
     PAGE_MODE_NAV,     /* Fn mode-navigation overlay */
     PAGE_COUNT
 } synthesizer_page_t;
@@ -48,6 +50,11 @@ typedef enum {
 esp_err_t synthesizer_app_init(void);
 void synthesizer_app_run(void);
 void synthesizer_app_show_page(synthesizer_page_t page);
+
+/** Re-apply the current mode's motor table (+ mode-specific motor
+ *  restore) — used after an overlay took M0 over (SFX browser / Beat &
+ *  Sampler slot views). */
+void synthesizer_app_restore_mode_motors(void);
 
 /** Switch to a new operating mode (triggers UI + LED + motor changes). */
 void synthesizer_app_set_mode(synth_mode_t mode);

@@ -1,23 +1,24 @@
 /*
  * mode_chord.c — Chord mode handler (2026-09 redesign, rev 2)
  *
- * A latched chord machine driven by two spring wheels:
+ * A latched chord machine driven by a 12-detent quality wheel + one
+ * spring wheel:
  *
  *   Keys C..B         → lock the chromatic root (press only; one chord hit
  *                       at the LOW octave that stops by itself).
- *   C_HIGH            → LATCH the octave under the highlight: the MIN
- *                       octave while M0 is deflected up to 90° right, the
- *                       MAX octave when pushed further.  Works while
- *                       holding or after the wheel has sprung back.
- *   M0 (spring wheel) → slide LEFT  : chord type list, each ~30° of extra
- *                       deflection steps MINOR→SUS→ADD9→7TH→5TH→MAJOR (wrap)
- *                       slide RIGHT : octave selector — the highlighted
- *                       octave sweeps the whole row (2..6) with the
- *                       deflection: ≤90° = MIN octave, >90° = MAX octave.
- *                       C_HIGH latches it; nothing re-voices until then.
- *                       Range = SPREAD: chord root sits at the LOW octave
- *                       and the chord's top tone reaches the HIGH octave;
- *                       the arp/strum only play notes inside that span.
+ *   C_HIGH            → open/close the octave-range window: M0 picks the
+ *                       MIN octave, M1 picks the MAX octave (both wheels
+ *                       become 5-detent knobs while it is open); C_HIGH
+ *                       again closes it and the wheels revert.
+ *   M0 (12 clicks)    → chord-quality selector: a 12-detent wheel, NO
+ *                       spring return.  Detents in order: MAJOR, MINOR,
+ *                       DIM, AUG, 7TH, MIN7, MAJ7, M7B5, DIM7, SUS4,
+ *                       POWER, ADD9.  The detent under the wheel IS the
+ *                       quality; entering the mode snaps it onto MAJOR.
+ *                       Range = SPREAD (fixed octaves 4-5): chord root
+ *                       sits at the LOW octave and the chord's top tone
+ *                       reaches the HIGH octave; the arp/strum only play
+ *                       notes inside that span.
  *   M1 (spring wheel) → slide LEFT  : arpeggiator, depth ∝ deflection;
  *                       pool = the spread notes, deeper = more of them
  *                       cycle.  Spring-return: release = stop.
@@ -55,37 +56,46 @@
 static const char *TAG = "CHORD";
 
 /* ── Tuning constants ─────────────────────────── */
-#define CH_TYPE_COUNT       6
+#define CH_TYPE_COUNT       12          /* quality list — MUST match the M0
+                                         * detent count in motor_table.h! */
 #define CH_HIT_MS           700         /* key-press chord hit lifetime */
-#define CH_DEADBAND_DEG     14.0f       /* wheel centre deadband */
-#define CH_M0_STEP_DEG      30.0f       /* one M0 step of extra deflection */
-#define CH_M0_MAXZONE_DEG   90.0f       /* deeper than this = MAX octave zone */
+#define CH_DEADBAND_DEG     14.0f       /* M1 wheel centre deadband */
 #define CH_M1_FULL_DEG      150.0f      /* deflection for full arp depth */
+#define CH_OCT_DEFAULT_LOW  4           /* default range: root octave */
+#define CH_OCT_DEFAULT_HIGH 5           /* default range: top-tone octave */
 #define CH_OCT_MIN          2           /* lowest selectable octave */
 #define CH_OCT_MAX          6           /* highest selectable octave */
-#define CH_OCT_DEFAULT_LOW  4
-#define CH_OCT_DEFAULT_HIGH 5
+#define CH_RNG_DETENTS      (CH_OCT_MAX - CH_OCT_MIN + 1)   /* 5 = each knob */
+#define CH_QUAL_SETTLE_US   1200000     /* ignore M0 notches while the wheel
+                                         * snaps onto its entry detent */
+#define CH_RNG_SETTLE_US    1000000     /* range window: ignore notches while
+                                         * both wheels drive to their octaves */
+#define CH_RNG_RESTORE_US   1200000     /* ignore quality notches while M0
+                                         * returns to the 12-detent wheel */
+#define CH_RNG_RESEND_US    250000      /* wheel-drive re-send cadence */
 #define CH_SPREAD_MAX       12          /* max notes in the spread voicing */
 #define CH_STRUM_NOTE_MS    500         /* each plucked note rings 500 ms */
 #define CH_HOLD_RESEND_US   150000      /* re-send the strum detent hold */
 #define CH_ARP_MAX_POOL     CH_SPREAD_MAX
 #define CH_AUTO_STEP_US     450000      /* auto sweep: one note per step */
-#define CH_RNG_FLASH_US     1500000     /* octave result flash after C_HIGH */
 #define AUX1_LONG_US        500000
 
 /* Button state owned by synthesizer_app.c */
 extern bool s_btn_aux1_pressed;
 
-/* ── Chord type table (list order used by M0 slide-left) ── */
+/* ── Chord quality table — M0 detent order (index 0..11) ── */
 typedef enum {
-    CH_MINOR = 0, CH_SUS, CH_EXT, CH_7TH, CH_5TH, CH_MAJOR
+    CH_MAJOR = 0, CH_MINOR, CH_DIM, CH_AUG, CH_DOM7, CH_MIN7,
+    CH_MAJ7, CH_M7B5, CH_DIM7, CH_SUS4, CH_POWER, CH_ADD9
 } ch_type_t;
 
 static const char *s_type_names[CH_TYPE_COUNT] = {
-    "MINOR", "SUS", "ADD9", "7TH", "5TH", "MAJOR"
+    "MAJOR", "MINOR", "DIM", "AUG", "7TH", "MIN7",
+    "MAJ7", "M7B5", "DIM7", "SUS4", "POWER", "ADD9"
 };
 static const char *s_type_suffix[CH_TYPE_COUNT] = {
-    "m", "sus2", "add9", "7", "5", ""
+    "", "m", "dim", "aug", "7", "m7",
+    "maj7", "m7b5", "dim7", "sus4", "5", "add9"
 };
 
 typedef enum { ARP_UP = 0, ARP_DOWN, ARP_UPDOWN, ARP_RANDOM } arp_mode_t;
@@ -103,14 +113,25 @@ static uint8_t  s_type  = CH_MAJOR;
 static int8_t   s_root  = 0;                /* pitch class 0..11 (locked) */
 static bool     s_root_locked;
 static uint8_t  s_velocity = 100;
-static uint8_t  s_low_oct  = CH_OCT_DEFAULT_LOW;   /* latched LOW octave */
-static uint8_t  s_high_oct = CH_OCT_DEFAULT_HIGH;  /* latched HIGH octave */
+static uint8_t  s_low_oct  = CH_OCT_DEFAULT_LOW;   /* root octave (fixed) */
+static uint8_t  s_high_oct = CH_OCT_DEFAULT_HIGH;  /* top-tone octave (fixed) */
 
-/* octave selector (M0 → right; latched by the C_HIGH button) */
-static uint8_t  s_sel_oct      = CH_OCT_DEFAULT_LOW; /* octave under highlight */
-static bool     s_sel_zone_max;             /* highlight edits the MAX octave */
-static bool     s_sel_shown;                /* M0 currently deflected right */
-static int64_t  s_sel_flash_us;             /* result flash deadline */
+/* M0 quality wheel: notch frames are ignored while the wheel snaps onto
+ * its entry detent (motor-table snap_on_enter). */
+static int64_t  s_qual_settle_until_us;
+
+/* octave-range window (C_HIGH): M0 = MIN octave, M1 = MAX octave.  Both
+ * wheels become 5-detent knobs while it is open; notch frames are
+ * ignored per-wheel until each drive has settled. */
+static bool     s_range_mode;
+static int64_t  s_rng_settle_m0_us;
+static int64_t  s_rng_settle_m1_us;
+static int64_t  s_rng_resend_m0_us;
+static int64_t  s_rng_resend_m1_us;
+static bool     s_rng_restore_pending;      /* an overlay stole the window */
+static int64_t  s_rng_restore_at_us;
+static int64_t  s_qual_drive_until_us;      /* re-send M0 back to quality */
+static int64_t  s_qual_drive_next_us;
 
 static int8_t   s_iv[6];                    /* close intervals (for the hit) */
 static uint8_t  s_iv_count;
@@ -155,11 +176,6 @@ static int64_t  s_auto_next_us;
 static uint8_t  s_auto_detent;
 static int8_t   s_auto_dir = 1;
 
-/* M0 gesture tracking (left/type steps) */
-static bool     s_m0_armed;
-static bool     s_m0_gesture;
-static float    s_m0_extreme;
-
 /* M1 arming (ignore the wheel until it has parked at centre once) */
 static bool     s_m1_armed;
 
@@ -179,33 +195,46 @@ static float chord_signed_deg(float deg)
     return deg;
 }
 
-/* Octave under the highlight for the current M0 deflection (positional):
- * deadband..90° maps the row (2..6) for the MIN octave, 90°..180° maps the
- * same row for the MAX octave. */
-static uint8_t chord_sel_oct_from_deg(float m0)
+/* Centideg angle of detent `idx` on a wheel with `detents` stops. */
+static uint16_t chord_detent_cdeg(uint8_t idx, uint8_t detents)
 {
-    float t;
-    if (m0 <= CH_M0_MAXZONE_DEG) {
-        t = (m0 - CH_DEADBAND_DEG) /
-            (CH_M0_MAXZONE_DEG - CH_DEADBAND_DEG);
-    } else {
-        t = (m0 - CH_M0_MAXZONE_DEG) / (180.0f - CH_M0_MAXZONE_DEG);
-    }
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
-    int idx = (int)lroundf(t * (float)(CH_OCT_MAX - CH_OCT_MIN));
-    return (uint8_t)(CH_OCT_MIN + idx);
+    return (uint16_t)((uint32_t)idx * (36000U / detents));
+}
+
+/* Centideg target for the 12-detent M0 quality wheel. */
+static uint16_t chord_quality_cdeg(void)
+{
+    return chord_detent_cdeg(s_type, CH_TYPE_COUNT);
+}
+
+/* Centideg target for an octave on the 5-detent range knobs. */
+static uint16_t chord_rng_cdeg(uint8_t oct)
+{
+    return chord_detent_cdeg((uint8_t)(oct - CH_OCT_MIN), CH_RNG_DETENTS);
+}
+
+/* Drive a wheel onto an octave detent (range window). */
+static void chord_rng_drive(uint8_t motor, uint8_t oct)
+{
+    motor_comm_set_angle(motor, chord_rng_cdeg(oct));
 }
 
 static void chord_build_intervals(void)
 {
     switch (s_type) {
-    case CH_MINOR: s_iv[0]=0; s_iv[1]=3; s_iv[2]=7;                s_iv_count=3; break;
-    case CH_SUS:   s_iv[0]=0; s_iv[1]=2; s_iv[2]=7;                s_iv_count=3; break;
-    case CH_EXT:   s_iv[0]=0; s_iv[1]=4; s_iv[2]=7; s_iv[3]=14;    s_iv_count=4; break;
-    case CH_7TH:   s_iv[0]=0; s_iv[1]=4; s_iv[2]=7; s_iv[3]=10;    s_iv_count=4; break;
-    case CH_5TH:   s_iv[0]=0; s_iv[1]=7; s_iv[2]=12;               s_iv_count=3; break;
-    default:       s_iv[0]=0; s_iv[1]=4; s_iv[2]=7;                s_iv_count=3; break;
+    case CH_MINOR: s_iv[0]=0; s_iv[1]=3; s_iv[2]=7;              s_iv_count=3; break;
+    case CH_DIM:   s_iv[0]=0; s_iv[1]=3; s_iv[2]=6;              s_iv_count=3; break;
+    case CH_AUG:   s_iv[0]=0; s_iv[1]=4; s_iv[2]=8;              s_iv_count=3; break;
+    case CH_DOM7:  s_iv[0]=0; s_iv[1]=4; s_iv[2]=7; s_iv[3]=10;  s_iv_count=4; break;
+    case CH_MIN7:  s_iv[0]=0; s_iv[1]=3; s_iv[2]=7; s_iv[3]=10;  s_iv_count=4; break;
+    case CH_MAJ7:  s_iv[0]=0; s_iv[1]=4; s_iv[2]=7; s_iv[3]=11;  s_iv_count=4; break;
+    case CH_M7B5:  s_iv[0]=0; s_iv[1]=3; s_iv[2]=6; s_iv[3]=10;  s_iv_count=4; break;
+    case CH_DIM7:  s_iv[0]=0; s_iv[1]=3; s_iv[2]=6; s_iv[3]=9;   s_iv_count=4; break;
+    case CH_SUS4:  s_iv[0]=0; s_iv[1]=5; s_iv[2]=7;              s_iv_count=3; break;
+    case CH_POWER: s_iv[0]=0; s_iv[1]=7; s_iv[2]=12;             s_iv_count=3; break;
+    case CH_ADD9:  s_iv[0]=0; s_iv[1]=4; s_iv[2]=7; s_iv[3]=14;  s_iv_count=4; break;
+    default:       s_iv[0]=0; s_iv[1]=4; s_iv[2]=7;              /* MAJOR */
+                   s_iv_count=3; break;
     }
 }
 
@@ -278,9 +307,6 @@ static void chord_refresh_ui(void)
     chord_build_name(name, sizeof(name));
     chord_range_text(range, sizeof(range));
 
-    bool flash = (s_sel_flash_us != 0 &&
-                  esp_timer_get_time() < s_sel_flash_us);
-
     chord_view_t view = {
         .chord_name  = name,
         .root_name   = s_root_names[s_root],
@@ -295,14 +321,11 @@ static void chord_refresh_ui(void)
         .strum_notes = s_strum_k,
         .strum_max   = s_spread_n,
         .auto_on     = s_auto_on,
-        .oct_low      = s_low_oct,
-        .oct_high     = s_high_oct,
-        .oct_sel      = s_sel_oct,
-        .oct_min      = CH_OCT_MIN,
-        .oct_max      = CH_OCT_MAX,
-        .oct_zone_max = s_sel_zone_max,
-        .oct_show     = s_sel_shown || flash,
-        .oct_flash    = flash && !s_sel_shown,
+        .rng_open    = s_range_mode,
+        .rng_min     = s_low_oct,
+        .rng_max     = s_high_oct,
+        .rng_lo      = CH_OCT_MIN,
+        .rng_hi      = CH_OCT_MAX,
     };
     chord_ui_update(&view);
     s_ui_dirty = false;
@@ -426,47 +449,9 @@ static void chord_on_tone_change(void)
 
 void chord_update_angles(float m0_deg, float m1_deg)
 {
+    (void)m0_deg;   /* M0 = 12-detent quality wheel — chord_update_notches() */
     if (!s_active) return;
-    float m0 = chord_signed_deg(m0_deg);
     float m1 = chord_signed_deg(m1_deg);
-
-    /* ── M0 right: octave selector (positional) ──
-     * The highlighted octave sweeps the whole row (2..6) with the
-     * deflection: ≤90° edits the MIN octave, >90° the MAX octave.
-     * Nothing re-voices until C_HIGH latches the highlighted value. */
-    bool sel_show = (m0 >= CH_DEADBAND_DEG);
-    if (sel_show) {
-        uint8_t cand  = chord_sel_oct_from_deg(m0);
-        bool zone_max = (m0 > CH_M0_MAXZONE_DEG);
-        if (cand != s_sel_oct || zone_max != s_sel_zone_max) {
-            s_sel_oct      = cand;
-            s_sel_zone_max = zone_max;
-            s_ui_dirty     = true;
-        }
-    }
-    if (sel_show != s_sel_shown) {
-        s_sel_shown = sel_show;
-        s_ui_dirty  = true;
-    }
-
-    /* ── M0 left: chord type list (gesture steps, spring wheel) ──
-     * Steps fire only while the deflection pushes past the gesture's
-     * furthest point; the spring-back never reverses a selection. */
-    if (fabsf(m0) < CH_DEADBAND_DEG) {
-        s_m0_armed   = true;
-        s_m0_gesture = false;
-    } else if (s_m0_armed && m0 < -CH_DEADBAND_DEG) {
-        if (!s_m0_gesture) {
-            s_m0_gesture = true;
-            s_m0_extreme = fabsf(m0);
-        } else if (fabsf(m0) > s_m0_extreme + CH_M0_STEP_DEG) {
-            int steps = (int)((fabsf(m0) - s_m0_extreme) / CH_M0_STEP_DEG);
-            s_m0_extreme += (float)steps * CH_M0_STEP_DEG;
-            /* slide left → minor → sus → ext → 7th → 5th → major */
-            s_type = (uint8_t)((s_type + steps) % CH_TYPE_COUNT);
-            chord_on_tone_change();
-        }
-    }
 
     /* ── M1: left = arp (spring), right = strum detents (motor holds) ── */
     if (fabsf(m1) < CH_DEADBAND_DEG) {
@@ -530,37 +515,65 @@ void chord_update_angles(float m0_deg, float m1_deg)
     }
 }
 
-/* ── C_HIGH: latch the highlighted octave ─────── */
+/* ── Wheel notch frames (Board B status, ~5 ms) ── */
 
-void chord_confirm_range(void)
+void chord_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
     if (!s_active) return;
+    int64_t now = esp_timer_get_time();
 
-    bool changed = false;
-    if (!s_sel_zone_max) {
-        /* confirm the MIN octave */
-        if (s_sel_oct != s_low_oct) { s_low_oct = s_sel_oct; changed = true; }
-        if (s_high_oct < s_low_oct) { s_high_oct = s_low_oct; changed = true; }
-        ESP_LOGI(TAG, "MIN octave = %u (range %u-%u)",
-                 (unsigned)s_low_oct, (unsigned)s_low_oct,
-                 (unsigned)s_high_oct);
-    } else {
-        /* confirm the MAX octave (never below MIN) */
-        uint8_t hi = (s_sel_oct < s_low_oct) ? s_low_oct : s_sel_oct;
-        if (hi != s_high_oct) { s_high_oct = hi; changed = true; }
-        ESP_LOGI(TAG, "MAX octave = %u (range %u-%u)",
-                 (unsigned)s_high_oct, (unsigned)s_low_oct,
-                 (unsigned)s_high_oct);
+    /* ── Octave-range window: M0 picks MIN, M1 picks MAX ── */
+    if (s_range_mode) {
+        if (now >= s_rng_settle_m0_us) {
+            uint8_t oct = (uint8_t)(CH_OCT_MIN + (m0_notch % CH_RNG_DETENTS));
+            if (oct != s_low_oct) {
+                s_low_oct = oct;
+                if (s_high_oct < s_low_oct) {
+                    /* MIN pushed past MAX — carry MAX up, park its wheel */
+                    s_high_oct = s_low_oct;
+                    s_rng_settle_m1_us = now + 2 * CH_RNG_RESEND_US;
+                    s_rng_resend_m1_us = 0;
+                    chord_rng_drive(1, s_high_oct);
+                }
+                chord_on_tone_change();
+                ESP_LOGI(TAG, "Range MIN → %u (range %u-%u)",
+                         (unsigned)s_low_oct, (unsigned)s_low_oct,
+                         (unsigned)s_high_oct);
+                s_ui_dirty = true;
+            }
+        }
+        if (now >= s_rng_settle_m1_us) {
+            uint8_t oct = (uint8_t)(CH_OCT_MIN + (m1_notch % CH_RNG_DETENTS));
+            if (oct < s_low_oct) oct = s_low_oct;   /* MAX never below MIN */
+            if (oct != s_high_oct) {
+                s_high_oct = oct;
+                chord_on_tone_change();
+                ESP_LOGI(TAG, "Range MAX → %u (range %u-%u)",
+                         (unsigned)s_high_oct, (unsigned)s_low_oct,
+                         (unsigned)s_high_oct);
+                s_ui_dirty = true;
+            }
+        }
+        return;
     }
-    if (changed) chord_on_tone_change();   /* re-voice with the latched range */
-    s_sel_flash_us = esp_timer_get_time() + CH_RNG_FLASH_US;
-    s_ui_dirty = true;
+
+    /* ── Quality wheel (12 detents) ── */
+    if (s_rng_restore_pending) return;          /* overlay stole the window */
+    if (now < s_qual_settle_until_us) return;   /* snap/restore in flight */
+
+    uint8_t idx = (uint8_t)(m0_notch % CH_TYPE_COUNT);
+    if (idx == s_type) return;
+
+    s_type = idx;
+    chord_on_tone_change();   /* re-voice: spread, arp pool, strum clamp */
+    ESP_LOGI(TAG, "Quality → %s (%u/%u)",
+             s_type_names[idx], (unsigned)(idx + 1), (unsigned)CH_TYPE_COUNT);
 }
 
 void chord_key_event(uint8_t note, uint8_t velocity, bool on)
 {
     if (!s_active) return;
-    if (note < 60 || note > 71) return;   /* C_HIGH (72) = range latch (app-side) */
+    if (note < 60 || note > 71) return;   /* C_HIGH (72) reserved (app-side) */
     if (!on) return;                      /* latched — releases ignored */
 
     s_root = (int8_t)(note - 60);
@@ -593,6 +606,7 @@ void chord_handle_aux1(void)
 void chord_handle_aux3(void)
 {
     if (!s_active) return;
+    if (s_range_mode) return;   /* M1 is the MAX-octave knob right now */
 
     s_auto_on = !s_auto_on;
     if (s_auto_on) {
@@ -614,6 +628,76 @@ void chord_handle_aux3(void)
     }
     ESP_LOGI(TAG, "Auto-strum %s", s_auto_on ? "ON" : "OFF");
     s_ui_dirty = true;
+}
+
+/* ── C_HIGH: octave-range window ──────────────── */
+
+/* Back to the 12-detent quality wheel, parked on the current quality. */
+static void chord_range_restore_m0(void)
+{
+    int64_t now = esp_timer_get_time();
+    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(0, CH_TYPE_COUNT);
+    motor_comm_set_angle(0, chord_quality_cdeg());
+    s_qual_settle_until_us = now + CH_RNG_RESTORE_US;
+    s_qual_drive_until_us  = s_qual_settle_until_us;
+    s_qual_drive_next_us   = now + CH_RNG_RESEND_US;
+}
+
+static void chord_range_open(void)
+{
+    if (s_auto_on) {
+        s_auto_on = false;       /* M1 is about to be retasked */
+    }
+    chord_arp_end();
+    chord_strum_end();
+    if (s_hold_active) {
+        s_hold_active = false;
+        motor_comm_set_mode(1, MOTOR_MODE_SPRING_RETURN);
+    }
+    s_m1_armed = false;
+
+    /* A fresh session supersedes any deferred restore. */
+    s_rng_restore_pending = false;
+    s_rng_restore_at_us   = 0;
+    s_qual_drive_until_us = 0;
+    s_range_mode = true;
+
+    /* Both wheels become 5-detent octave knobs: M0 = MIN, M1 = MAX. */
+    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(0, CH_RNG_DETENTS);
+    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(1, CH_RNG_DETENTS);
+    chord_rng_drive(0, s_low_oct);
+    chord_rng_drive(1, s_high_oct);
+
+    int64_t now = esp_timer_get_time();
+    s_rng_settle_m0_us = now + CH_RNG_SETTLE_US;
+    s_rng_settle_m1_us = now + CH_RNG_SETTLE_US;
+    s_rng_resend_m0_us = now + CH_RNG_RESEND_US;
+    s_rng_resend_m1_us = now + CH_RNG_RESEND_US;
+
+    ESP_LOGI(TAG, "Range window OPEN (min %u, max %u)",
+             (unsigned)s_low_oct, (unsigned)s_high_oct);
+    s_ui_dirty = true;
+}
+
+static void chord_range_close(void)
+{
+    s_range_mode = false;
+    chord_range_restore_m0();
+    s_m1_armed = false;          /* re-arm only after M1 parks at centre */
+    motor_comm_set_mode(1, MOTOR_MODE_SPRING_RETURN);
+    ESP_LOGI(TAG, "Range window CLOSE (min %u, max %u)",
+             (unsigned)s_low_oct, (unsigned)s_high_oct);
+    s_ui_dirty = true;
+}
+
+void chord_handle_c_high(void)
+{
+    if (!s_active) return;
+    if (s_range_mode) chord_range_close();
+    else              chord_range_open();
 }
 
 /* ── Poll (10 ms) ─────────────────────────────── */
@@ -722,12 +806,6 @@ void chord_mode_poll(void)
     if (!s_active) return;
     int64_t now = esp_timer_get_time();
 
-    /* Octave-strip result flash expiry */
-    if (s_sel_flash_us != 0 && now >= s_sel_flash_us) {
-        s_sel_flash_us = 0;
-        s_ui_dirty = true;
-    }
-
     /* Patch selections from the SFX browser apply to chord notes too. */
     int16_t patch = (int16_t)freeplay_get_current_patch();
     if (patch != s_last_sent_patch) {
@@ -736,8 +814,18 @@ void chord_mode_poll(void)
         ESP_LOGI(TAG, "Patch → %s (#%d)", freeplay_get_patch_name(), patch);
     }
 
-    /* While overlays are up the wheels are re-tasked — pause cleanly. */
-    if (sfx_mode_is_active() || mode_nav_is_active()) {
+    /* Range window vs overlays: if an overlay opens while the window is
+     * up, drop the window (the overlay owns the wheels now) and defer the
+     * quality restore until it closes and nav's own restore has settled. */
+    bool overlay = sfx_mode_is_active() || mode_nav_is_active();
+    if (overlay) {
+        if (s_range_mode) {
+            s_range_mode = false;
+            s_rng_restore_pending = true;
+            s_rng_restore_at_us = 0;
+            ESP_LOGI(TAG, "Range window dropped for overlay");
+            s_ui_dirty = true;
+        }
         chord_stop_hit();
         chord_arp_end();
         chord_strum_end();
@@ -747,6 +835,40 @@ void chord_mode_poll(void)
         }
         s_strum_on = s_auto_on;      /* auto resumes after the overlay */
         return;
+    }
+    if (s_rng_restore_pending) {
+        /* Wait out nav's M0 restore (~800 ms of re-sends) before landing. */
+        if (s_rng_restore_at_us == 0) s_rng_restore_at_us = now + 900000;
+        else if (now >= s_rng_restore_at_us) {
+            s_rng_restore_pending = false;
+            s_rng_restore_at_us = 0;
+            chord_range_restore_m0();
+            s_m1_armed = false;
+            motor_comm_set_mode(1, MOTOR_MODE_SPRING_RETURN);
+            ESP_LOGI(TAG, "Range window: wheels restored after overlay");
+        }
+    }
+
+    /* Range window: keep both knobs parked while their drives settle. */
+    if (s_range_mode) {
+        if (now < s_rng_settle_m0_us && now >= s_rng_resend_m0_us) {
+            s_rng_resend_m0_us = now + CH_RNG_RESEND_US;
+            chord_rng_drive(0, s_low_oct);
+        }
+        if (now < s_rng_settle_m1_us && now >= s_rng_resend_m1_us) {
+            s_rng_resend_m1_us = now + CH_RNG_RESEND_US;
+            chord_rng_drive(1, s_high_oct);
+        }
+    }
+
+    /* Quality-wheel restore drive (after closing the range window). */
+    if (s_qual_drive_until_us != 0) {
+        if (now >= s_qual_drive_until_us) {
+            s_qual_drive_until_us = 0;
+        } else if (now >= s_qual_drive_next_us) {
+            s_qual_drive_next_us = now + CH_RNG_RESEND_US;
+            motor_comm_set_angle(0, chord_quality_cdeg());
+        }
     }
 
     /* ── AUX1: short = BPM step, long = arp mode ── */
@@ -796,10 +918,9 @@ void chord_mode_enter(void)
     s_velocity    = 100;
     s_low_oct     = CH_OCT_DEFAULT_LOW;
     s_high_oct    = CH_OCT_DEFAULT_HIGH;
-    s_sel_oct      = s_low_oct;
-    s_sel_zone_max = false;
-    s_sel_shown    = false;
-    s_sel_flash_us = 0;
+    /* The motor table's snap_on_enter drives the M0 wheel onto detent 0
+     * (MAJOR); ignore its in-transit notch frames until it settles. */
+    s_qual_settle_until_us = esp_timer_get_time() + CH_QUAL_SETTLE_US;
 
     s_hit_on = false;  s_hit_count = 0;
     s_arp_on = false;  s_arp_note_on = false;
@@ -811,8 +932,12 @@ void chord_mode_enter(void)
     s_auto_detent = 0;
     s_auto_dir = 1;
 
-    s_m0_armed = false; s_m0_gesture = false; s_m0_extreme = 0.0f;
     s_m1_armed = false;
+    s_range_mode = false;
+    s_rng_settle_m0_us = 0;  s_rng_settle_m1_us = 0;
+    s_rng_resend_m0_us = 0;  s_rng_resend_m1_us = 0;
+    s_rng_restore_pending = false;  s_rng_restore_at_us = 0;
+    s_qual_drive_until_us = 0;      s_qual_drive_next_us = 0;
     s_aux1_press_us = 0;
     s_aux1_long_fired = false;
 
@@ -833,7 +958,9 @@ void chord_mode_enter(void)
     piano_keyboard_set_bitmask_sender(NULL);
     chord_ui_enter();
     chord_refresh_ui();
-    ESP_LOGI(TAG, "Mode enter (MAJOR, oct %u-%u)",
+    ESP_LOGI(TAG, "Mode enter (%s, wheel %u/%u, oct %u-%u)",
+             s_type_names[s_type], (unsigned)s_type + 1,
+             (unsigned)CH_TYPE_COUNT,
              (unsigned)s_low_oct, (unsigned)s_high_oct);
 }
 
@@ -852,8 +979,9 @@ void chord_mode_exit(void)
     chord_strum_end();
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
 
-    s_sel_shown    = false;
-    s_sel_flash_us = 0;
+    s_range_mode = false;            /* next mode's table re-owns the wheels */
+    s_rng_restore_pending = false;
+    s_qual_drive_until_us = 0;
     s_active = false;
     piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
     chord_ui_exit();

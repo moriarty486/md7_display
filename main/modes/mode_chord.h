@@ -6,14 +6,14 @@
  *   Keys C..B        → chromatic root selectors.  A press LOCKS that root
  *                      (until the next key press) and plays one chord hit
  *                      that stops on its own.  Releases are ignored.
- *   C_HIGH           → LATCH the octave under the highlight: the MIN
- *                      octave while M0 is deflected ≤90° right, the MAX
- *                      octave beyond 90°.
- *   M0 (spring wheel)→ slide left: chord type list
- *                        MINOR → SUS → ADD9 → 7TH → 5TH → MAJOR (wraps)
- *                      slide right: octave selector — the highlighted
- *                        octave sweeps the row (2..6) with the deflection;
- *                        C_HIGH confirms it as MIN (≤90°) or MAX (>90°)
+ *   C_HIGH           → open/close the octave-range window: M0 picks the
+ *                      MIN octave, M1 picks the MAX octave (both become
+ *                      5-detent knobs while open); press again to close.
+ *   M0 (12 clicks)   → chord-quality selector — a 12-detent wheel with NO
+ *                      spring return.  Detents in order: MAJOR, MINOR,
+ *                      DIM, AUG, 7TH, MIN7, MAJ7, M7B5, DIM7, SUS4,
+ *                      POWER, ADD9.  The wheel position IS the quality;
+ *                      entering the mode snaps the wheel onto MAJOR.
  *   M1 (spring wheel)→ slide left:  arpeggiator; deeper = more notes
  *                      slide right: strum detents — the detent count equals
  *                      the notes in the range; each detent plays ONLY its
@@ -59,19 +59,22 @@ void chord_handle_aux1(void);
 /** AUX3 press edge — toggle auto-strum. */
 void chord_handle_aux3(void);
 
-/** C_HIGH press edge — latch the octave under the highlight: the MIN
- *  octave while M0 is deflected ≤90° right, the MAX octave beyond 90°.
- *  Nothing re-voices until this confirms (latches) the selection. */
-void chord_confirm_range(void);
+/** C_HIGH press edge — open/close the octave-range window (M0 = MIN
+ *  octave, M1 = MAX octave; both wheels turn into 5-detent knobs while
+ *  the window is open). */
+void chord_handle_c_high(void);
 
 /** Keyboard event router: notes 60..71 lock the chord root (press only). */
 void chord_key_event(uint8_t note, uint8_t velocity, bool on);
 
-/** Motor angle update (both spring wheels).
- *  M0: slide left steps the type list, slide right moves the octave
- *      highlight (≤90° = MIN octave, >90° = MAX; C_HIGH latches it).
- *  M1: slide left = arp depth, slide right = strum detents. */
+/** M1 motor angle update (arp depth / strum detents).  M0 is the
+ *  12-detent quality wheel and arrives via chord_update_notches(). */
 void chord_update_angles(float m0_deg, float m1_deg);
+
+/** M0 notch frame (Board B status, ~5 ms): the detent index under the
+ *  wheel IS the chord quality.  Frames are ignored briefly after mode
+ *  entry while the wheel snaps onto its detent. */
+void chord_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 
 #ifdef __cplusplus
 }
