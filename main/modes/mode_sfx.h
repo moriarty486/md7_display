@@ -31,6 +31,14 @@ void sfx_mode_exit(void);
  *  slot angle (1 slot = 1°) and re-baselines the tracker. */
 void sfx_mode_set_fx(uint16_t slot);
 
+/** Restrict the browsable slot range (the B&S FX loader sets this to
+ *  the user slots 258..359 — factory patches can't be changed there).
+ *  Reset to the full range by every sfx_mode_enter(). */
+void sfx_mode_set_slot_range(uint16_t min_slot, uint16_t max_slot);
+
+/** Current browsable slot range (for the UI row rendering). */
+void sfx_mode_get_slot_range(uint16_t *min_slot, uint16_t *max_slot);
+
 /** Poll M0 angle for browsing — call from main loop. */
 void sfx_mode_poll(void);
 

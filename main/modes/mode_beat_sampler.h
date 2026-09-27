@@ -19,23 +19,33 @@ void beat_sampler_mode_enter(void);
 /** Exit Beat & Sampler mode — clean up file explorer state. */
 void beat_sampler_mode_exit(void);
 
+/* ── DEBUG: remote Waveform Trim testing (console commands t1/t2/t3) ── */
+/** Open the trim editor for the loader's current slot. */
+void beat_sampler_debug_trim_enter(void);
+/** Move a trim cursor by `percent` of the file (which: 0 = start moves
+ *  +percent, 1 = end moves -percent). */
+void beat_sampler_debug_trim_nudge(int which, float percent);
+
 /** Motor notch handler (called from mode callback). */
 void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 
-/** AUX1 button handler (slot views: SD picker = load the selected file
- *  into the target slot; loader = open the SD picker; picker = assign
- *  the highlighted slot to the key.  Kit page: open the picker). */
+/** AUX1 button handler (SD picker = load the selected file into the
+ *  target slot; loader = open the SD picker; picker = assign the
+ *  highlighted slot to the key.  Kit page: open the FX loader
+ *  ("Load WAV to Patch")). */
 void beat_sampler_handle_aux1(void);
 
-/** AUX2 button handler (kit page: open the FX loader; SD picker: back to
- *  the loader).  Loader/picker close via the app's global AUX2 chain. */
+/** AUX2 button handler (kit page: open the assign picker — "Assign Patch
+ *  to Keys"; SD picker: back to the loader).  Loader/picker close via
+ *  the app's global AUX2 chain. */
 void beat_sampler_handle_aux2(void);
 
 /** AUX3 button handler (assign picker only: clear the key). */
 void beat_sampler_handle_aux3(void);
 
-/** True when the slot has a Board C WAV bank (user slots 258..270). */
-bool beat_sampler_slot_has_bank(uint16_t slot);
+/** True when the slot is a user slot (258..359).  User slots are pure
+ *  file records — they do not imply a Board C WAV bank. */
+bool beat_sampler_slot_is_user(uint16_t slot);
 
 /** The app's AUX2 chain just closed the SFX view (loader/picker) — reset
  *  the view, restore the real key→slot map and mark the kit dirty. */

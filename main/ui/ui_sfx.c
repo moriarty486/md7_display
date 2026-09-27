@@ -35,8 +35,8 @@
 #define C_TEXT_SEL     0x00FFCC
 #define C_TEXT_DIM     0x42506A
 
-/* User slots with a WAV bank (Beat & Sampler: 13 SD banks) */
-#define SFX_USER_SLOTS 13
+/* User slots (Beat & Sampler file records: 258..359) */
+#define SFX_USER_SLOTS (SFX_NUM_SLOTS - SFX_NUM_FX)
 
 static lv_obj_t *s_rows[SFX_ROWS]    = { NULL };
 static lv_obj_t *s_labels[SFX_ROWS]  = { NULL };
@@ -80,14 +80,31 @@ static const char *sfx_slot_category(uint16_t slot)
 /* Repaint the 7-row window centered on the selection (lock held). */
 static void sfx_render_window(uint16_t sel)
 {
+    uint16_t range_min = 0, range_max = SFX_NUM_SLOTS - 1;
+    sfx_mode_get_slot_range(&range_min, &range_max);
+
     int32_t start = (int32_t)sel - SFX_ROWS / 2;
     if (start < 0) start = 0;
     if (start > (int32_t)SFX_NUM_SLOTS - SFX_ROWS)
         start = (int32_t)SFX_NUM_SLOTS - SFX_ROWS;
+    /* Keep the window inside the active browse range (loader: 258+) */
+    if (start < (int32_t)range_min) start = (int32_t)range_min;
+    if (start > (int32_t)range_max - (SFX_ROWS - 1))
+        start = (int32_t)range_max - (SFX_ROWS - 1);
 
     for (int i = 0; i < SFX_ROWS; i++) {
         int32_t slot = start + i;
         bool is_sel  = (slot == (int32_t)sel);
+
+        /* Outside the browse range → blank row (loader hides < 258) */
+        if (slot < (int32_t)range_min || slot > (int32_t)range_max) {
+            lv_label_set_text(s_labels[i], "");
+            if (s_markers[i]) lv_label_set_text(s_markers[i], "");
+            lv_obj_set_style_bg_color(s_rows[i], lv_color_hex(C_ROW_BG), 0);
+            lv_obj_set_style_border_color(s_rows[i],
+                                          lv_color_hex(C_ROW_BORDER), 0);
+            continue;
+        }
 
         char buf[64];
         if (slot < (int32_t)SFX_NUM_FX) {
@@ -128,7 +145,10 @@ static void sfx_render_window(uint16_t sel)
         lv_label_set_text(s_slot_big, big);
     }
 
-    /* Right column — status line per view */
+    /* Right column — status line per view.  In the LOADER view the left
+     * rows already show the selected slot's name and kind, so those two
+     * right-column lines are hidden there (they only duplicated the list). */
+    bool hide_slot_lines = (s_view == SFX_VIEW_LOADER);
     if (s_slot_cat) {
         char cat[44];
         const char *nm = sfx_user_name(sel);
@@ -151,6 +171,8 @@ static void sfx_render_window(uint16_t sel)
             break;
         }
         lv_label_set_text(s_slot_cat, cat);
+        if (hide_slot_lines) lv_obj_add_flag(s_slot_cat, LV_OBJ_FLAG_HIDDEN);
+        else                 lv_obj_remove_flag(s_slot_cat, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* Dim sub line — slot kind in the slot views */
@@ -165,6 +187,8 @@ static void sfx_render_window(uint16_t sel)
                 sub = "NO BANK";
         }
         lv_label_set_text(s_slot_sub, sub);
+        if (hide_slot_lines) lv_obj_add_flag(s_slot_sub, LV_OBJ_FLAG_HIDDEN);
+        else                 lv_obj_remove_flag(s_slot_sub, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* Action lines — line 1 is accent when the selection can take it */

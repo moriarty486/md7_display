@@ -26,6 +26,8 @@ typedef struct {
     uint8_t  cursor;              /* key index 0..12 (0 = C4) */
     int8_t   octave;              /* -2..+2 (M1) */
     const char *name;             /* long name of the cursor key's slot */
+    const char *fmt;              /* "44.1k STEREO 0.28s" | "-" (no info) */
+    bool     fmt_trimmed;         /* amber when a trim range is active */
 } beat_sampler_view_t;
 
 /** Create the Beat & Sampler page under `parent` (called once from create_ui). */

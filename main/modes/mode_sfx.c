@@ -24,12 +24,23 @@ static const char *TAG = "SFX";
 static bool    s_active = false;
 static bool    s_apply = true;   /* false = passive: no patch sends, no persist */
 static uint16_t s_fx_id = 0;
+/* Browsable slot range.  The B&S FX loader restricts M0 to the user
+ * slots (258..359 — factory patches can't be changed from there).
+ * Reset to the full range by every sfx_mode_enter(). */
+static uint16_t s_range_min = 0;
+static uint16_t s_range_max = SFX_NUM_SLOTS - 1;
 static float    s_entry_angle = -1.0f;  /* M0 angle at entry — moved from = FX changes */
 static uint16_t s_last_fx = 0xFFFF;    /* last displayed FX */
 static int16_t  s_angle_slot = -1;
 static int8_t   s_angle_direction = 0;
 static uint32_t s_rebaseline_generation = 0;
 static bool     s_rebaseline_pending = false;
+/* Disc jump in progress (sfx_mode_set_fx): browsing is paused and the
+ * tracker is re-baselined on the REST position once the dial stops —
+ * tracking the glide let an overshoot leave the slot one too high. */
+static bool     s_jump_pending = false;
+static float    s_jump_last_angle = 0.0f;
+static uint8_t  s_jump_stable_cnt = 0;
 
 #define SFX_SLOT_HYSTERESIS_DEG 0.20f
 #define SFX_SLOT_REVERSE_HYSTERESIS_DEG 0.70f
@@ -100,6 +111,8 @@ void sfx_mode_enter(void)
 {
     s_apply = true;
     s_active = true;
+    s_range_min = 0;                    /* default: browse everything */
+    s_range_max = SFX_NUM_SLOTS - 1;
 
     /* Capture entry angle so we don't auto-switch FX on first poll */
     float raw = 0.0f;
@@ -125,18 +138,39 @@ void sfx_mode_enter_passive(void)
     ESP_LOGI(TAG, "SFX browser entered (passive — selection only)");
 }
 
+void sfx_mode_set_slot_range(uint16_t min_slot, uint16_t max_slot)
+{
+    if (min_slot > max_slot || max_slot >= SFX_NUM_SLOTS) return;
+    s_range_min = min_slot;
+    s_range_max = max_slot;
+    if (s_fx_id < s_range_min)      s_fx_id = s_range_min;
+    else if (s_fx_id > s_range_max) s_fx_id = s_range_max;
+}
+
+void sfx_mode_get_slot_range(uint16_t *min_slot, uint16_t *max_slot)
+{
+    if (min_slot) *min_slot = s_range_min;
+    if (max_slot) *max_slot = s_range_max;
+}
+
 void sfx_mode_set_fx(uint16_t slot)
 {
     if (slot >= SFX_NUM_SLOTS) return;
+    /* Keep jumps inside the active browse range */
+    if (slot < s_range_min)      slot = s_range_min;
+    else if (slot > s_range_max) slot = s_range_max;
     s_fx_id = slot;
-    /* Jump the disc onto the slot (1 slot = 1°) and re-baseline so the
-     * next turn reads from the new position, not the old one. */
+    /* Jump the disc onto the slot (1 slot = 1°) and pause tracking until
+     * the dial rests; the poll then re-baselines on the rest position. */
     s_angle_slot = -1;
     s_angle_direction = 0;
     motor_comm_set_angle(0, (uint16_t)(slot * 100));
     float raw = 0.0f;
     motor_comm_get_angle_f(0, &raw);
     s_entry_angle = raw;
+    s_jump_pending = true;
+    s_jump_last_angle = raw;
+    s_jump_stable_cnt = 0;
     if (s_apply && slot < SFX_NUM_FX) {
         sound_comm_set_sound_fx(slot);
     }
@@ -165,6 +199,25 @@ void sfx_mode_poll(void)
 {
     if (!s_active) return;
 
+    /* Disc jump in flight: wait for it to rest, then re-baseline on the
+     * rest position (no browsing while the dial is moving). */
+    if (s_jump_pending) {
+        float a = 0.0f;
+        motor_comm_get_angle_f(0, &a);
+        if (fabsf(a - s_jump_last_angle) < 0.25f) {
+            if (++s_jump_stable_cnt >= 4) {
+                s_angle_slot = -1;
+                s_entry_angle = a;
+                sfx_stable_angle_slot(a);
+                s_jump_pending = false;
+            }
+        } else {
+            s_jump_stable_cnt = 0;
+            s_jump_last_angle = a;
+        }
+        return;
+    }
+
     if (s_rebaseline_pending) {
         if (motor_comm_get_status_generation() == s_rebaseline_generation) return;
         motor_comm_get_angle_f(0, &s_entry_angle);
@@ -183,6 +236,11 @@ void sfx_mode_poll(void)
     uint16_t slot = sfx_stable_angle_slot(m0_deg);
     if (slot == previous_slot) return;
     s_entry_angle = m0_deg;
+
+    /* Clamp into the active browse range (loader: 258..359) — the dial
+     * region below the range all reads as the first slot. */
+    if (slot < s_range_min)      slot = s_range_min;
+    else if (slot > s_range_max) slot = s_range_max;
 
     if (slot != s_fx_id) {
         s_fx_id = slot;

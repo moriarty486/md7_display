@@ -53,6 +53,7 @@ static lv_obj_t *s_pad[BS_KEY_COUNT]  = { NULL };
 static lv_obj_t *s_num[BS_KEY_COUNT]  = { NULL };  /* slot-name label */
 static lv_obj_t *s_detail      = NULL;   /* "#258" or "-"        */
 static lv_obj_t *s_detail_name = NULL;   /* patch name / - EMPTY - */
+static lv_obj_t *s_fmt         = NULL;   /* "44.1k STEREO 0.28s"  */
 static lv_obj_t *s_oct         = NULL;   /* "OCT +0"              */
 
 static lv_obj_t *bs_label(lv_obj_t *parent, const char *txt, uint32_t color)
@@ -113,9 +114,17 @@ void beat_sampler_page_create(lv_obj_t *parent)
 
     s_detail_name = bs_label(parent, "- EMPTY -", C_TEXT_DIM);
     lv_obj_set_pos(s_detail_name, 110, 17);
-    lv_obj_set_width(s_detail_name, 310);
+    lv_obj_set_width(s_detail_name, 156);
     lv_obj_set_height(s_detail_name, 16);
     lv_label_set_long_mode(s_detail_name, LV_LABEL_LONG_DOT);
+
+    /* Sample format + trimmed length for the cursor key (from Board C) */
+    s_fmt = bs_label(parent, "-", C_TEXT_DIM);
+    lv_obj_set_style_text_font(s_fmt, &lv_font_montserrat_12, 0);
+    lv_obj_set_pos(s_fmt, 272, 18);
+    lv_obj_set_width(s_fmt, 150);
+    lv_obj_set_height(s_fmt, 15);
+    lv_label_set_long_mode(s_fmt, LV_LABEL_LONG_DOT);
 
     /* Whites + C-HIGH first, blacks last so they render on top. */
     for (int i = 0; i < BS_KEY_COUNT; i++) {
@@ -126,8 +135,14 @@ void beat_sampler_page_create(lv_obj_t *parent)
     }
 
     lv_obj_t *hint2 = bs_label(parent,
-        "AUX1=ASSIGN SLOT  AUX2=FX LOADER", C_TEXT_IDLE);
+        "AUX1: Load WAV to Patch  AUX2: Assign Patch to Keys", C_TEXT_IDLE);
+    /* Font 12 + single-line DOT: the longer wording still fits (≈315 px),
+     * and the cap keeps it from ever wrapping. */
+    lv_obj_set_style_text_font(hint2, &lv_font_montserrat_12, 0);
     lv_obj_set_pos(hint2, 6, 124);
+    lv_obj_set_width(hint2, 416);
+    lv_obj_set_height(hint2, 15);
+    lv_label_set_long_mode(hint2, LV_LABEL_LONG_DOT);
 }
 
 void beat_sampler_page_update(const beat_sampler_view_t *view)
@@ -173,6 +188,13 @@ void beat_sampler_page_update(const beat_sampler_view_t *view)
     lv_label_set_text(s_detail, buf);
     lv_label_set_text(s_detail_name,
                       view->name ? view->name : "- EMPTY -");
+
+    /* kHz / mono-stereo / trimmed duration (from Board C slot info) */
+    lv_label_set_text(s_fmt, view->fmt ? view->fmt : "-");
+    lv_obj_set_style_text_color(s_fmt,
+        lv_color_hex(view->fmt_trimmed ? 0xFFB300
+                     : (view->fmt && view->fmt[0] != '-') ? C_TEXT_IDLE
+                                                          : C_TEXT_DIM), 0);
 
     char ob[16];
     snprintf(ob, sizeof(ob), "OCT %+d", (int)view->octave);

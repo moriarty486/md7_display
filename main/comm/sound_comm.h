@@ -61,9 +61,10 @@ esp_err_t sound_comm_set_sound_fx(uint16_t fx_id);
  *  pitched from C4 instead of the AMY patch. */
 esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank);
 
-/** Kit map: WAV bank (0-3) per key, C4..C-HIGH (13 entries); 0xFF =
- *  the default (last loaded) bank.  Sends CMD_SAMPLER_KIT. */
-esp_err_t sound_comm_set_sampler_kit(const uint8_t *banks);
+/** Kit map (CMD_SAMPLER_KIT): 13 entries for C4..C-HIGH — the FX slot
+ *  and WAV bank each key plays.  slot 0xFFFF = no slot, bank 0xFF =
+ *  the default (last loaded) bank.  Both arrays need 13 entries. */
+esp_err_t sound_comm_set_sampler_kit(const uint16_t *slots, const uint8_t *banks);
 
 /** Request the current CPU load / underrun flag from Board C. */
 esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun);
@@ -239,6 +240,93 @@ void sound_comm_get_dj_progress(uint32_t current_frame[2],
 
 /** Request an immediate two-deck progress snapshot. */
 esp_err_t sound_comm_dj_request_status(void);
+
+/* ── Beat & Sampler · slot info / waveform / trim ── */
+
+/** Slot info snapshot (CMD_SLOT_INFO_RESP). */
+typedef struct {
+    uint16_t slot;
+    bool     ok;          /* slot tracked / has a file */
+    uint32_t rate_hz;     /* 0 when unknown */
+    uint8_t  channels;    /* 1 = mono, 2 = stereo */
+    uint32_t frames;      /* whole-file length */
+    uint32_t duration_ms; /* whole-file length */
+    uint32_t trim_start;  /* playback range [start, end) in frames… */
+    uint32_t trim_end;    /* …end 0 = to end of file */
+} sound_comm_slot_info_t;
+
+/** Request info for one slot from Board C (async; poll below). */
+esp_err_t sound_comm_slot_info_req(uint16_t slot);
+
+/** Collect a slot-info response.  false = none pending. */
+bool sound_comm_poll_slot_info(sound_comm_slot_info_t *out);
+
+/** Max buckets for the waveform envelope. */
+#define SOUND_COMM_WF_MAX_BUCKETS 240
+
+/** Request a min/max envelope for a slot (chunked responses; poll below). */
+esp_err_t sound_comm_request_waveform(uint16_t slot, uint8_t buckets);
+
+/** Read waveform assembly state.  `ready`/`failed` are level flags
+ *  (a new request clears both; failed also latches on timeout).
+ *  The arrays are valid when `ready`.  Returns ready||failed. */
+bool sound_comm_waveform_poll(const int8_t **min, const int8_t **max,
+                              uint8_t *buckets, bool *ready, bool *failed);
+
+/** True while a waveform request is awaiting Board C's response (Board C
+ *  scans the SD in its UART task and cannot answer heartbeats meanwhile). */
+bool sound_comm_waveform_busy(void);
+
+/** Save a trim range (frames; end 0 = to EOF) for a slot on Board C. */
+esp_err_t sound_comm_trim_set(uint16_t slot, uint32_t start, uint32_t end);
+
+/** Collect the trim-save ack.  false = none pending. */
+bool sound_comm_poll_trim_ack(uint16_t *slot, bool *ok);
+
+/** Set a slot's WAV file record on Board C (CMD_SLOT_SET).  Board C
+ *  probes the file header only — no WAV bank is opened. */
+esp_err_t sound_comm_slot_set(uint16_t slot, const char *filename);
+
+/** Collect the slot-set ack.  false = none pending. */
+bool sound_comm_poll_slot_set(uint16_t *slot, bool *ok);
+
+/** One entry of Board C's populated slot list. */
+typedef struct {
+    uint16_t slot;
+    char     name[21];
+} sound_comm_slot_name_t;
+
+/** Request Board C's populated slot file records (CMD_SLOT_LIST_REQ).
+ *  load_info.json is the single source of truth for slot names. */
+esp_err_t sound_comm_slot_list_req(void);
+
+/** Once the slot list finished arriving: copies up to max_entries into
+ *  `out` and returns the entry count (0 = empty list).  Returns -1 when
+ *  nothing is pending.  `timed_out` reports a partial/timeout answer. */
+int sound_comm_poll_slot_list(sound_comm_slot_name_t *out, int max_entries,
+                              bool *timed_out);
+
+/** Open a slot's file record into a WAV bank (CMD_SLOT_BANK_LOAD).
+ *  Board C resolves the FULL file name from load_info.json — use this
+ *  instead of sending a (20-char, possibly truncated) cached name. */
+esp_err_t sound_comm_slot_bank_load(uint16_t slot, uint8_t bank);
+
+/** Collect the slot-bank-load ack.  false = none pending. */
+bool sound_comm_poll_slot_bank_load(uint16_t *slot, uint8_t *bank, bool *ok);
+
+/** Read the persisted key→slot kit from Board C's SD manifest
+ *  (CMD_KIT_GET).  `ok` reports a pre-restore answer (false). */
+esp_err_t sound_comm_kit_get(void);
+
+/** Once a kit-get answer arrives: copies 13 slot values and returns true.
+ *  Check `ok` — false means Board C had not finished booting (retry). */
+bool sound_comm_poll_kit_get(uint16_t out[13], bool *ok);
+
+/** Persist the key→slot kit into the SD manifest (CMD_KIT_SET). */
+esp_err_t sound_comm_kit_set(const uint16_t *slots);
+
+/** Collect the kit-save ack.  false = none pending. */
+bool sound_comm_poll_kit_set(bool *ok);
 
 /**
  * Request Board C to list presets in an SF2 file.

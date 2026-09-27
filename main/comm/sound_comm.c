@@ -33,6 +33,61 @@ static bool s_initialised = false;
 static int64_t s_last_pong_us = 0;
 #define PONG_TIMEOUT_US (2 * 1000 * 1000)  /* 2 seconds */
 
+/* Waveform envelope: buckets per chunk on the wire (Board C sends 48). */
+#define WF_CHUNK 48
+
+/* Beat & Sampler · slot info / waveform / trim state
+ * (declared up here — the RX task above the API section uses them) */
+static sound_comm_slot_info_t s_si;
+static bool     s_si_pending = false;
+
+static int8_t   s_wf_min[SOUND_COMM_WF_MAX_BUCKETS];
+static int8_t   s_wf_max[SOUND_COMM_WF_MAX_BUCKETS];
+static uint8_t  s_wf_buckets_req = 0;
+static uint8_t  s_wf_expected = 0;
+static uint8_t  s_wf_received = 0;
+static bool     s_wf_ready = false;
+static bool     s_wf_failed = false;
+static int64_t  s_wf_req_us = 0;
+
+static uint16_t s_trim_ack_slot = 0;
+static bool     s_trim_ack_ok = false;
+static bool     s_trim_ack_pending = false;
+
+static uint16_t s_ss_slot = 0;
+static bool     s_ss_ok = false;
+static bool     s_ss_pending = false;
+
+/* Slot-name list (CMD_SLOT_LIST_RESP) assembly — Board C's load_info.json
+ * is the single source of truth for slot file names; Board A keeps this
+ * RAM cache. */
+#define SOUND_COMM_SL_MAX 102
+static uint16_t s_sl_slots[SOUND_COMM_SL_MAX];
+static char     s_sl_names[SOUND_COMM_SL_MAX][21];
+static uint8_t  s_sl_total = 0;
+static uint8_t  s_sl_count = 0;
+static bool     s_sl_pending = false;
+static bool     s_sl_done   = false;
+static bool     s_sl_timed_out = false;
+static int64_t  s_sl_req_us = 0;
+
+/* Kit bank load acks (CMD_SLOT_BANK_LOAD_RESP) — small queue: a burst of
+ * loads completes back-to-back and a single stored ack would be lost. */
+#define SOUND_COMM_SB_QUEUE 4
+static struct {
+    uint16_t slot;
+    uint8_t  bank;
+    bool     ok;
+} s_sb_q[SOUND_COMM_SB_QUEUE];
+static uint8_t s_sb_count = 0;
+
+/* Key→slot kit (CMD_KIT_GET/SET) — the SD manifest is the source of truth. */
+static uint16_t s_kit_get[13];
+static bool     s_kit_get_ok = false;
+static bool     s_kit_get_pending = false;
+static bool     s_kit_set_ok = false;
+static bool     s_kit_set_pending = false;
+
 /* Board C status — updated on every PONG response */
 static uint8_t s_board_c_cpu_load  = 0;
 static uint8_t s_board_c_underrun  = 0;
@@ -345,6 +400,101 @@ static void sound_comm_rx_task(void *pvParameters)
                          || cmd == CMD_SD_LIST_PRESETS_RESP) {
                     sound_comm_on_sd_response(cmd, buf, (uint8_t)data_idx);
                 }
+                else if (cmd == CMD_SLOT_INFO_RESP && data_idx >= 25) {
+                    /* 24-byte payload: slot(2)+ok(1)+rate(4)+ch(1)+
+                     * frames(4)+dur_ms(4)+trim_start(4)+trim_end(4) LE */
+                    s_si.slot = (uint16_t)(buf[1] | (buf[2] << 8));
+                    s_si.ok = (buf[3] != 0);
+                    s_si.rate_hz = (uint32_t)buf[4] | ((uint32_t)buf[5] << 8) |
+                                   ((uint32_t)buf[6] << 16) | ((uint32_t)buf[7] << 24);
+                    s_si.channels = buf[8];
+                    s_si.frames = (uint32_t)buf[9] | ((uint32_t)buf[10] << 8) |
+                                  ((uint32_t)buf[11] << 16) | ((uint32_t)buf[12] << 24);
+                    s_si.duration_ms = (uint32_t)buf[13] | ((uint32_t)buf[14] << 8) |
+                                       ((uint32_t)buf[15] << 16) | ((uint32_t)buf[16] << 24);
+                    s_si.trim_start = (uint32_t)buf[17] | ((uint32_t)buf[18] << 8) |
+                                      ((uint32_t)buf[19] << 16) | ((uint32_t)buf[20] << 24);
+                    s_si.trim_end = (uint32_t)buf[21] | ((uint32_t)buf[22] << 8) |
+                                    ((uint32_t)buf[23] << 16) | ((uint32_t)buf[24] << 24);
+                    s_si_pending = true;
+                }
+                else if (cmd == CMD_WAVEFORM_RESP && data_idx >= 4) {
+                    /* seq(1)+total(1)+n(1)+n×(min,max int8); total=0 = fail */
+                    uint8_t seq = buf[1], total = buf[2], n = buf[3];
+                    if (total == 0) {
+                        s_wf_failed = true;
+                        s_wf_expected = 0;
+                    } else if ((int)(4 + 2 * n) <= data_idx) {
+                        if (seq == 0) {
+                            s_wf_expected = total;
+                            s_wf_received = 0;
+                        }
+                        uint16_t base = (uint16_t)seq * WF_CHUNK;
+                        for (uint8_t i = 0; i < n; i++) {
+                            uint16_t idx = (uint16_t)(base + i);
+                            if (idx >= SOUND_COMM_WF_MAX_BUCKETS) break;
+                            s_wf_min[idx] = (int8_t)buf[4 + 2 * i];
+                            s_wf_max[idx] = (int8_t)buf[5 + 2 * i];
+                        }
+                        s_wf_received++;
+                        if (s_wf_expected != 0 && s_wf_received >= s_wf_expected) {
+                            s_wf_ready = true;
+                        }
+                    }
+                }
+                else if (cmd == CMD_TRIM_SET_RESP && data_idx >= 4) {
+                    s_trim_ack_slot = (uint16_t)(buf[1] | (buf[2] << 8));
+                    s_trim_ack_ok = (buf[3] != 0);
+                    s_trim_ack_pending = true;
+                }
+                else if (cmd == CMD_SLOT_SET_RESP && data_idx >= 4) {
+                    s_ss_slot = (uint16_t)(buf[1] | (buf[2] << 8));
+                    s_ss_ok = (buf[3] != 0);
+                    s_ss_pending = true;
+                }
+                else if (cmd == CMD_SLOT_LIST_RESP && data_idx >= 6) {
+                    /* total(1)+idx(1)+slot(2)+name_len(1)+name(N) — one
+                     * frame per populated slot; total=0 = empty list. */
+                    uint8_t total = buf[1], idx = buf[2];
+                    uint16_t slot = (uint16_t)(buf[3] | (buf[4] << 8));
+                    uint8_t nlen = buf[5];
+                    if ((int)(6 + nlen) <= data_idx) {
+                        if (idx < SOUND_COMM_SL_MAX) {
+                            size_t cp = (nlen < 20) ? nlen : 20;
+                            memcpy(s_sl_names[idx], &buf[6], cp);
+                            s_sl_names[idx][cp] = '\0';
+                            s_sl_slots[idx] = slot;
+                            uint8_t got = (uint8_t)(idx + 1);
+                            if (got > s_sl_count) s_sl_count = got;
+                        }
+                        s_sl_total = total;
+                        if (total == 0 || s_sl_count >= s_sl_total) {
+                            s_sl_done = true;
+                        }
+                    }
+                }
+                else if (cmd == CMD_SLOT_BANK_LOAD_RESP && data_idx >= 5) {
+                    if (s_sb_count < SOUND_COMM_SB_QUEUE) {
+                        s_sb_q[s_sb_count].slot =
+                            (uint16_t)(buf[1] | (buf[2] << 8));
+                        s_sb_q[s_sb_count].bank = buf[3];
+                        s_sb_q[s_sb_count].ok = (buf[4] != 0);
+                        s_sb_count++;
+                    }
+                }
+                else if (cmd == CMD_KIT_GET_RESP && data_idx >= 28) {
+                    /* ok(1) + 13×slot(2) — the whole key→slot kit */
+                    s_kit_get_ok = (buf[1] != 0);
+                    for (int i = 0; i < 13; i++) {
+                        s_kit_get[i] = (uint16_t)(buf[2 + i * 2] |
+                                                  (buf[3 + i * 2] << 8));
+                    }
+                    s_kit_get_pending = true;
+                }
+                else if (cmd == CMD_KIT_SET_RESP && data_idx >= 2) {
+                    s_kit_set_ok = (buf[1] != 0);
+                    s_kit_set_pending = true;
+                }
                 else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {
                     extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
                     looper_on_beat_pulse(buf[1], buf[2]);
@@ -581,10 +731,16 @@ esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank)
     return sound_comm_send_frame(CMD_SAMPLER_MODE, data, sizeof(data));
 }
 
-esp_err_t sound_comm_set_sampler_kit(const uint8_t *banks)
+esp_err_t sound_comm_set_sampler_kit(const uint16_t *slots, const uint8_t *banks)
 {
-    if (!banks) return ESP_ERR_INVALID_ARG;
-    return sound_comm_send_frame(CMD_SAMPLER_KIT, banks, 13);
+    if (!slots || !banks) return ESP_ERR_INVALID_ARG;
+    uint8_t data[39];
+    for (int i = 0; i < 13; i++) {
+        data[i * 3]     = (uint8_t)(slots[i] & 0xFF);
+        data[i * 3 + 1] = (uint8_t)(slots[i] >> 8);
+        data[i * 3 + 2] = banks[i];
+    }
+    return sound_comm_send_frame(CMD_SAMPLER_KIT, data, sizeof(data));
 }
 
 esp_err_t sound_comm_set_mute(bool mute)
@@ -839,6 +995,23 @@ void sound_comm_sd_discard_responses(void)
     s_sd_loaded_preset_count = 0;
     s_sd_preset_count = 0;
     s_sd_preset_pending = false;
+    /* Slot info / waveform / trim ack */
+    s_si_pending = false;
+    s_wf_buckets_req = 0;
+    s_wf_expected = 0;
+    s_wf_received = 0;
+    s_wf_ready = false;
+    s_wf_failed = false;
+    s_wf_req_us = 0;
+    s_trim_ack_pending = false;
+    s_ss_pending = false;
+    s_sl_pending = false;
+    s_sl_done = false;
+    s_sl_timed_out = false;
+    s_sl_req_us = 0;
+    s_sb_count = 0;
+    s_kit_get_pending = false;
+    s_kit_set_pending = false;
 }
 
 esp_err_t sound_comm_sd_request_list(void)
@@ -945,6 +1118,216 @@ esp_err_t sound_comm_sd_list_presets(const char *filename)
     ESP_LOGI(TAG, "SD_LIST_PRESETS file=%s", filename);
     s_sd_preset_pending = false;
     return sound_comm_send_frame(CMD_SD_LIST_PRESETS, data, 1 + fname_len);
+}
+
+/* ═══════════════════════════════════════════════
+ *  Beat & Sampler · slot info / waveform / trim
+ * ═══════════════════════════════════════════════ */
+
+esp_err_t sound_comm_slot_info_req(uint16_t slot)
+{
+    uint8_t data[2] = { (uint8_t)(slot & 0xFF), (uint8_t)(slot >> 8) };
+    s_si_pending = false;
+    return sound_comm_send_frame(CMD_SLOT_INFO, data, sizeof(data));
+}
+
+bool sound_comm_poll_slot_info(sound_comm_slot_info_t *out)
+{
+    if (!s_si_pending) return false;
+    s_si_pending = false;
+    if (out) *out = s_si;
+    return true;
+}
+
+esp_err_t sound_comm_request_waveform(uint16_t slot, uint8_t buckets)
+{
+    if (buckets == 0 || buckets > SOUND_COMM_WF_MAX_BUCKETS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t data[3] = { (uint8_t)(slot & 0xFF), (uint8_t)(slot >> 8), buckets };
+    s_wf_buckets_req = buckets;
+    s_wf_expected = 0;
+    s_wf_received = 0;
+    s_wf_ready = false;
+    s_wf_failed = false;
+    s_wf_req_us = esp_timer_get_time();
+    ESP_LOGI(TAG, "WAVEFORM request slot %u (%u buckets)", (unsigned)slot, buckets);
+    return sound_comm_send_frame(CMD_WAVEFORM, data, sizeof(data));
+}
+
+bool sound_comm_waveform_busy(void)
+{
+    return s_wf_req_us != 0 && !s_wf_ready && !s_wf_failed;
+}
+
+bool sound_comm_waveform_poll(const int8_t **min, const int8_t **max,
+                              uint8_t *buckets, bool *ready, bool *failed)
+{
+    /* Long files make Board C scan the SD for several seconds (it yields
+     * between windows) — allow 12 s before giving up. */
+    if (s_wf_req_us != 0 && !s_wf_ready && !s_wf_failed &&
+        (esp_timer_get_time() - s_wf_req_us) > 12000000) {
+        s_wf_failed = true;
+        ESP_LOGW(TAG, "WAVEFORM timed out");
+    }
+    if (min) *min = s_wf_min;
+    if (max) *max = s_wf_max;
+    if (buckets) *buckets = s_wf_buckets_req;
+    if (ready) *ready = s_wf_ready;
+    if (failed) *failed = s_wf_failed;
+    return (s_wf_ready || s_wf_failed);
+}
+
+esp_err_t sound_comm_trim_set(uint16_t slot, uint32_t start, uint32_t end)
+{
+    uint8_t data[10];
+    data[0] = (uint8_t)(slot & 0xFF);
+    data[1] = (uint8_t)(slot >> 8);
+    data[2] = (uint8_t)(start);
+    data[3] = (uint8_t)(start >> 8);
+    data[4] = (uint8_t)(start >> 16);
+    data[5] = (uint8_t)(start >> 24);
+    data[6] = (uint8_t)(end);
+    data[7] = (uint8_t)(end >> 8);
+    data[8] = (uint8_t)(end >> 16);
+    data[9] = (uint8_t)(end >> 24);
+    s_trim_ack_pending = false;
+    ESP_LOGI(TAG, "TRIM_SET slot %u: %u..%u", (unsigned)slot,
+             (unsigned)start, (unsigned)end);
+    return sound_comm_send_frame(CMD_TRIM_SET, data, sizeof(data));
+}
+
+bool sound_comm_poll_trim_ack(uint16_t *slot, bool *ok)
+{
+    if (!s_trim_ack_pending) return false;
+    s_trim_ack_pending = false;
+    if (slot) *slot = s_trim_ack_slot;
+    if (ok) *ok = s_trim_ack_ok;
+    return true;
+}
+
+esp_err_t sound_comm_slot_set(uint16_t slot, const char *filename)
+{
+    if (!filename) return ESP_ERR_INVALID_ARG;
+    size_t flen = strlen(filename);
+    if (flen > 128) return ESP_ERR_INVALID_ARG;
+    uint8_t data[3 + 128];
+    data[0] = (uint8_t)(slot & 0xFF);
+    data[1] = (uint8_t)(slot >> 8);
+    data[2] = (uint8_t)flen;
+    memcpy(&data[3], filename, flen);
+    s_ss_pending = false;
+    ESP_LOGI(TAG, "SLOT_SET slot %u <- %s", (unsigned)slot, filename);
+    return sound_comm_send_frame(CMD_SLOT_SET, data, (uint16_t)(3 + flen));
+}
+
+bool sound_comm_poll_slot_set(uint16_t *slot, bool *ok)
+{
+    if (!s_ss_pending) return false;
+    s_ss_pending = false;
+    if (slot) *slot = s_ss_slot;
+    if (ok) *ok = s_ss_ok;
+    return true;
+}
+
+esp_err_t sound_comm_slot_list_req(void)
+{
+    s_sl_count = 0;
+    s_sl_total = 0;
+    s_sl_done  = false;
+    s_sl_timed_out = false;
+    s_sl_pending = true;
+    s_sl_req_us = esp_timer_get_time();
+    ESP_LOGI(TAG, "SLOT_LIST request → Board C");
+    return sound_comm_send_frame(CMD_SLOT_LIST_REQ, NULL, 0);
+}
+
+int sound_comm_poll_slot_list(sound_comm_slot_name_t *out, int max_entries,
+                              bool *timed_out)
+{
+    if (timed_out) *timed_out = false;
+    if (!s_sl_done) {
+        /* Board C answers in a handful of small frames — 2 s is plenty. */
+        if (s_sl_pending && s_sl_req_us != 0 &&
+            (esp_timer_get_time() - s_sl_req_us) > 2000000) {
+            s_sl_done = true;
+            s_sl_timed_out = true;
+            ESP_LOGW(TAG, "SLOT_LIST timed out (%u/%u)",
+                     s_sl_count, s_sl_total);
+        } else {
+            return -1;
+        }
+    }
+
+    s_sl_done = false;
+    s_sl_pending = false;
+    s_sl_req_us = 0;
+    if (timed_out) *timed_out = s_sl_timed_out;
+    s_sl_timed_out = false;
+
+    int n = 0;
+    for (int i = 0; i < s_sl_count && out && n < max_entries; i++) {
+        out[n].slot = s_sl_slots[i];
+        memcpy(out[n].name, s_sl_names[i], sizeof(out[n].name));
+        out[n].name[sizeof(out[n].name) - 1] = '\0';
+        n++;
+    }
+    return n;
+}
+
+esp_err_t sound_comm_slot_bank_load(uint16_t slot, uint8_t bank)
+{
+    uint8_t data[3] = { (uint8_t)(slot & 0xFF), (uint8_t)(slot >> 8), bank };
+    ESP_LOGI(TAG, "SLOT_BANK_LOAD slot %u → bank %u", (unsigned)slot, bank);
+    return sound_comm_send_frame(CMD_SLOT_BANK_LOAD, data, sizeof(data));
+}
+
+bool sound_comm_poll_slot_bank_load(uint16_t *slot, uint8_t *bank, bool *ok)
+{
+    if (s_sb_count == 0) return false;
+    if (slot) *slot = s_sb_q[0].slot;
+    if (bank) *bank = s_sb_q[0].bank;
+    if (ok)   *ok   = s_sb_q[0].ok;
+    s_sb_count--;
+    for (int i = 0; i < s_sb_count; i++) s_sb_q[i] = s_sb_q[i + 1];
+    return true;
+}
+
+esp_err_t sound_comm_kit_get(void)
+{
+    s_kit_get_pending = false;
+    ESP_LOGI(TAG, "KIT_GET request → Board C");
+    return sound_comm_send_frame(CMD_KIT_GET, NULL, 0);
+}
+
+bool sound_comm_poll_kit_get(uint16_t out[13], bool *ok)
+{
+    if (!s_kit_get_pending) return false;
+    s_kit_get_pending = false;
+    if (out) memcpy(out, s_kit_get, sizeof(s_kit_get));
+    if (ok) *ok = s_kit_get_ok;
+    return true;
+}
+
+esp_err_t sound_comm_kit_set(const uint16_t *slots)
+{
+    if (!slots) return ESP_ERR_INVALID_ARG;
+    uint8_t data[26];
+    for (int i = 0; i < 13; i++) {
+        data[i * 2]     = (uint8_t)(slots[i] & 0xFF);
+        data[i * 2 + 1] = (uint8_t)(slots[i] >> 8);
+    }
+    s_kit_set_pending = false;
+    ESP_LOGI(TAG, "KIT_SET → Board C (save to SD)");
+    return sound_comm_send_frame(CMD_KIT_SET, data, sizeof(data));
+}
+
+bool sound_comm_poll_kit_set(bool *ok)
+{
+    if (!s_kit_set_pending) return false;
+    s_kit_set_pending = false;
+    if (ok) *ok = s_kit_set_ok;
+    return true;
 }
 
 /* Called from the UART RX handler when a CMD_SD_LIST_RESP or

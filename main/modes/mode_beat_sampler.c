@@ -1,13 +1,20 @@
 /*
  * mode_beat_sampler.c — Beat & Sampler mode (13-key kit · FX loader)
  *
+ * Slot ↔ bank model (decoupled):
+ *   SLOTS (258..359) are pure FILE RECORDS kept on Board C's SD card —
+ *   a slot can hold a WAV without consuming any playback resource.
+ *   BANKS (Board C WAV banks 2..14) are playback resources allocated
+ *   lazily by Board A when a key is assigned to a slot (CMD_SD_LOAD),
+ *   and freed again when no key references the slot.
+ *
  * Flow (matches the Figma loader mocks):
  *   KIT page   AUX1 = ASSIGN SLOT → picker (browse slots, assign / clear)
- *              AUX2 = FX LOADER (360-slot browser; user slots 258–270)
- *   LOADER     AUX1 = LOAD FILE → SD picker → WAV loads into that slot
- *              (slot 258+n ↔ Board C WAV bank 2+n; streams from SD)
- *              AUX2 = close · AUX3 = REC USB MIC (reserved for later)
- *   Keys play the kit: key k → its assigned slot's Board C WAV bank.
+ *              AUX2 = FX LOADER (browse user slots 258–359)
+ *   LOADER     AUX1 = LOAD FILE → SD picker → WAV file record saved to
+ *              that slot (CMD_SLOT_SET; no bank is opened)
+ *              AUX2 = close  ·  HOLD AUX1 = TRIM
+ *   Keys play the kit: key k → its assigned slot's WAV bank.
  */
 #include "mode_beat_sampler.h"
 #include "comm/sound_comm.h"
@@ -19,11 +26,13 @@
 #include "ui/ui_beat_sampler.h"
 #include "ui/ui_sd_browser.h"
 #include "ui/ui_sfx.h"
+#include "ui/ui_trim.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -34,6 +43,7 @@ typedef enum {
     BS_UI_KIT = 0,   /* 13-key kit page                          */
     BS_UI_LOADER,    /* FX loader (PAGE_SFX, passive sfx_mode)   */
     BS_UI_PICKER,    /* assign-slot picker (PAGE_SFX, passive)   */
+    BS_UI_TRIM,      /* Waveform Trim editor (PAGE_TRIM)         */
 } bs_ui_state_t;
 
 /* ═══════════════════════════════════════════════════
@@ -52,29 +62,90 @@ static bool           s_browser_failed  = false;
 static volatile bool  s_browser_busy    = false;        /* enter in progress  */
 
 /* ── Kit / slot state ──
- * User slot SFX_NUM_FX+n loads Board C WAV bank BS_SD_BANK_BASE+n (2+n —
- * banks 0/1 are the DJ decks).  The kit stores, per key, which slot it
- * plays; the slot table stores each user slot's loaded WAV name.
- * Factory slots (< SFX_NUM_FX) fall back to the default (last-loaded)
- * bank on Board C. */
-#define BS_SD_BANK_BASE   2           /* first kit WAV bank on Board C */
+ * SLOTS are file records (name + trim, stored on Board C's SD card);
+ * BANKS are playback resources on Board C (2..14; banks 0/1 are the DJ
+ * decks).  A slot is loadable at any time (CMD_SLOT_SET probes the file
+ * header only); a bank is allocated lazily here when a key is assigned
+ * to a slot, and freed when no key references it. */
+#define BS_SD_BANK_FIRST  2           /* kit WAV bank pool on Board C   */
+#define BS_SD_BANK_LAST   14          /* (0/1 = DJ decks, 15 spare)     */
+#define BS_SLOT_COUNT     (SFX_NUM_SLOTS - SFX_NUM_FX)  /* 102 slots   */
 #define BS_NVS_NAMESPACE  "synth"
 #define BS_NVS_KEY_V1     "kit13"     /* legacy: slots only             */
 #define BS_NVS_KEY_V2     "kit13b"    /* v2: slots + per-key names      */
-#define BS_NVS_KEY        "kit13c"    /* v3: slots + per-slot WAV names */
+#define BS_NVS_KEY_V3     "kit13c"    /* v3: 13 user slots + names      */
+#define BS_NVS_KEY_V4     "kit13d"    /* v4: slot map + 102 slot names (migration only) */
+#define BS_NVS_KEY        "kit13e"    /* v5: slot map ONLY — names sync from load_info.json */
 static uint16_t s_key_slot[BS_KEY_COUNT];
-static char     s_slot_name[BS_KEY_COUNT][21];  /* WAV name per user slot */
+static char     s_slot_name[BS_SLOT_COUNT][21]; /* RAM cache; Board C syncs it */
+static uint8_t  s_slot_bank[BS_SLOT_COUNT];     /* Board C bank per slot, 0xFF = none */
+static bool     s_slot_bank_ok[BS_SLOT_COUNT];  /* bank load confirmed by Board C   */
+static uint8_t  s_slot_bank_fails[BS_SLOT_COUNT]; /* failed load attempts per slot  */
+static bool     s_c_last_alive = false;         /* Board C heartbeat edge */
+/* Slot-name sync watchdog: keep re-requesting the list until it lands —
+ * a cold boot can catch Board C before it parsed load_info.json. */
+static bool     s_names_synced = false;
+static uint8_t  s_sl_retries   = 0;
+static int64_t  s_sl_retry_us  = 0;
+/* Key→slot kit fetched from the SD manifest since this entry. */
+static bool     s_kit_received = false;
+/* One-time legacy migration: NVS map pushed to the SD, then retired. */
+static bool     s_nvs_migrated = false;
 static uint8_t  s_cursor     = 0;    /* key 0..12 (0 = C4)           */
 static bool     s_ui_dirty   = true;
 static bs_ui_state_t s_bs_ui = BS_UI_KIT;
 static uint8_t  s_picker_key = 0;    /* key the assign picker serves */
 static uint16_t s_picker_last_fx = 0xFFFF;  /* audition-map sync    */
 
-/* Persisted kit: key→slot table + per-slot WAV names */
+/* ── Slot info cache (kit format line + trim editor) ── */
+static sound_comm_slot_info_t s_slot_info;
+static bool     s_slot_info_valid = false;
+static uint16_t s_info_req_slot   = 0xFFFF;
+
+/* ── Loader AUX1 press/hold resolution (hold = Waveform Trim) ── */
+static bool     s_aux1_armed    = false;
+static int64_t  s_aux1_press_ms = 0;
+extern bool     s_btn_aux1_pressed;   /* Board A AUX1 GPIO state (app) */
+
+/* ── Waveform Trim editor ── */
+#define TRIM_MIN_GAP_FRAMES 64
+static bool     s_trim_active  = false;
+static uint16_t s_trim_slot    = 0;
+static const char *s_trim_name = "";
+static float    s_trim_start_f = 0, s_trim_end_f = 0;
+static float    s_trim_view0 = 0, s_trim_view1 = 1;
+static uint8_t  s_trim_zoom   = 1;      /* 1, 2, 4, 8 */
+static uint8_t  s_trim_cursor = 0;      /* 0 = start, 1 = end (last moved) */
+static int64_t  s_trim_settle_until = 0;
+static float    s_trim_m0_last = 0, s_trim_m1_last = 0;
+static bool     s_trim_m0_valid = false, s_trim_m1_valid = false;
+static bool     s_trim_info_ok = false;
+static bool     s_trim_info_failed = false;
+static bool     s_trim_wave_drawn = false;
+static bool     s_trim_saving = false;
+static bool     s_trim_save_failed = false;
+static uint32_t s_trim_rate = 0, s_trim_frames = 0;
+static int64_t  s_trim_last_ui_us = 0;
+static bool     s_trim_moved_since_render = false;
+
+/* Persisted kit · v5: ONLY the key→slot map (26 B).  Slot NAMES are not
+ * stored here any more — Board C's load_info.json is the single source
+ * of truth and A re-syncs its RAM cache on every connect (slot list). */
+typedef struct {
+    uint16_t slot[BS_KEY_COUNT];
+} bs_kit_blob_t;
+
+/* v4 layout — map + 102 slot names (migration read only) */
+typedef struct {
+    uint16_t slot[BS_KEY_COUNT];
+    char     slot_name[BS_SLOT_COUNT][21];
+} bs_kit_blob_v4_t;
+
+/* v2/v3 layout — 13 names, indexed by the old 258..270 slot window */
 typedef struct {
     uint16_t slot[BS_KEY_COUNT];
     char     slot_name[BS_KEY_COUNT][21];
-} bs_kit_blob_t;
+} bs_kit_blob_v3_t;
 
 static const char *s_key_names[BS_KEY_COUNT] = {
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B", "C-HIGH"
@@ -84,91 +155,188 @@ static const char *s_key_names[BS_KEY_COUNT] = {
  *  Kit persistence + page refresh
  * ═══════════════════════════════════════════════════ */
 
-static void bs_load_kit(void)
+/* ── NVS retirement ──
+ * The kit now lives in Board C's SD manifest (load_info.json) — the SD
+ * card is the single source of truth for the whole Beat & Sampler state.
+ * NVS is only read ONCE to migrate a pre-split map, then erased. */
+static bool bs_nvs_read_map(uint16_t out[BS_KEY_COUNT])
 {
-    for (int i = 0; i < BS_KEY_COUNT; i++) {
-        s_key_slot[i] = BS_SLOT_EMPTY;
-        s_slot_name[i][0] = '\0';
-    }
-
     nvs_handle_t h;
-    if (nvs_open(BS_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_open(BS_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return false;
 
-    bs_kit_blob_t blob;
-    size_t sz = sizeof(blob);
-    if (nvs_get_blob(h, BS_NVS_KEY, &blob, &sz) == ESP_OK && sz == sizeof(blob)) {
-        memcpy(s_key_slot, blob.slot, sizeof(s_key_slot));
-        memcpy(s_slot_name, blob.slot_name, sizeof(s_slot_name));
-        ESP_LOGI(TAG, "NVS: kit restored");
-    } else if (nvs_get_blob(h, BS_NVS_KEY_V2, &blob, &sz) == ESP_OK &&
-               sz == sizeof(blob)) {
-        /* v2 stored the loaded file name per KEY (its own bank's file) —
-         * in the slot model that is slot 258+i's name. */
-        memcpy(s_key_slot, blob.slot, sizeof(s_key_slot));
-        memcpy(s_slot_name, blob.slot_name, sizeof(s_slot_name));
-        ESP_LOGI(TAG, "NVS: kit restored (v2 names migrated)");
+    bool found = false;
+    bs_kit_blob_t v5;
+    size_t sz = sizeof(v5);
+    if (nvs_get_blob(h, BS_NVS_KEY, &v5, &sz) == ESP_OK && sz == sizeof(v5)) {
+        memcpy(out, v5.slot, sizeof(v5.slot));
+        found = true;
     } else {
-        size_t osz = sizeof(s_key_slot);
-        if (nvs_get_blob(h, BS_NVS_KEY_V1, s_key_slot, &osz) == ESP_OK &&
-            osz == sizeof(s_key_slot)) {
-            ESP_LOGI(TAG, "NVS: kit restored (legacy, names unknown)");
+        bs_kit_blob_v4_t *v4 = malloc(sizeof(*v4));
+        size_t s4 = v4 ? sizeof(*v4) : 0;
+        if (v4 && nvs_get_blob(h, BS_NVS_KEY_V4, v4, &s4) == ESP_OK &&
+            s4 == sizeof(*v4)) {
+            memcpy(out, v4->slot, sizeof(v4->slot));
+            found = true;
         } else {
-            ESP_LOGI(TAG, "NVS: no kit saved — 13 keys start empty");
+            bs_kit_blob_v3_t v3;
+            size_t s3 = sizeof(v3);
+            if (nvs_get_blob(h, BS_NVS_KEY_V3, &v3, &s3) == ESP_OK &&
+                s3 == sizeof(v3)) {
+                memcpy(out, v3.slot, sizeof(v3.slot));
+                found = true;
+            } else {
+                s3 = sizeof(v3);
+                if (nvs_get_blob(h, BS_NVS_KEY_V2, &v3, &s3) == ESP_OK &&
+                    s3 == sizeof(v3)) {
+                    memcpy(out, v3.slot, sizeof(v3.slot));
+                    found = true;
+                } else {
+                    size_t s1 = sizeof(s_key_slot);
+                    if (nvs_get_blob(h, BS_NVS_KEY_V1, out, &s1) == ESP_OK &&
+                        s1 == sizeof(s_key_slot)) {
+                        found = true;
+                    }
+                }
+            }
         }
+        free(v4);
+    }
+    nvs_close(h);
+    return found;
+}
+
+static void bs_nvs_erase_map(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(BS_NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
+    bool any = false;
+    any |= (nvs_erase_key(h, BS_NVS_KEY) == ESP_OK);
+    any |= (nvs_erase_key(h, BS_NVS_KEY_V4) == ESP_OK);
+    any |= (nvs_erase_key(h, BS_NVS_KEY_V3) == ESP_OK);
+    any |= (nvs_erase_key(h, BS_NVS_KEY_V2) == ESP_OK);
+    any |= (nvs_erase_key(h, BS_NVS_KEY_V1) == ESP_OK);
+    if (any) {
+        nvs_commit(h);
+        ESP_LOGI(TAG, "NVS kit keys retired (SD manifest owns the kit now)");
     }
     nvs_close(h);
 }
 
-static void bs_save_kit(void)
+/* ── Slot / bank helpers ── */
+
+/* Is this one of the user slots (258..359)? */
+static bool bs_slot_is_user(uint16_t slot)
 {
-    nvs_handle_t h;
-    if (nvs_open(BS_NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
-        bs_kit_blob_t blob;
-        memcpy(blob.slot, s_key_slot, sizeof(blob.slot));
-        memcpy(blob.slot_name, s_slot_name, sizeof(blob.slot_name));
-        nvs_set_blob(h, BS_NVS_KEY, &blob, sizeof(blob));
-        nvs_commit(h);
-        nvs_close(h);
+    return slot >= SFX_NUM_FX && slot < SFX_NUM_SLOTS;
+}
+
+bool beat_sampler_slot_is_user(uint16_t slot)
+{
+    return bs_slot_is_user(slot);
+}
+
+/* Forget all bank allocations (used when Board C reboots or on entry). */
+static void bs_banks_reset(void)
+{
+    for (int i = 0; i < BS_SLOT_COUNT; i++) {
+        s_slot_bank[i] = 0xFF;
+        s_slot_bank_ok[i] = false;
+        s_slot_bank_fails[i] = 0;
     }
 }
 
-/* Map the kit table to Board C WAV banks: user slot SFX_NUM_FX+n (0..12)
- * maps to kit bank BS_SD_BANK_BASE+n; anything else = default bank.
- * 13 keys → banks 2..14, inside the 16-bank pool (0/1 = DJ decks). */
+/* First bank in the kit pool not owned by any slot (0xFF = pool full). */
+static uint8_t bs_bank_find_free(void)
+{
+    for (uint8_t b = BS_SD_BANK_FIRST; b <= BS_SD_BANK_LAST; b++) {
+        bool used = false;
+        for (int i = 0; i < BS_SLOT_COUNT; i++) {
+            if (s_slot_bank[i] == b) { used = true; break; }
+        }
+        if (!used) return b;
+    }
+    return 0xFF;
+}
+
+/* Free banks that no key references any more. */
+static void bs_banks_prune(void)
+{
+    for (int idx = 0; idx < BS_SLOT_COUNT; idx++) {
+        if (s_slot_bank[idx] == 0xFF) continue;
+        uint16_t slot = (uint16_t)(SFX_NUM_FX + idx);
+        bool referenced = false;
+        for (int k = 0; k < BS_KEY_COUNT; k++) {
+            if (s_key_slot[k] == slot) { referenced = true; break; }
+        }
+        if (!referenced) {
+            ESP_LOGI(TAG, "prune: unload bank %u (slot %u unused)",
+                     (unsigned)s_slot_bank[idx], (unsigned)slot);
+            sound_comm_sd_unload(s_slot_bank[idx]);
+            s_slot_bank[idx] = 0xFF;
+        }
+    }
+}
+
+/* Make sure a slot's WAV is loaded into a Board C bank (no-op when the
+ * slot is empty or already has a bank). */
+static void bs_ensure_bank(uint16_t slot)
+{
+    if (!bs_slot_is_user(slot)) return;
+    int idx = slot - SFX_NUM_FX;
+    if (s_slot_bank[idx] != 0xFF) return;    /* already loaded         */
+    if (!s_slot_name[idx][0]) return;        /* no file record in slot */
+    uint8_t bank = bs_bank_find_free();
+    if (bank == 0xFF) {
+        ESP_LOGW(TAG, "bank pool full — slot %u stays on default bank",
+                 (unsigned)slot);
+        return;
+    }
+    s_slot_bank[idx] = bank;
+    s_slot_bank_ok[idx] = false;
+    ESP_LOGI(TAG, "ensure: load slot %u → bank %u",
+             (unsigned)slot, (unsigned)bank);
+    /* Board C resolves the FULL file name from load_info.json — the name
+     * cache here is display-only (20 chars, may be truncated). */
+    sound_comm_slot_bank_load(slot, bank);
+}
+
+/* Map the kit table to Board C: per key the assigned slot + its bank.
+ * 13 keys → banks 2..14, inside the 16-bank pool (0/1 = DJ decks).
+ * Keys without a slot (or whose slot has no bank yet) get 0xFFFF/0xFF
+ * (default bank, no trim lookup). */
 static void bs_send_kit_map(void)
 {
-    uint8_t banks[BS_KEY_COUNT];
+    uint16_t slots[BS_KEY_COUNT];
+    uint8_t  banks[BS_KEY_COUNT];
     for (int i = 0; i < BS_KEY_COUNT; i++) {
         uint16_t slot = s_key_slot[i];
-        if (slot >= SFX_NUM_FX && slot < SFX_NUM_FX + BS_KEY_COUNT) {
-            banks[i] = (uint8_t)(BS_SD_BANK_BASE + (slot - SFX_NUM_FX));
+        if (bs_slot_is_user(slot) && s_slot_bank[slot - SFX_NUM_FX] != 0xFF) {
+            slots[i] = slot;
+            banks[i] = s_slot_bank[slot - SFX_NUM_FX];
         } else {
+            slots[i] = 0xFFFF;
             banks[i] = 0xFF;
         }
     }
-    sound_comm_set_sampler_kit(banks);
+    sound_comm_set_sampler_kit(slots, banks);
 }
 
-/* Does this slot have a Board C WAV bank (user slots 258..270)? */
-static bool bs_slot_has_bank(uint16_t slot)
+/* Prune unused banks, (re)load every assigned slot, then publish the
+ * kit map — used on mode entry and after a Board C reboot. */
+static void bs_resend_assignments(void)
 {
-    return slot >= SFX_NUM_FX && slot < SFX_NUM_FX + BS_KEY_COUNT;
+    bs_banks_prune();
+    for (int i = 0; i < BS_KEY_COUNT; i++) {
+        uint16_t slot = s_key_slot[i];
+        if (bs_slot_is_user(slot)) bs_ensure_bank(slot);
+    }
+    bs_send_kit_map();
 }
 
-bool beat_sampler_slot_has_bank(uint16_t slot)
-{
-    return bs_slot_has_bank(slot);
-}
-
-static uint8_t bs_slot_bank(uint16_t slot)
-{
-    return (uint8_t)(BS_SD_BANK_BASE + (slot - SFX_NUM_FX));
-}
-
-/* ui_sfx hook: user-slot WAV name ("" empty, NULL no WAV bank) */
+/* ui_sfx hook: user-slot WAV name ("" empty, NULL non-user slot) */
 static const char *bs_slot_name_cb(uint16_t slot)
 {
-    if (!bs_slot_has_bank(slot)) return NULL;
+    if (!bs_slot_is_user(slot)) return NULL;
     return s_slot_name[slot - SFX_NUM_FX];
 }
 
@@ -184,13 +352,20 @@ static const char *bs_slot_marker_cb(uint16_t slot)
 }
 
 /* Keys = audition: point every key at the highlighted slot's bank while
- * the assign picker browses (the real kit map is re-sent on close). */
+ * the assign picker browses (the real kit map is re-sent on close).
+ * No bank loaded (yet) → keys fall back to the default bank, and the
+ * slot is masked so Board C never applies a foreign trim range. */
 static void bs_send_audition_map(uint16_t slot)
 {
-    uint8_t bank = bs_slot_has_bank(slot) ? bs_slot_bank(slot) : 0xFF;
-    uint8_t banks[BS_KEY_COUNT];
-    for (int i = 0; i < BS_KEY_COUNT; i++) banks[i] = bank;
-    sound_comm_set_sampler_kit(banks);
+    bool has_bank = bs_slot_is_user(slot) &&
+                    s_slot_bank[slot - SFX_NUM_FX] != 0xFF;
+    uint16_t slots[BS_KEY_COUNT];
+    uint8_t  banks[BS_KEY_COUNT];
+    for (int i = 0; i < BS_KEY_COUNT; i++) {
+        slots[i] = has_bank ? slot : 0xFFFF;
+        banks[i] = has_bank ? s_slot_bank[slot - SFX_NUM_FX] : 0xFF;
+    }
+    sound_comm_set_sampler_kit(slots, banks);
 }
 
 /* Short pad text for a key: ALWAYS the slot number ("#<slot>") — even
@@ -204,6 +379,49 @@ static const char *bs_key_label(int key, char *numbuf, size_t numlen)
     return numbuf;
 }
 
+/* ── Slot info → kit format line ("44.1k STEREO 0.28s") ── */
+static char s_fmt_buf[32];
+
+static const char *bs_fmt_line(void)
+{
+    uint16_t sel = s_key_slot[s_cursor];
+    if (sel == BS_SLOT_EMPTY || !s_slot_info_valid ||
+        s_slot_info.slot != sel || !s_slot_info.ok || s_slot_info.rate_hz == 0) {
+        return "-";
+    }
+    uint32_t total = s_slot_info.frames;
+    uint32_t start = s_slot_info.trim_start;
+    uint32_t end   = s_slot_info.trim_end ? s_slot_info.trim_end : total;
+    if (end > total) end = total;
+    uint32_t eff = (end > start) ? (end - start) : 0;
+    uint32_t ms  = (uint32_t)(((uint64_t)eff * 1000ULL) / s_slot_info.rate_hz);
+    snprintf(s_fmt_buf, sizeof(s_fmt_buf), "%.1fk %s %.2fs",
+             (double)s_slot_info.rate_hz / 1000.0,
+             s_slot_info.channels == 1 ? "MONO" : "STEREO",
+             (double)ms / 1000.0);
+    return s_fmt_buf;
+}
+
+static bool bs_fmt_trimmed(void)
+{
+    return s_slot_info_valid && s_slot_info.ok &&
+           (s_slot_info.trim_start != 0 || s_slot_info.trim_end != 0);
+}
+
+/* Ask Board C for a slot's info (cache: no repeat for the same slot). */
+static void bs_request_slot_info(uint16_t slot, bool force)
+{
+    if (!bs_slot_is_user(slot)) return;
+    if (force) {
+        s_slot_info_valid = false;
+        s_info_req_slot = 0xFFFF;
+    }
+    if (s_info_req_slot == slot) return;                        /* in flight */
+    if (s_slot_info_valid && s_slot_info.slot == slot) return;  /* cached */
+    s_info_req_slot = slot;
+    sound_comm_slot_info_req(slot);
+}
+
 void beat_sampler_page_refresh(void)
 {
     static char numbuf[BS_KEY_COUNT][16];
@@ -214,11 +432,13 @@ void beat_sampler_page_refresh(void)
     }
     view.cursor = s_cursor;
     view.octave = s_sampler_octave;
+    view.fmt = bs_fmt_line();
+    view.fmt_trimmed = bs_fmt_trimmed();
 
     uint16_t sel = s_key_slot[s_cursor];
     if (sel == BS_SLOT_EMPTY) {
         view.name = "- EMPTY -";
-    } else if (bs_slot_has_bank(sel)) {
+    } else if (bs_slot_is_user(sel)) {
         view.name = s_slot_name[sel - SFX_NUM_FX][0]
                         ? s_slot_name[sel - SFX_NUM_FX] : "NO FILE LOADED";
     } else {
@@ -249,13 +469,17 @@ static void bs_loader_enter(void)
 {
     s_bs_ui = BS_UI_LOADER;
     sfx_mode_enter_passive();
+    /* The loader only browses USER slots — factory patches 1..257 can't
+     * be loaded into anyway. */
+    sfx_mode_set_slot_range(SFX_NUM_FX, SFX_NUM_SLOTS - 1);
     /* Land on the remembered user slot, else the first user slot */
     uint16_t fx = sfx_get_current_fx();
-    sfx_mode_set_fx(bs_slot_has_bank(fx) ? fx : SFX_NUM_FX);
+    sfx_mode_set_fx(bs_slot_is_user(fx) ? fx : SFX_NUM_FX);
     sfx_page_set_view(SFX_VIEW_LOADER, "FX LOADER",
-                      "M0 = BROWSE #258-270");
-    sfx_page_set_actions("AUX1 = LOAD FILE", "AUX3 = USB MIC",
-                         "AUX2 = CLOSE");
+                      "M0 = BROWSE  HOLD AUX1 = TRIM");
+    /* The slot name/kind lines are hidden in the loader view (the list rows
+     * already show them), and HOLD AUX1 = TRIM lives in the top hint only. */
+    sfx_page_set_actions("AUX1 = LOAD FILE", NULL, "AUX2 = CLOSE");
     synthesizer_app_show_page(PAGE_SFX);
     sfx_page_update(sfx_get_current_fx(), sfx_get_patch_name(sfx_get_current_fx()));
     ESP_LOGI(TAG, "FX loader open (slot %u)", (unsigned)sfx_get_current_fx());
@@ -266,13 +490,16 @@ static void bs_picker_enter(void)
     s_picker_key = s_cursor;
     s_bs_ui = BS_UI_PICKER;
     sfx_mode_enter_passive();
+    /* The picker also browses only the USER slots (258..359) — factory
+     * patches 1..257 can't be assigned meaningfully from the kit. */
+    sfx_mode_set_slot_range(SFX_NUM_FX, SFX_NUM_SLOTS - 1);
 
     /* Land on the key's own slot, else the remembered user slot,
      * else the first user slot */
     uint16_t cur = s_key_slot[s_picker_key];
     uint16_t fx  = sfx_get_current_fx();
-    uint16_t target = bs_slot_has_bank(cur) ? cur
-                    : (bs_slot_has_bank(fx) ? fx : SFX_NUM_FX);
+    uint16_t target = bs_slot_is_user(cur) ? cur
+                    : (bs_slot_is_user(fx) ? fx : SFX_NUM_FX);
     sfx_mode_set_fx(target);
 
     char title[32];
@@ -314,14 +541,13 @@ void beat_sampler_on_sfx_closed(void)
     s_ui_dirty = true;
 }
 
-/* Loader: AUX1 on a user slot opens the SD picker for it.  On a slot
- * without a WAV bank (outside #258-270) it visibly jumps to #258 so the
- * press never ends in silence. */
+/* Loader: AUX1 on a user slot opens the SD picker for it.  Every user
+ * slot (258..359) can take a file — banks are not needed for this. */
 static void bs_loader_load_file(void)
 {
     uint16_t slot = sfx_get_current_fx();
-    if (!bs_slot_has_bank(slot)) {
-        ESP_LOGW(TAG, "Slot %u has no WAV bank — jumping to #%u",
+    if (!bs_slot_is_user(slot)) {     /* range guard — should not happen */
+        ESP_LOGW(TAG, "Slot %u outside user range — jumping to #%u",
                  (unsigned)slot, (unsigned)SFX_NUM_FX);
         sfx_mode_set_fx(SFX_NUM_FX);
         return;
@@ -335,10 +561,261 @@ static void bs_picker_assign(void)
 {
     uint16_t slot = sfx_get_current_fx();
     s_key_slot[s_picker_key] = slot;
-    bs_save_kit();
+    sound_comm_kit_set(s_key_slot);    /* persist into the SD manifest */
+    bs_banks_prune();                  /* drop banks no key uses any more */
+    bs_ensure_bank(slot);              /* load the slot's file if needed  */
+    bs_send_kit_map();
+    bs_request_slot_info(slot, true);
     ESP_LOGI(TAG, "ASSIGN: key %u ← slot %u (%s)", (unsigned)s_picker_key,
              (unsigned)slot, sfx_get_patch_name(slot));
     bs_slot_view_close();
+}
+
+/* ═══════════════════════════════════════════════════
+ *  Waveform Trim editor (PAGE_TRIM — loader HOLD AUX1)
+ * ═══════════════════════════════════════════════════ */
+
+/* Snap the viewport around the last-moved cursor at the current zoom. */
+static void bs_trim_view_from_values(void)
+{
+    float total = (float)s_trim_frames;
+    if (total <= 0) {
+        s_trim_view0 = 0;
+        s_trim_view1 = 1;
+        return;
+    }
+    float span = (s_trim_zoom <= 1) ? total : total / (float)s_trim_zoom;
+    float focus = (s_trim_cursor == 0) ? s_trim_start_f : s_trim_end_f;
+    float v0 = focus - span * 0.5f;
+    if (v0 < 0) v0 = 0;
+    if (v0 > total - span) v0 = total - span;
+    if (v0 < 0) v0 = 0;
+    s_trim_view0 = v0;
+    s_trim_view1 = v0 + span;
+}
+
+static void bs_trim_render(bool force)
+{
+    (void)force;
+    const int8_t *mn = NULL, *mx = NULL;
+    uint8_t nb = 0;
+    bool wf_ready = false, wf_failed = false;
+    sound_comm_waveform_poll(&mn, &mx, &nb, &wf_ready, &wf_failed);
+
+    trim_view_t v;
+    memset(&v, 0, sizeof(v));
+    v.slot        = s_trim_slot;
+    v.name        = s_trim_name;
+    v.rate        = s_trim_rate;
+    v.frames      = s_trim_frames;
+    v.start_f     = s_trim_start_f;
+    v.end_f       = s_trim_end_f;
+    v.view0       = s_trim_view0;
+    v.view1       = s_trim_view1;
+    v.zoom        = s_trim_zoom;
+    v.cursor      = s_trim_cursor;
+    v.info_ok     = s_trim_info_ok;
+    v.info_failed = s_trim_info_failed;
+    v.wave_ready  = wf_ready;
+    v.wave_failed = wf_failed;
+    v.wmin        = mn;
+    v.wmax        = mx;
+    v.buckets     = nb;
+    v.saving      = s_trim_saving;
+    v.save_failed = s_trim_save_failed;
+    trim_page_update(&v);
+    s_trim_moved_since_render = false;
+}
+
+/* Apply a slot-info response to the trim editor. */
+static void bs_trim_apply_info(const sound_comm_slot_info_t *si)
+{
+    s_trim_info_ok     = si->ok && si->rate_hz > 0 && si->frames > 0;
+    s_trim_info_failed = !si->ok;
+    if (s_trim_info_ok) {
+        s_trim_rate    = si->rate_hz;
+        s_trim_frames  = si->frames;
+        s_trim_start_f = (si->trim_start <= si->frames) ? (float)si->trim_start : 0;
+        float e = (si->trim_end && si->trim_end <= si->frames)
+                      ? (float)si->trim_end : (float)si->frames;
+        if (e < s_trim_start_f + TRIM_MIN_GAP_FRAMES) {
+            e = s_trim_start_f + TRIM_MIN_GAP_FRAMES;
+            if (e > (float)si->frames) e = (float)si->frames;
+        }
+        s_trim_end_f = e;
+        bs_trim_view_from_values();
+    }
+    bs_trim_render(true);
+}
+
+static void bs_trim_enter(void)
+{
+    uint16_t slot = sfx_get_current_fx();
+    if (!bs_slot_is_user(slot)) return;
+
+    sfx_mode_exit();               /* passive — no FX apply/persist */
+    s_bs_ui = BS_UI_TRIM;
+    s_trim_active = true;
+    s_trim_slot = slot;
+    s_trim_zoom = 1;
+    s_trim_cursor = 0;
+    s_trim_saving = false;
+    s_trim_save_failed = false;
+    s_trim_info_ok = false;
+    s_trim_info_failed = false;
+    s_trim_wave_drawn = false;
+    s_trim_m0_valid = false;
+    s_trim_m1_valid = false;
+    s_trim_settle_until = esp_timer_get_time() + 300000;   /* 300 ms settle */
+    s_trim_name = s_slot_name[slot - SFX_NUM_FX][0]
+                      ? s_slot_name[slot - SFX_NUM_FX] : "";
+
+    /* Motors become free continuous knobs */
+    motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
+    motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+
+    trim_page_show(slot, s_trim_name);
+    synthesizer_app_show_page(PAGE_TRIM);
+
+    /* Instant paint from cache, then refresh from Board C + waveform */
+    if (s_slot_info_valid && s_slot_info.slot == slot) {
+        bs_trim_apply_info(&s_slot_info);
+    } else {
+        bs_trim_render(true);
+    }
+    bs_request_slot_info(slot, true);
+    sound_comm_request_waveform(slot, SOUND_COMM_WF_MAX_BUCKETS);
+    ESP_LOGI(TAG, "TRIM open slot %u (%s)", (unsigned)slot, s_trim_name);
+}
+
+static void bs_trim_close(void)
+{
+    s_trim_active = false;
+    s_bs_ui = BS_UI_KIT;
+    s_aux1_armed = false;
+    /* Kit motors back (M0 13-detent, M1 5-detent octave), then loader */
+    synthesizer_app_restore_mode_motors();
+    bs_loader_enter();
+}
+
+static void bs_trim_save(void)
+{
+    if (s_trim_saving || !s_trim_info_ok) return;
+    uint32_t start = (uint32_t)(s_trim_start_f + 0.5f);
+    uint32_t end   = (uint32_t)(s_trim_end_f + 0.5f);
+    if (start > s_trim_frames) start = s_trim_frames;
+    if (end >= s_trim_frames) end = 0;                 /* 0 = to EOF */
+    if (end != 0 && end <= start) end = start + 1;
+    s_trim_saving = true;
+    s_trim_save_failed = false;
+    sound_comm_trim_set(s_trim_slot, start, end);
+    bs_trim_render(true);
+    ESP_LOGI(TAG, "TRIM save slot %u: %u..%u", (unsigned)s_trim_slot,
+             (unsigned)start, (unsigned)end);
+}
+
+static void bs_trim_cycle_zoom(void)
+{
+    if (!s_trim_active) return;
+    s_trim_zoom = (s_trim_zoom >= 8) ? 1 : (uint8_t)(s_trim_zoom * 2);
+    bs_trim_view_from_values();
+    bs_trim_render(true);
+}
+
+static void bs_trim_poll(void)
+{
+    int64_t now = esp_timer_get_time();
+
+    /* Waveform arrival → redraw once */
+    bool wf_ready = false, wf_failed = false;
+    sound_comm_waveform_poll(NULL, NULL, NULL, &wf_ready, &wf_failed);
+    if (wf_ready && !s_trim_wave_drawn) {
+        s_trim_wave_drawn = true;
+        bs_trim_render(true);
+    }
+
+    /* Save-ack */
+    uint16_t ack_slot = 0;
+    bool ack_ok = false;
+    if (sound_comm_poll_trim_ack(&ack_slot, &ack_ok) && ack_slot == s_trim_slot) {
+        s_trim_saving = false;
+        if (ack_ok) {
+            ESP_LOGI(TAG, "TRIM saved slot %u", (unsigned)s_trim_slot);
+            bs_request_slot_info(s_trim_slot, true);   /* refresh cache */
+            bs_trim_close();
+            return;
+        }
+        s_trim_save_failed = true;
+        bs_trim_render(true);
+    }
+
+    /* M0 = START, M1 = END — free knobs, relative travel mapped onto the
+     * visible time window (one full turn sweeps the zoomed viewport). */
+    float a0 = 0, a1 = 0;
+    bool got0 = (motor_comm_get_angle_f(0, &a0) == ESP_OK);
+    bool got1 = (motor_comm_get_angle_f(1, &a1) == ESP_OK);
+    bool moved = false;
+
+    if (got0) {
+        if (!s_trim_m0_valid || now < s_trim_settle_until) {
+            s_trim_m0_last = a0;
+            s_trim_m0_valid = true;
+        } else {
+            float d = a0 - s_trim_m0_last;
+            while (d > 180.0f) d -= 360.0f;
+            while (d < -180.0f) d += 360.0f;
+            s_trim_m0_last = a0;
+            if (d != 0.0f && s_trim_info_ok) {
+                float span = s_trim_view1 - s_trim_view0;
+                float nf = s_trim_start_f + (d / 360.0f) * span;
+                float hi = s_trim_end_f - TRIM_MIN_GAP_FRAMES;
+                if (hi < 0) hi = 0;
+                if (nf < 0) nf = 0;
+                if (nf > hi) nf = hi;
+                if (nf != s_trim_start_f) {
+                    s_trim_start_f = nf;
+                    s_trim_cursor = 0;
+                    moved = true;
+                }
+            }
+        }
+    }
+    if (got1) {
+        if (!s_trim_m1_valid || now < s_trim_settle_until) {
+            s_trim_m1_last = a1;
+            s_trim_m1_valid = true;
+        } else {
+            float d = a1 - s_trim_m1_last;
+            while (d > 180.0f) d -= 360.0f;
+            while (d < -180.0f) d += 360.0f;
+            s_trim_m1_last = a1;
+            if (d != 0.0f && s_trim_info_ok) {
+                float span = s_trim_view1 - s_trim_view0;
+                float nf = s_trim_end_f + (d / 360.0f) * span;
+                float lo = s_trim_start_f + TRIM_MIN_GAP_FRAMES;
+                if (nf < lo) nf = lo;
+                if (nf > (float)s_trim_frames) nf = (float)s_trim_frames;
+                if (nf != s_trim_end_f) {
+                    s_trim_end_f = nf;
+                    s_trim_cursor = 1;
+                    moved = true;
+                }
+            }
+        }
+    }
+
+    if (moved) {
+        s_trim_moved_since_render = true;
+        bs_trim_view_from_values();
+        if (now - s_trim_last_ui_us >= 50000) {      /* ≤20 Hz repaint */
+            s_trim_last_ui_us = now;
+            bs_trim_render(false);
+        }
+    } else if (s_trim_moved_since_render) {
+        /* Flush the final small movement once rotation stops */
+        s_trim_last_ui_us = now;
+        bs_trim_render(false);
+    }
 }
 
 /* ═══════════════════════════════════════════════════
@@ -418,12 +895,10 @@ static void bs_browser_load_selected(void)
     }
     s_browser_loading = true;
     s_browser_failed  = false;
-    ESP_LOGI(TAG, "Picker: load %s → slot %u (bank %u)",
-             s_file_entries[s_file_cursor].name,
-             (unsigned)(SFX_NUM_FX + s_browser_slot),
-             (unsigned)(BS_SD_BANK_BASE + s_browser_slot));
-    sound_comm_sd_load((uint8_t)(BS_SD_BANK_BASE + s_browser_slot),
-                       s_file_entries[s_file_cursor].name, 0);
+    uint16_t slot = (uint16_t)(SFX_NUM_FX + s_browser_slot);
+    ESP_LOGI(TAG, "Picker: set slot %u <- %s (file record, no bank)",
+             (unsigned)slot, s_file_entries[s_file_cursor].name);
+    sound_comm_slot_set(slot, s_file_entries[s_file_cursor].name);
     bs_browser_refresh();
 }
 
@@ -443,17 +918,45 @@ void beat_sampler_mode_enter(void)
     s_file_count           = 0;
     s_file_cursor          = 0;
     s_picker_last_fx       = 0xFFFF;
+    s_slot_info_valid      = false;
+    s_info_req_slot        = 0xFFFF;
+    s_trim_active          = false;
+    s_aux1_armed           = false;
 
     sfx_page_set_hooks(bs_slot_name_cb, bs_slot_marker_cb);
     sfx_page_set_view(SFX_VIEW_PATCH, NULL, NULL);
     sfx_page_set_actions(NULL, NULL, NULL);
 
-    /* Kit page: keys start on C (mirrors the M0 snap to detent 0) */
-    bs_load_kit();
-    bs_send_kit_map();
+    /* Kit page: keys start on C (mirrors the M0 snap to detent 0).
+     * Banks are playback resources and slots are file records — clear
+     * Board C's kit bank pool (0/1 = DJ decks, never touched), then
+     * load every assigned slot's file and publish the slot/bank map. */
+    /* One-time boot init: BSS zero is NOT a valid "empty" slot. */
+    static bool s_map_initialised = false;
+    if (!s_map_initialised) {
+        for (int i = 0; i < BS_KEY_COUNT; i++) s_key_slot[i] = BS_SLOT_EMPTY;
+        s_map_initialised = true;
+    }
+
+    /* The whole Beat & Sampler state (kit + slot records) lives in Board
+     * C's SD manifest — pull both; assigned banks (re)load as soon as
+     * they land.  Retries cover the cold-boot race (C may still be
+     * parsing load_info.json). */
+    bs_banks_reset();
+    for (uint8_t b = BS_SD_BANK_FIRST; b <= BS_SD_BANK_LAST; b++)
+        sound_comm_sd_unload(b);
+    bs_resend_assignments();
+    s_names_synced = false;
+    s_kit_received = false;
+    s_sl_retries = 0;
+    s_sl_retry_us = esp_timer_get_time() + 2500000;
+    sound_comm_slot_list_req();
+    sound_comm_kit_get();
+    s_c_last_alive = sound_comm_is_alive();
     s_cursor = 0;
     s_ui_dirty = true;
     beat_sampler_page_refresh();
+    bs_request_slot_info(s_key_slot[0], true);
 }
 
 void beat_sampler_mode_exit(void)
@@ -461,7 +964,8 @@ void beat_sampler_mode_exit(void)
     s_bs_ui = BS_UI_KIT;
     s_file_explorer_active = false;
     s_browser_loading      = false;
-    sound_comm_sd_discard_responses();
+    s_trim_active          = false;
+    s_aux1_armed           = false;
     sfx_page_set_view(SFX_VIEW_PATCH, NULL, NULL);
     sfx_page_set_actions(NULL, NULL, NULL);
     sound_comm_set_sampler_mode(false, 0);   /* back to AMY patches */
@@ -474,34 +978,60 @@ void beat_sampler_handle_aux1(void)
         bs_browser_load_selected();
         return;
     }
+    /* Trim editor: AUX1 saves the range */
+    if (s_trim_active) {
+        bs_trim_save();
+        return;
+    }
     if (sfx_mode_is_active()) {
-        /* Slot views own AUX1: loader loads a file, picker assigns */
-        if (s_bs_ui == BS_UI_LOADER)      bs_loader_load_file();
+        if (s_bs_ui == BS_UI_LOADER) {
+            /* Arm the press: release = SD file picker, HOLD = Waveform Trim */
+            uint16_t slot = sfx_get_current_fx();
+            if (!bs_slot_is_user(slot)) {     /* range guard */
+                sfx_mode_set_fx(SFX_NUM_FX);
+                return;
+            }
+            s_aux1_armed = true;
+            s_aux1_press_ms = esp_timer_get_time() / 1000;
+            return;
+        }
         else if (s_bs_ui == BS_UI_PICKER) bs_picker_assign();
         return;
     }
-    /* Kit page: open the ASSIGN SLOT picker for the cursor key */
-    bs_picker_enter();
+    /* Kit page: open the FX loader (AUX1 = Load WAV to Patch) */
+    bs_loader_enter();
 }
 
 void beat_sampler_handle_aux2(void)
 {
-    /* SD picker → back to the loader; kit page → open the FX loader.
+    /* Trim editor: BACK without saving */
+    if (s_trim_active) {
+        bs_trim_close();
+        return;
+    }
+    /* SD picker → back to the loader; kit page → open the ASSIGN picker
+     * (AUX2 = Assign Patch to Keys).
      * (Loader/picker close via the global AUX2 chain in the app.) */
     if (s_file_explorer_active) {
         bs_browser_return();
     } else {
-        bs_loader_enter();
+        bs_picker_enter();
     }
 }
 
 void beat_sampler_handle_aux3(void)
 {
+    /* Trim editor: cycle ZOOM x1/x2/x4/x8 */
+    if (s_trim_active) {
+        bs_trim_cycle_zoom();
+        return;
+    }
     /* Only meaningful in the assign picker: clear the key */
     if (s_bs_ui != BS_UI_PICKER) return;
     if (s_key_slot[s_picker_key] != BS_SLOT_EMPTY) {
         s_key_slot[s_picker_key] = BS_SLOT_EMPTY;
-        bs_save_kit();
+        sound_comm_kit_set(s_key_slot);  /* persist into the SD manifest */
+        bs_banks_prune();              /* free the bank if now unused */
         bs_send_kit_map();
         s_ui_dirty = true;
         sfx_page_update(sfx_get_current_fx(),
@@ -512,6 +1042,219 @@ void beat_sampler_handle_aux3(void)
 
 void beat_sampler_poll(void)
 {
+    /* ── Board C (re)boot detection: banks are gone, sampler mode off ──
+     * A long WAV scan in Board C's UART task blocks its PING replies for
+     * several seconds — do not mistake that for a reboot while a waveform
+     * request is in flight. */
+    bool c_alive = sound_comm_is_alive() || sound_comm_waveform_busy();
+    if (c_alive && !s_c_last_alive) {
+        ESP_LOGW(TAG, "Board C (re)booted — re-sending sampler state");
+        bs_banks_reset();
+        sound_comm_set_sampler_mode(true, 0xFF);
+        bs_resend_assignments();
+        /* SD state may have changed (card swap etc.) — re-sync both */
+        s_names_synced = false;
+        s_kit_received = false;
+        s_sl_retries = 0;
+        s_sl_retry_us = esp_timer_get_time() + 2500000;
+        sound_comm_slot_list_req();
+        sound_comm_kit_get();
+        s_slot_info_valid = false;
+        s_info_req_slot = 0xFFFF;
+    }
+    s_c_last_alive = c_alive;
+
+    /* ── Slot-name list from Board C (load_info.json is authoritative) ── */
+    static sound_comm_slot_name_t s_sl_buf[BS_SLOT_COUNT];
+    bool sl_timed_out = false;
+    int sl_n = sound_comm_poll_slot_list(s_sl_buf, BS_SLOT_COUNT,
+                                         &sl_timed_out);
+    if (sl_n >= 0) {
+        /* An EMPTY (or incomplete) list while keys carry assignments
+         * almost always means we caught Board C before it parsed
+         * load_info.json — keep the old cache and retry instead of
+         * believing it.  After the retry budget, accept it. */
+        bool any_assigned = false;
+        for (int i = 0; i < BS_KEY_COUNT; i++) {
+            if (bs_slot_is_user(s_key_slot[i])) { any_assigned = true; break; }
+        }
+        bool suspect = any_assigned && s_sl_retries < 6 &&
+                       (sl_n == 0 || sl_timed_out);
+        if (suspect) {
+            ESP_LOGW(TAG, "slot list %s with assignments — retrying",
+                     sl_timed_out ? "incomplete" : "empty");
+            s_names_synced = false;
+            s_sl_retry_us = esp_timer_get_time() + 1500000;
+        } else {
+            for (int i = 0; i < BS_SLOT_COUNT; i++) s_slot_name[i][0] = '\0';
+            for (int i = 0; i < sl_n; i++) {
+                if (!bs_slot_is_user(s_sl_buf[i].slot)) continue;
+                strncpy(s_slot_name[s_sl_buf[i].slot - SFX_NUM_FX],
+                        s_sl_buf[i].name, 20);
+                s_slot_name[s_sl_buf[i].slot - SFX_NUM_FX][20] = '\0';
+            }
+            s_names_synced = true;
+            ESP_LOGI(TAG, "slot list synced: %d record(s)", sl_n);
+            bs_resend_assignments(); /* load banks for assigned slots */
+            s_ui_dirty = true;
+            if (sfx_mode_is_active()) {
+                sfx_page_update(sfx_get_current_fx(),
+                                sfx_get_patch_name(sfx_get_current_fx()));
+            }
+        }
+    }
+
+    /* ── State-sync watchdog: retry list + kit until both land ── */
+    if (!s_names_synced || !s_kit_received) {
+        int64_t now_us = esp_timer_get_time();
+        if (now_us >= s_sl_retry_us) {
+            if (s_sl_retries < 6) {
+                s_sl_retries++;
+                ESP_LOGW(TAG, "state not synced (names=%d kit=%d) — retry %u/6",
+                         (int)s_names_synced, (int)s_kit_received,
+                         (unsigned)s_sl_retries);
+                sound_comm_slot_list_req();
+                if (!s_kit_received) sound_comm_kit_get();
+                s_sl_retry_us = now_us + 1500000;
+            } else if (s_sl_retries == 6) {
+                s_sl_retries++;        /* log the give-up once */
+                ESP_LOGW(TAG, "state not synced after 6 retries — giving up");
+            }
+        }
+    }
+
+    /* ── Key→slot kit from Board C (the SD manifest is the truth) ── */
+    uint16_t kit_map[BS_KEY_COUNT];
+    bool kit_ok = false;
+    if (sound_comm_poll_kit_get(kit_map, &kit_ok)) {
+        if (kit_ok) {
+            /* One-time migration: an empty SD kit + a saved NVS map
+             * (pre-split builds) → push NVS to the SD, then retire it. */
+            if (!s_nvs_migrated) {
+                bool sd_empty = true;
+                for (int i = 0; i < BS_KEY_COUNT; i++) {
+                    if (kit_map[i] != BS_SLOT_EMPTY) { sd_empty = false; break; }
+                }
+                if (sd_empty) {
+                    uint16_t nvs_map[BS_KEY_COUNT];
+                    if (bs_nvs_read_map(nvs_map)) {
+                        bool nvs_empty = true;
+                        for (int i = 0; i < BS_KEY_COUNT; i++) {
+                            if (nvs_map[i] != BS_SLOT_EMPTY) {
+                                nvs_empty = false;
+                                break;
+                            }
+                        }
+                        if (!nvs_empty) {
+                            memcpy(kit_map, nvs_map, sizeof(kit_map));
+                            sound_comm_kit_set(kit_map);
+                            ESP_LOGI(TAG, "kit migrated NVS → SD");
+                        }
+                    }
+                }
+                bs_nvs_erase_map();
+                s_nvs_migrated = true;
+            }
+            bool changed = (memcmp(s_key_slot, kit_map, sizeof(kit_map)) != 0);
+            memcpy(s_key_slot, kit_map, sizeof(s_key_slot));
+            s_kit_received = true;
+            ESP_LOGI(TAG, "kit synced from SD (%s)",
+                     changed ? "changed" : "same");
+            bs_resend_assignments();
+            s_ui_dirty = true;
+            if (sfx_mode_is_active()) {
+                sfx_page_update(sfx_get_current_fx(),
+                                sfx_get_patch_name(sfx_get_current_fx()));
+            }
+        } else {
+            ESP_LOGW(TAG, "kit get: Board C not ready — will retry");
+        }
+    }
+
+    /* Kit save result (assign/clear persist into the SD manifest) */
+    bool ks_ok = false;
+    if (sound_comm_poll_kit_set(&ks_ok) && !ks_ok) {
+        ESP_LOGW(TAG, "kit save to SD failed");
+    }
+
+    /* ── Kit bank load results from Board C ──
+     * ok  → publish the kit map (keys may use the bank now)
+     * fail → drop the claim so a retry can happen, publish the fallback */
+    uint16_t sb_slot = 0;
+    uint8_t  sb_bank = 0;
+    bool     sb_ok = false;
+    while (sound_comm_poll_slot_bank_load(&sb_slot, &sb_bank, &sb_ok) &&
+           bs_slot_is_user(sb_slot) &&
+           s_slot_bank[sb_slot - SFX_NUM_FX] == sb_bank) {
+        int idx = sb_slot - SFX_NUM_FX;
+        if (sb_ok) {
+            s_slot_bank_ok[idx] = true;
+            bs_send_kit_map();
+        } else {
+            if (s_slot_bank_fails[idx] < 3) s_slot_bank_fails[idx]++;
+            ESP_LOGW(TAG, "bank %u load failed for slot %u (%u/3)",
+                     (unsigned)sb_bank, (unsigned)sb_slot,
+                     (unsigned)s_slot_bank_fails[idx]);
+            s_slot_bank[idx] = 0xFF;
+            bs_send_kit_map();
+        }
+    }
+
+    /* ── Reconciliation tick (3 s): (re)load any assigned slot whose
+     *  bank load failed or was never requested (cold-boot races, lost
+     *  acks — max 3 attempts per slot per entry). ── */
+    {
+        static int64_t s_recon_us = -1;
+        int64_t now_us = esp_timer_get_time();
+        if (s_recon_us < 0) s_recon_us = now_us;   /* first tick after 3 s */
+        if (now_us - s_recon_us >= 3000000) {
+            s_recon_us = now_us;
+            for (int i = 0; i < BS_KEY_COUNT; i++) {
+                uint16_t s2 = s_key_slot[i];
+                if (!bs_slot_is_user(s2)) continue;
+                int idx = s2 - SFX_NUM_FX;
+                if (!s_slot_name[idx][0]) continue;          /* no record  */
+                if (s_slot_bank_fails[idx] >= 3) continue;   /* gave up    */
+                if (s_slot_bank[idx] == 0xFF) {
+                    bs_ensure_bank(s2);      /* claims a bank + loads it */
+                    bs_send_kit_map();
+                    break;                   /* one per tick is plenty   */
+                } else if (!s_slot_bank_ok[idx]) {
+                    sound_comm_slot_bank_load(s2, s_slot_bank[idx]);
+                    break;
+                }
+            }
+        }
+    }
+
+    /* ── Slot-info responses (kit format line + trim editor) ── */
+    sound_comm_slot_info_t si;
+    if (sound_comm_poll_slot_info(&si)) {
+        s_slot_info = si;
+        s_slot_info_valid = true;
+        if (si.slot == s_key_slot[s_cursor]) s_ui_dirty = true;
+        if (s_trim_active && si.slot == s_trim_slot) bs_trim_apply_info(&si);
+    }
+
+    /* ── Waveform Trim editor owns the poll while open ── */
+    if (s_trim_active) {
+        bs_trim_poll();
+        return;
+    }
+
+    /* ── Loader AUX1: release = SD picker, hold ≥1.2 s = Waveform Trim ── */
+    if (s_aux1_armed) {
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        if (!s_btn_aux1_pressed) {
+            s_aux1_armed = false;
+            bs_loader_load_file();
+        } else if (now_ms - s_aux1_press_ms >= 1200) {
+            s_aux1_armed = false;
+            bs_trim_enter();
+            return;
+        }
+    }
+
     /* ── ASSIGN picker: keys audition the highlighted slot ── */
     if (s_bs_ui == BS_UI_PICKER) {
         uint16_t fx = sfx_get_current_fx();
@@ -523,9 +1266,39 @@ void beat_sampler_poll(void)
 
     if (s_ui_dirty) beat_sampler_page_refresh();
 
-    /* ── SD browser responses (list + load confirm) ── */
+    /* ── SD browser responses ── */
     if (!s_file_explorer_active) return;
     if (s_browser_busy) return;    /* bs_browser_enter still running */
+
+    /* Slot-set ack first — it returns to the loader when it lands. */
+    uint16_t ss_slot = 0;
+    bool ss_ok = false;
+    if (s_browser_loading && sound_comm_poll_slot_set(&ss_slot, &ss_ok)) {
+        s_browser_loading = false;
+        uint16_t want = (uint16_t)(SFX_NUM_FX + s_browser_slot);
+        if (ss_ok && ss_slot == want) {
+            const char *name = s_file_entries[s_file_cursor].name;
+            strncpy(s_slot_name[s_browser_slot], name, 20);
+            s_slot_name[s_browser_slot][20] = '\0';
+            /* The name now lives on C's SD only (load_info.json) — no NVS save. */
+            ESP_LOGI(TAG, "Slot %u <- %s (file record saved)",
+                     (unsigned)want, name);
+            /* The slot may already own a playback bank (assigned to a
+             * key) — refresh its copy from the new file. */
+            if (s_slot_bank[s_browser_slot] != 0xFF) {
+                s_slot_bank_ok[s_browser_slot] = false;
+                sound_comm_slot_bank_load(want, s_slot_bank[s_browser_slot]);
+            }
+            bs_request_slot_info(want, true);
+            bs_browser_return();
+        } else {
+            s_browser_failed = true;
+            bs_browser_refresh();
+            ESP_LOGE(TAG, "Slot set failed (slot %u ok=%d)",
+                     (unsigned)ss_slot, (int)ss_ok);
+        }
+        return;
+    }
 
     int count = 0;
     uint8_t loaded_bank = 0xFF;
@@ -539,29 +1312,8 @@ void beat_sampler_poll(void)
                                             NULL, NULL, NULL, NULL, NULL);
     if (!had) return;
 
-    /* ── Load confirmation (handled first — it returns to the loader) ── */
-    if (loaded_bank != 0xFF && s_browser_loading) {
-        s_browser_loading = false;
-        uint8_t want = (uint8_t)(BS_SD_BANK_BASE + s_browser_slot);
-        if (loaded_ok && loaded_bank == want) {
-            strncpy(s_slot_name[s_browser_slot], loaded_name, 20);
-            s_slot_name[s_browser_slot][20] = '\0';
-            bs_save_kit();
-            ESP_LOGI(TAG, "Loaded %s → slot %u (bank %u)",
-                     loaded_name, (unsigned)(SFX_NUM_FX + s_browser_slot),
-                     (unsigned)want);
-            bs_browser_return();
-        } else {
-            s_browser_failed = true;
-            bs_browser_refresh();
-            ESP_LOGE(TAG, "Load failed: %s (bank %u ok=%d)",
-                     loaded_name, (unsigned)loaded_bank, (int)loaded_ok);
-        }
-        return;
-    }
-
     /* ── File listing arrived — keep WAVs only, alphabetical ── */
-    if (loaded_bank == 0xFF && count > 0) {
+    if (count > 0) {
         int wavs = 0;
         for (int i = 0; i < count && i < SD_RESP_QUEUE_MAX; i++) {
             if (s_file_entries[i].flags & 0x01) {
@@ -589,6 +1341,9 @@ void beat_sampler_poll(void)
 
 void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
+    /* Trim editor reads raw motor angles — notch updates do not apply. */
+    if (s_trim_active) return;
+
     /* ── SD browser: M0 scrolls the file list ── */
     if (s_file_explorer_active) {
         if (s_file_count > 0) {
@@ -611,6 +1366,7 @@ void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
     if (cursor != s_cursor) {
         s_cursor = cursor;
         s_ui_dirty = true;
+        bs_request_slot_info(s_key_slot[s_cursor], false);
     }
 
     /* ── Octave shift (M1, 5 detents → -2..+2) ── */
@@ -620,4 +1376,37 @@ void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&octave, 1);
         s_ui_dirty = true;
     }
+}
+
+/* ═══════════════════════════════════════════════════
+ *  DEBUG — remote Waveform Trim testing (console t1/t2/t3)
+ * ═══════════════════════════════════════════════════ */
+
+void beat_sampler_debug_trim_enter(void)
+{
+    if (sfx_mode_is_active() && s_bs_ui == BS_UI_LOADER) bs_trim_enter();
+}
+
+void beat_sampler_debug_trim_nudge(int which, float percent)
+{
+    if (!s_trim_active || !s_trim_info_ok) return;
+    float delta = (float)s_trim_frames * percent / 100.0f;
+    if (which == 0) {
+        s_trim_cursor = 0;
+        s_trim_start_f += delta;
+        float hi = s_trim_end_f - TRIM_MIN_GAP_FRAMES;
+        if (hi < 0) hi = 0;
+        if (s_trim_start_f > hi) s_trim_start_f = hi;
+        if (s_trim_start_f < 0) s_trim_start_f = 0;
+    } else {
+        s_trim_cursor = 1;
+        s_trim_end_f -= delta;
+        float lo = s_trim_start_f + TRIM_MIN_GAP_FRAMES;
+        if (s_trim_end_f < lo) s_trim_end_f = lo;
+    }
+    bs_trim_view_from_values();
+    bs_trim_render(true);
+    ESP_LOGI(TAG, "TRIM nudge: start=%.0f end=%.0f (of %u)",
+             (double)s_trim_start_f, (double)s_trim_end_f,
+             (unsigned)s_trim_frames);
 }

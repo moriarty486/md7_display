@@ -34,6 +34,7 @@
 #include "ui/ui_dj_browser.h"
 #include "ui/ui_sd_browser.h"
 #include "ui/ui_beat_sampler.h"
+#include "ui/ui_trim.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "ui/ui_components.h"
@@ -343,20 +344,26 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "k1") == 0) { ESP_LOGI(TAG, "SIM: AUX1"); beat_sampler_handle_aux1(); }
             else if (strcmp(line, "k2") == 0) { ESP_LOGI(TAG, "SIM: AUX2"); beat_sampler_handle_aux2(); }
             else if (strcmp(line, "k3") == 0) { ESP_LOGI(TAG, "SIM: AUX3"); beat_sampler_handle_aux3(); }
+            else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
             /* TEMP DEBUG — state probe + slot jump for remote diagnosis */
             else if (strcmp(line, "bs?") == 0) {
                 ESP_LOGI(TAG, "bs? btns=%d%d%d%d mode=%d sfx=%d fileexp=%d "
-                         "fx=%u bank=%d oct#=%u",
+                         "fx=%u user=%d oct#=%u",
                          s_btn_aux1_pressed, s_btn_aux2_pressed,
                          s_btn_aux3_pressed, s_btn_fn_pressed,
                          (int)synthesizer_app_get_mode(), sfx_mode_is_active(),
                          beat_sampler_is_file_explorer_active(),
                          (unsigned)sfx_get_current_fx(),
-                         (int)beat_sampler_slot_has_bank(sfx_get_current_fx()),
+                         (int)beat_sampler_slot_is_user(sfx_get_current_fx()),
                          (unsigned)s_oct_poll_count);
             }
             else if (strcmp(line, "j3") == 0) { sfx_mode_set_fx(300); ESP_LOGI(TAG, "jump fx=300"); }
             else if (strcmp(line, "sdb") == 0) { sd_browser_debug_dump(); }
+            /* DEBUG — Waveform Trim remote testing */
+            else if (strcmp(line, "t1") == 0) { ESP_LOGI(TAG, "SIM: TRIM enter"); beat_sampler_debug_trim_enter(); }
+            else if (strcmp(line, "t2") == 0) { ESP_LOGI(TAG, "SIM: TRIM start +2%%"); beat_sampler_debug_trim_nudge(0, 2.0f); }
+            else if (strcmp(line, "t3") == 0) { ESP_LOGI(TAG, "SIM: TRIM end -2%%"); beat_sampler_debug_trim_nudge(1, 2.0f); }
+            else if (strcmp(line, "n1") == 0) { ESP_LOGI(TAG, "SIM: key C press"); sound_comm_send_keypress_bits(0x0001); vTaskDelay(pdMS_TO_TICKS(200)); sound_comm_send_keypress_bits(0x0000); }
             n = 0;
         } else {
             if (n >= (int)sizeof(line) - 1) {       /* keep last chars */
@@ -384,6 +391,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_BOOT], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_BOOT], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_BOOT], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_BOOT], LV_SCROLLBAR_MODE_OFF);
     {
         s_boot_logo = lv_label_create(s_page_objs[PAGE_BOOT]);
         lv_label_set_text(s_boot_logo, "MD-7");
@@ -413,6 +421,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_MAIN], LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_MAIN], 0, 0);
     lv_obj_set_style_pad_all(s_page_objs[PAGE_MAIN], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MAIN], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_MAIN], LV_OBJ_FLAG_HIDDEN);  /* hidden until init done */
 
     /* Phase 1.2: Free Play dynamic overlay (vibrant UI) */
@@ -430,6 +439,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_EFFECTS], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_EFFECTS], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_EFFECTS], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_EFFECTS], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_EFFECTS], LV_OBJ_FLAG_HIDDEN);
     {
         lv_obj_t *label = lv_label_create(s_page_objs[PAGE_EFFECTS]);
@@ -448,6 +458,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_MOTOR_ASSIGN], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_MOTOR_ASSIGN], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_MOTOR_ASSIGN], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MOTOR_ASSIGN], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_MOTOR_ASSIGN], LV_OBJ_FLAG_HIDDEN);
     {
         lv_obj_t *label = lv_label_create(s_page_objs[PAGE_MOTOR_ASSIGN]);
@@ -465,6 +476,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_SETTINGS], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_SETTINGS], 0, 0);
     lv_obj_set_style_pad_all(s_page_objs[PAGE_SETTINGS], 4, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_SETTINGS], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_SETTINGS], LV_OBJ_FLAG_HIDDEN);
     settings_page_create(s_page_objs[PAGE_SETTINGS]);
     ESP_LOGI(TAG, "create_ui: settings");
@@ -477,6 +489,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_SFX], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_SFX], 0, 0);
     lv_obj_set_style_pad_all(s_page_objs[PAGE_SFX], 4, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_SFX], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
     sfx_page_create(s_page_objs[PAGE_SFX]);
     ESP_LOGI(TAG, "create_ui: sfx");
@@ -501,6 +514,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_SEQUENCER], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_SEQUENCER], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_SEQUENCER], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_SEQUENCER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_SEQUENCER], LV_OBJ_FLAG_HIDDEN);
     sequencer_mode_page_create(s_page_objs[PAGE_SEQUENCER]);
     ESP_LOGI(TAG, "create_ui: sequencer");
@@ -512,6 +526,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_DJ_MIXER], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_DJ_MIXER], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_DJ_MIXER], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_DJ_MIXER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_DJ_MIXER], LV_OBJ_FLAG_HIDDEN);
     dj_mixer_page_create(s_page_objs[PAGE_DJ_MIXER]);
     ESP_LOGI(TAG, "create_ui: dj mixer");
@@ -564,6 +579,18 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_SD_BROWSER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_SD_BROWSER], LV_OBJ_FLAG_HIDDEN);
     sd_browser_page_create(s_page_objs[PAGE_SD_BROWSER]);
+
+    /* PAGE_TRIM — Waveform Trim editor (Beat & Sampler · hold AUX1) */
+    s_page_objs[PAGE_TRIM] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_TRIM], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_TRIM], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_TRIM], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_TRIM], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_TRIM], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_TRIM], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_TRIM], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_TRIM], LV_OBJ_FLAG_HIDDEN);
+    trim_page_create(s_page_objs[PAGE_TRIM]);
     ESP_LOGI(TAG, "create_ui: beat sampler");
 
     /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
@@ -794,6 +821,7 @@ static void btn_gpio_poll(void) {
         else if (m3 == SYNTH_MODE_CHORD) chord_handle_aux3();
         else if (m3 == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux3();
         else if (m3 == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux3();
+        else if (m3 == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux3();
     }
 
     s_btn_fn_pressed     = fn;
@@ -862,8 +890,8 @@ static void fn_key_poll(void) {
                 } else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) {
                     music_player_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
-                    /* AUX2 = SD file browser (loads into the cursor key);
-                     * pressing it again returns to the kit page */
+                    /* Kit page: open the assign picker ("Assign Patch to
+                     * Keys"); SD picker: back to the loader */
                     beat_sampler_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_LOOPER) {
                     looper_cycle_bpm();
@@ -1565,7 +1593,8 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_DJ_MIXER ? "DJ Mixer" :
              page == PAGE_DJ_BROWSER ? "DJ Browser" :
              page == PAGE_MUSIC_PLAYER ? "Music Player" :
-             page == PAGE_BEAT_SAMPLER ? "Beat & Sampler" : "?");
+             page == PAGE_BEAT_SAMPLER ? "Beat & Sampler" :
+             page == PAGE_TRIM ? "Waveform Trim" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;
