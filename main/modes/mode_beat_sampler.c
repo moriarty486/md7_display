@@ -26,6 +26,7 @@
 #include "ui/ui_beat_sampler.h"
 #include "ui/ui_sd_browser.h"
 #include "ui/ui_sfx.h"
+#include "ui/ui_mic.h"
 #include "ui/ui_trim.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -44,6 +45,7 @@ typedef enum {
     BS_UI_LOADER,    /* FX loader (PAGE_SFX, passive sfx_mode)   */
     BS_UI_PICKER,    /* assign-slot picker (PAGE_SFX, passive)   */
     BS_UI_TRIM,      /* Waveform Trim editor (PAGE_TRIM)         */
+    BS_UI_MIC,       /* USB mic recorder (PAGE_MIC)              */
 } bs_ui_state_t;
 
 /* ═══════════════════════════════════════════════════
@@ -127,6 +129,14 @@ static bool     s_trim_save_failed = false;
 static uint32_t s_trim_rate = 0, s_trim_frames = 0;
 static int64_t  s_trim_last_ui_us = 0;
 static bool     s_trim_moved_since_render = false;
+
+/* ── USB mic recorder page (PAGE_MIC — loader AUX3) ── */
+static uint16_t s_mic_slot = 0;
+static uint8_t  s_mic_state = MIC_ST_IDLE;
+static bool     s_mic_handled = false;      /* saved take processed   */
+static bool     s_mic_wait_ack = false;     /* slot-set ack pending   */
+static int64_t  s_mic_ack_deadline = 0;
+static int64_t  s_mic_next_poll_us = 0;
 
 /* Persisted kit · v5: ONLY the key→slot map (26 B).  Slot NAMES are not
  * stored here any more — Board C's load_info.json is the single source
@@ -479,7 +489,8 @@ static void bs_loader_enter(void)
                       "M0 = BROWSE  HOLD AUX1 = TRIM");
     /* The slot name/kind lines are hidden in the loader view (the list rows
      * already show them), and HOLD AUX1 = TRIM lives in the top hint only. */
-    sfx_page_set_actions("AUX1 = LOAD FILE", NULL, "AUX2 = CLOSE");
+    sfx_page_set_actions("AUX1 = LOAD FILE", "AUX3 = REC USB MIC",
+                         "AUX2 = CLOSE");
     synthesizer_app_show_page(PAGE_SFX);
     sfx_page_update(sfx_get_current_fx(), sfx_get_patch_name(sfx_get_current_fx()));
     ESP_LOGI(TAG, "FX loader open (slot %u)", (unsigned)sfx_get_current_fx());
@@ -819,6 +830,41 @@ static void bs_trim_poll(void)
 }
 
 /* ═══════════════════════════════════════════════════
+ *  USB mic recorder (PAGE_MIC — loader AUX3, Figma 6:76)
+ * ═══════════════════════════════════════════════════ */
+
+static void bs_mic_enter(void)
+{
+    uint16_t slot = sfx_get_current_fx();
+    if (!bs_slot_is_user(slot)) return;
+    s_mic_slot = slot;
+    sfx_mode_exit();               /* passive — release the browse UI */
+    s_bs_ui = BS_UI_MIC;
+    s_file_explorer_active = false;
+    s_mic_handled = false;
+    s_mic_wait_ack = false;
+    s_mic_state = MIC_ST_IDLE;
+    s_mic_next_poll_us = esp_timer_get_time();   /* poll immediately */
+
+    /* Motors idle while recording (kit table returns on close) */
+    motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
+    motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+
+    mic_page_show(slot);
+    synthesizer_app_show_page(PAGE_MIC);
+    sound_comm_mic_cmd(2);         /* prime the first status */
+    ESP_LOGI(TAG, "MIC page open (slot %u)", (unsigned)slot);
+}
+
+static void bs_mic_close(void)
+{
+    s_mic_wait_ack = false;
+    s_bs_ui = BS_UI_KIT;
+    synthesizer_app_restore_mode_motors();
+    bs_loader_enter();
+}
+
+/* ═══════════════════════════════════════════════════
  *  SD file picker (PAGE_SD_BROWSER, opened from the loader)
  * ═══════════════════════════════════════════════════ */
 
@@ -922,6 +968,9 @@ void beat_sampler_mode_enter(void)
     s_info_req_slot        = 0xFFFF;
     s_trim_active          = false;
     s_aux1_armed           = false;
+    s_mic_handled          = false;
+    s_mic_wait_ack         = false;
+    s_mic_state            = MIC_ST_IDLE;
 
     sfx_page_set_hooks(bs_slot_name_cb, bs_slot_marker_cb);
     sfx_page_set_view(SFX_VIEW_PATCH, NULL, NULL);
@@ -966,6 +1015,9 @@ void beat_sampler_mode_exit(void)
     s_browser_loading      = false;
     s_trim_active          = false;
     s_aux1_armed           = false;
+    s_mic_handled          = false;
+    s_mic_wait_ack         = false;
+    s_mic_state            = MIC_ST_IDLE;
     sfx_page_set_view(SFX_VIEW_PATCH, NULL, NULL);
     sfx_page_set_actions(NULL, NULL, NULL);
     sound_comm_set_sampler_mode(false, 0);   /* back to AMY patches */
@@ -981,6 +1033,12 @@ void beat_sampler_handle_aux1(void)
     /* Trim editor: AUX1 saves the range */
     if (s_trim_active) {
         bs_trim_save();
+        return;
+    }
+    /* USB mic page: AUX1 = START REC / STOP & SAVE */
+    if (s_bs_ui == BS_UI_MIC) {
+        if (s_mic_state == MIC_ST_REC) sound_comm_mic_cmd(0);
+        else if (s_mic_state != MIC_ST_SAVING) sound_comm_mic_cmd(1);
         return;
     }
     if (sfx_mode_is_active()) {
@@ -1009,6 +1067,12 @@ void beat_sampler_handle_aux2(void)
         bs_trim_close();
         return;
     }
+    /* USB mic page: cancel a live take, then back to the loader */
+    if (s_bs_ui == BS_UI_MIC) {
+        if (s_mic_state == MIC_ST_REC) sound_comm_mic_cmd(4);
+        bs_mic_close();
+        return;
+    }
     /* SD picker → back to the loader; kit page → open the ASSIGN picker
      * (AUX2 = Assign Patch to Keys).
      * (Loader/picker close via the global AUX2 chain in the app.) */
@@ -1026,6 +1090,12 @@ void beat_sampler_handle_aux3(void)
         bs_trim_cycle_zoom();
         return;
     }
+    /* FX loader: AUX3 = REC USB MIC (Figma 6:76) */
+    if (s_bs_ui == BS_UI_LOADER) {
+        bs_mic_enter();
+        return;
+    }
+    if (s_bs_ui == BS_UI_MIC) return;   /* no AUX3 on the mic page */
     /* Only meaningful in the assign picker: clear the key */
     if (s_bs_ui != BS_UI_PICKER) return;
     if (s_key_slot[s_picker_key] != BS_SLOT_EMPTY) {
@@ -1240,6 +1310,71 @@ void beat_sampler_poll(void)
     if (s_trim_active) {
         bs_trim_poll();
         return;
+    }
+
+    /* ── USB mic recorder page ── */
+    if (s_bs_ui == BS_UI_MIC) {
+        int64_t now_us = esp_timer_get_time();
+
+        /* Slot-set ack from a saved take → open the sample editor */
+        if (s_mic_wait_ack) {
+            uint16_t ack = 0;
+            bool ok = false;
+            if (sound_comm_poll_slot_set(&ack, &ok) && ack == s_mic_slot) {
+                s_mic_wait_ack = false;
+                if (ok) {
+                    ESP_LOGI(TAG, "MIC take bound to slot %u",
+                             (unsigned)s_mic_slot);
+                    bs_loader_enter();
+                    bs_trim_enter();   /* design: opens in the editor */
+                } else {
+                    ESP_LOGW(TAG, "MIC slot record failed");
+                    bs_mic_close();
+                }
+                return;
+            }
+            if (now_us > s_mic_ack_deadline) {
+                s_mic_wait_ack = false;
+                ESP_LOGW(TAG, "MIC slot record timed out");
+                bs_mic_close();
+                return;
+            }
+        }
+
+        /* Status poll at 10 Hz (drives level meter + timer) */
+        if (now_us >= s_mic_next_poll_us) {
+            s_mic_next_poll_us = now_us + 100000;
+            sound_comm_mic_cmd(2);
+        }
+
+        uint8_t st = 0, lv = 0, pk = 0;
+        uint16_t secs = 0;
+        char nm[MIC_NAME_MAX];
+        if (sound_comm_poll_mic(&st, &lv, &pk, &secs, nm, sizeof(nm))) {
+            s_mic_state = st;
+            mic_page_update(st, lv, pk, secs, nm, s_mic_slot);
+            if (st == MIC_ST_SAVED && !s_mic_handled) {
+                /* The take is on the SD — bind it to the target slot,
+                 * refresh the bank if the slot is assigned, then open
+                 * the sample editor (design 9:436). */
+                s_mic_handled = true;
+                sound_comm_mic_cmd(3);              /* clear C result */
+                int idx = s_mic_slot - SFX_NUM_FX;
+                strncpy(s_slot_name[idx], nm, 20);
+                s_slot_name[idx][20] = '\0';
+                ESP_LOGI(TAG, "MIC take %s -> slot %u",
+                         nm, (unsigned)s_mic_slot);
+                sound_comm_slot_set(s_mic_slot, nm);
+                if (s_slot_bank[idx] != 0xFF) {
+                    s_slot_bank_ok[idx] = false;
+                    sound_comm_slot_bank_load(s_mic_slot, s_slot_bank[idx]);
+                }
+                bs_request_slot_info(s_mic_slot, true);
+                s_mic_wait_ack = true;
+                s_mic_ack_deadline = now_us + 2000000;
+            }
+        }
+        return;   /* the mic page owns the poll while open */
     }
 
     /* ── Loader AUX1: release = SD picker, hold ≥1.2 s = Waveform Trim ── */

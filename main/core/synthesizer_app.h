@@ -30,6 +30,7 @@ typedef enum {
     PAGE_BEAT_SAMPLER, /* 13-key kit map (Beat & Sampler) */
     PAGE_SD_BROWSER,   /* single-list SD file browser (Beat & Sampler) */
     PAGE_TRIM,         /* waveform trim editor (Beat & Sampler) */
+    PAGE_MIC,          /* USB mic recorder (Beat & Sampler) */
     PAGE_MODE_NAV,     /* Fn mode-navigation overlay */
     PAGE_COUNT
 } synthesizer_page_t;

@@ -35,6 +35,7 @@
 #include "ui/ui_sd_browser.h"
 #include "ui/ui_beat_sampler.h"
 #include "ui/ui_trim.h"
+#include "ui/ui_mic.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "ui/ui_components.h"
@@ -345,6 +346,16 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "k2") == 0) { ESP_LOGI(TAG, "SIM: AUX2"); beat_sampler_handle_aux2(); }
             else if (strcmp(line, "k3") == 0) { ESP_LOGI(TAG, "SIM: AUX3"); beat_sampler_handle_aux3(); }
             else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
+            /* ut = toggle Board C USB-Audio role (same path as the
+             * Settings C# key) — lets the host role be flipped remotely
+             * so Board C can be flashed without touching the panel. */
+            else if (strcmp(line, "ut") == 0) {
+                s_synth_state.usb_audio_enabled = !s_synth_state.usb_audio_enabled;
+                synth_state_save_hw_settings(&s_synth_state);
+                sound_comm_set_usb_audio(s_synth_state.usb_audio_enabled);
+                ESP_LOGI(TAG, "SIM: USB-Audio -> %s; Board C reboot requested",
+                         s_synth_state.usb_audio_enabled ? "ON" : "OFF");
+            }
             /* TEMP DEBUG — state probe + slot jump for remote diagnosis */
             else if (strcmp(line, "bs?") == 0) {
                 ESP_LOGI(TAG, "bs? btns=%d%d%d%d mode=%d sfx=%d fileexp=%d "
@@ -591,6 +602,18 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_TRIM], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_TRIM], LV_OBJ_FLAG_HIDDEN);
     trim_page_create(s_page_objs[PAGE_TRIM]);
+
+    /* PAGE_MIC — USB mic recorder (Beat & Sampler · loader AUX3) */
+    s_page_objs[PAGE_MIC] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_MIC], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_MIC], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_MIC], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MIC], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_MIC], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_MIC], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MIC], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_MIC], LV_OBJ_FLAG_HIDDEN);
+    mic_page_create(s_page_objs[PAGE_MIC]);
     ESP_LOGI(TAG, "create_ui: beat sampler");
 
     /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
@@ -608,6 +631,12 @@ static void create_ui(lv_display_t *disp) {
 
     s_current_page = PAGE_BOOT;
     ESP_LOGI(TAG, "create_ui: done");
+    {
+        lv_mem_monitor_t mon;
+        lv_mem_monitor(&mon);
+        ESP_LOGI(TAG, "LVGL pool: %u%% used, %u bytes free",
+                 (unsigned)mon.used_pct, (unsigned)mon.free_size);
+    }
 
     /* Screen capture hook: 100 ms poll runs the dump in LVGL context;
      * the task feeds it "cap" commands from the USB console. */
@@ -1594,7 +1623,8 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_DJ_BROWSER ? "DJ Browser" :
              page == PAGE_MUSIC_PLAYER ? "Music Player" :
              page == PAGE_BEAT_SAMPLER ? "Beat & Sampler" :
-             page == PAGE_TRIM ? "Waveform Trim" : "?");
+             page == PAGE_TRIM ? "Waveform Trim" :
+             page == PAGE_MIC ? "USB Mic" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;

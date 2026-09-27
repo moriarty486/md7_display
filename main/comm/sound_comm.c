@@ -88,6 +88,14 @@ static bool     s_kit_get_pending = false;
 static bool     s_kit_set_ok = false;
 static bool     s_kit_set_pending = false;
 
+/* USB mic recorder status (CMD_MIC_RESP). */
+static uint8_t  s_mic_state = 0;
+static uint8_t  s_mic_level = 0;
+static uint8_t  s_mic_peak  = 0;
+static uint16_t s_mic_secs  = 0;
+static char     s_mic_name[MIC_NAME_MAX];
+static bool     s_mic_pending = false;
+
 /* Board C status — updated on every PONG response */
 static uint8_t s_board_c_cpu_load  = 0;
 static uint8_t s_board_c_underrun  = 0;
@@ -391,6 +399,55 @@ static void sound_comm_rx_task(void *pvParameters)
                             last_report_count = report_count;
                         }
                     }
+                    if (data_idx >= 32) {
+                        /* Mic-path diagnostics appended by newer Board C
+                         * builds: stage + esp_err_t.  Logged here because
+                         * C's own console is offline in USB host mode. */
+                        static uint8_t last_mic_stage = 0xFF;
+                        static uint16_t last_mic_error = 0xFFFF;
+                        uint8_t mic_stage = buf[29];
+                        uint16_t mic_error = (uint16_t)buf[30] |
+                                             ((uint16_t)buf[31] << 8);
+                        if (mic_stage != last_mic_stage ||
+                            mic_error != last_mic_error) {
+                            static const char *mic_names[] = {
+                                "disabled", "waiting", "streaming",
+                                "unsupported", "init-error", "open-error",
+                                "start-error", "transfer-error", "write-error"
+                            };
+                            last_mic_stage = mic_stage;
+                            last_mic_error = mic_error;
+                            ESP_LOGI(TAG,
+                                     "Board C MIC: %s (%u), err=0x%04X",
+                                     mic_stage < 9 ? mic_names[mic_stage]
+                                                   : "unknown",
+                                     mic_stage, mic_error);
+                        }
+                    }
+                    if (data_idx >= 35) {
+                        /* Previous mic-diag value (one record of history):
+                         * catches records that live < one heartbeat. */
+                        static uint8_t last_prev_stage = 0xFE;
+                        static uint16_t last_prev_error = 0xFFFE;
+                        uint8_t prev_stage = buf[32];
+                        uint16_t prev_error = (uint16_t)buf[33] |
+                                              ((uint16_t)buf[34] << 8);
+                        if (prev_stage != last_prev_stage ||
+                            prev_error != last_prev_error) {
+                            static const char *pnames[] = {
+                                "disabled", "waiting", "streaming",
+                                "unsupported", "init-error", "open-error",
+                                "start-error", "transfer-error", "write-error"
+                            };
+                            last_prev_stage = prev_stage;
+                            last_prev_error = prev_error;
+                            ESP_LOGI(TAG,
+                                     "Board C MIC [prev]: %s (%u), err=0x%04X",
+                                     prev_stage < 9 ? pnames[prev_stage]
+                                                    : "unknown",
+                                     prev_stage, prev_error);
+                        }
+                    }
                 } else if (cmd == CMD_REQ_STATUS && data_idx >= 3) {
                     /* Explicit status response: [CMD_REQ_STATUS, cpu_load, underrun] */
                     s_board_c_cpu_load = buf[1];
@@ -494,6 +551,21 @@ static void sound_comm_rx_task(void *pvParameters)
                 else if (cmd == CMD_KIT_SET_RESP && data_idx >= 2) {
                     s_kit_set_ok = (buf[1] != 0);
                     s_kit_set_pending = true;
+                }
+                else if (cmd == CMD_MIC_RESP && data_idx >= 7) {
+                    /* state(1)+level(1)+peak(1)+secs(2)+name_len(1)+name(N) */
+                    uint8_t nlen = buf[6];
+                    if ((int)(7 + nlen) <= data_idx) {
+                        s_mic_state = buf[1];
+                        s_mic_level = buf[2];
+                        s_mic_peak  = buf[3];
+                        s_mic_secs  = (uint16_t)(buf[4] | (buf[5] << 8));
+                        size_t cp = (nlen < MIC_NAME_MAX - 1)
+                                        ? nlen : MIC_NAME_MAX - 1;
+                        memcpy(s_mic_name, &buf[7], cp);
+                        s_mic_name[cp] = '\0';
+                        s_mic_pending = true;
+                    }
                 }
                 else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {
                     extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
@@ -1012,6 +1084,7 @@ void sound_comm_sd_discard_responses(void)
     s_sb_count = 0;
     s_kit_get_pending = false;
     s_kit_set_pending = false;
+    s_mic_pending = false;
 }
 
 esp_err_t sound_comm_sd_request_list(void)
@@ -1327,6 +1400,28 @@ bool sound_comm_poll_kit_set(bool *ok)
     if (!s_kit_set_pending) return false;
     s_kit_set_pending = false;
     if (ok) *ok = s_kit_set_ok;
+    return true;
+}
+
+esp_err_t sound_comm_mic_cmd(uint8_t action)
+{
+    uint8_t data[1] = { action };
+    return sound_comm_send_frame(CMD_MIC_REC, data, sizeof(data));
+}
+
+bool sound_comm_poll_mic(uint8_t *state, uint8_t *level, uint8_t *peak,
+                         uint16_t *secs, char *name, size_t name_len)
+{
+    if (!s_mic_pending) return false;
+    s_mic_pending = false;
+    if (state) *state = s_mic_state;
+    if (level) *level = s_mic_level;
+    if (peak)  *peak  = s_mic_peak;
+    if (secs)  *secs  = s_mic_secs;
+    if (name && name_len > 0) {
+        strncpy(name, s_mic_name, name_len - 1);
+        name[name_len - 1] = '\0';
+    }
     return true;
 }
 

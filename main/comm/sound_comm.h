@@ -328,6 +328,26 @@ esp_err_t sound_comm_kit_set(const uint16_t *slots);
 /** Collect the kit-save ack.  false = none pending. */
 bool sound_comm_poll_kit_set(bool *ok);
 
+/* ── USB mic recorder (CMD_MIC_REC/RESP) ── */
+
+/* State codes — mirror of Board C's MIC_ST_* in mic_recorder.h. */
+#define MIC_ST_IDLE    0   /* mic ready, not recording */
+#define MIC_ST_REC     1   /* recording */
+#define MIC_ST_NO_MIC  2   /* no compatible USB mic streaming */
+#define MIC_ST_SAVED   3   /* take saved (name valid) */
+#define MIC_ST_ERROR   4   /* file error */
+#define MIC_ST_SAVING  5   /* stop requested, finalizing */
+#define MIC_NAME_MAX   32
+
+/** USB mic recorder control: action 1=start, 0=stop, 2=status,
+ *  3=clear saved result, 4=cancel+delete the take.  Board C always
+ *  answers with a status snapshot — collect it with poll_mic(). */
+esp_err_t sound_comm_mic_cmd(uint8_t action);
+
+/** Collect a mic status snapshot.  false = none pending. */
+bool sound_comm_poll_mic(uint8_t *state, uint8_t *level, uint8_t *peak,
+                         uint16_t *secs, char *name, size_t name_len);
+
 /**
  * Request Board C to list presets in an SF2 file.
  * Response arrives via CMD_SD_LIST_PRESETS_RESP.
