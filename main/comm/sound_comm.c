@@ -84,6 +84,15 @@ static struct {
 } s_sb_q[SOUND_COMM_SB_QUEUE];
 static uint8_t s_sb_count = 0;
 
+/* Slot patch-arm acks (CMD_SLOT_PATCH_ARM_RESP) — same small-queue
+ * treatment (freeplay re-arms as the browser previews user slots). */
+#define SOUND_COMM_SPA_QUEUE 4
+static struct {
+    uint16_t slot;
+    bool     ok;
+} s_spa_q[SOUND_COMM_SPA_QUEUE];
+static uint8_t s_spa_count = 0;
+
 /* Key→slot kit (CMD_KIT_GET/SET) — the SD manifest is the source of truth. */
 static uint16_t s_kit_get[13];
 static bool     s_kit_get_ok = false;
@@ -548,6 +557,14 @@ static void sound_comm_rx_task(void *pvParameters)
                         s_sb_q[s_sb_count].bank = buf[3];
                         s_sb_q[s_sb_count].ok = (buf[4] != 0);
                         s_sb_count++;
+                    }
+                }
+                else if (cmd == CMD_SLOT_PATCH_ARM_RESP && data_idx >= 4) {
+                    if (s_spa_count < SOUND_COMM_SPA_QUEUE) {
+                        s_spa_q[s_spa_count].slot =
+                            (uint16_t)(buf[1] | (buf[2] << 8));
+                        s_spa_q[s_spa_count].ok = (buf[3] != 0);
+                        s_spa_count++;
                     }
                 }
                 else if (cmd == CMD_KIT_GET_RESP && data_idx >= 28) {
@@ -1395,6 +1412,23 @@ esp_err_t sound_comm_slot_bank_load(uint16_t slot, uint8_t bank)
     uint8_t data[3] = { (uint8_t)(slot & 0xFF), (uint8_t)(slot >> 8), bank };
     ESP_LOGI(TAG, "SLOT_BANK_LOAD slot %u → bank %u", (unsigned)slot, bank);
     return sound_comm_send_frame(CMD_SLOT_BANK_LOAD, data, sizeof(data));
+}
+
+esp_err_t sound_comm_slot_patch_arm(uint16_t slot)
+{
+    uint8_t data[2] = { (uint8_t)(slot & 0xFF), (uint8_t)(slot >> 8) };
+    ESP_LOGI(TAG, "SLOT_PATCH_ARM slot %u", (unsigned)slot);
+    return sound_comm_send_frame(CMD_SLOT_PATCH_ARM, data, sizeof(data));
+}
+
+bool sound_comm_poll_slot_patch_arm(uint16_t *slot, bool *ok)
+{
+    if (s_spa_count == 0) return false;
+    if (slot) *slot = s_spa_q[0].slot;
+    if (ok)   *ok   = s_spa_q[0].ok;
+    s_spa_count--;
+    for (int i = 0; i < s_spa_count; i++) s_spa_q[i] = s_spa_q[i + 1];
+    return true;
 }
 
 bool sound_comm_poll_slot_bank_load(uint16_t *slot, uint8_t *bank, bool *ok)

@@ -31,15 +31,15 @@ lv_obj_t *s_fp_pitch_label  = NULL;
 #define NUM_PATCHES  258
 
 /* ── User sample slot playback (freeplay SFX slots 258..359) ──────
- * Selecting a user slot in the SFX browser switches Board C to the
- * sampler engine with all 13 keys mapped to that slot, opened into the
- * spare WAV bank 15.  Selecting a factory patch switches back to the
- * synth.  The slot's stored trim + pitch tune apply (read per note-on
- * on Board C — load_info.json is the single source of truth). */
-#define FP_SAMPLE_BANK  15
+ * Selecting a user slot in the SFX browser arms Board C's PATCH SAMPLER:
+ * the slot's WAV is decoded into a RAM PCM preset and wrapped in user
+ * patch 1024 on a dedicated 8-voice synth — every key then renders
+ * through AMY's own voice allocator (true polyphony, voice stealing).
+ * Selecting a factory patch disarms it.  Trim + base tune are baked in
+ * when C (re)arms (load_info.json is the single source of truth). */
 static uint16_t s_user_slot = 0xFFFF;      /* active user slot (0xFFFF = none) */
-static uint8_t  s_us_phase = 0;            /* 0 idle, 1 bank loading, 2 armed */
-static uint16_t s_us_bank_slot = 0xFFFF;   /* slot currently in bank 15 */
+static uint8_t  s_us_phase = 0;            /* 0 idle, 1 arm sent, 2 armed */
+static uint16_t s_us_bank_slot = 0xFFFF;   /* slot currently armed on Board C */
 static bool     s_us_bank_valid = false;
 static uint16_t s_current_patch = 0;
 static int16_t  s_last_sound_fx  = -1;
@@ -1619,22 +1619,6 @@ const char *freeplay_get_patch_name(void)
     return "?";
 }
 
-/* Publish the all-keys → selected-slot kit and switch to the sampler. */
-static void fp_sample_arm(void)
-{
-    uint16_t slots[13];
-    uint8_t  banks[13];
-    for (int i = 0; i < 13; i++) {
-        slots[i] = s_user_slot;
-        banks[i] = FP_SAMPLE_BANK;
-    }
-    sound_comm_set_sampler_kit(slots, banks);
-    sound_comm_set_sampler_mode(true, FP_SAMPLE_BANK, true);
-    s_us_phase = 2;
-    ESP_LOGI(TAG, "FreePlay: sampler armed — all keys → slot %u (bank %u)",
-             (unsigned)s_user_slot, FP_SAMPLE_BANK);
-}
-
 static void fp_sample_labels(void)
 {
     if (!lvgl_port_lock(0)) return;
@@ -1675,12 +1659,14 @@ void freeplay_set_patch(uint16_t fx_id)
         s_user_slot = fx_id;
         s_us_phase = 1;
         if (s_us_bank_valid && s_us_bank_slot == fx_id) {
-            fp_sample_arm();          /* bank already holds this slot */
-        } else {
-            sound_comm_slot_bank_load(fx_id, FP_SAMPLE_BANK);
-            ESP_LOGI(TAG, "FreePlay: loading slot %u → bank %u ...",
-                     (unsigned)fx_id, FP_SAMPLE_BANK);
+            /* Board C still holds this slot's RAM patch — no reload */
+            s_us_phase = 2;
+            fp_sample_labels();
+            return;
         }
+        sound_comm_slot_patch_arm(fx_id);
+        ESP_LOGI(TAG, "FreePlay: arming slot %u as PCM patch ...",
+                 (unsigned)fx_id);
         fp_sample_labels();
         return;
     }
@@ -1689,6 +1675,8 @@ void freeplay_set_patch(uint16_t fx_id)
         ESP_LOGI(TAG, "FreePlay: sampler off (patch %u)", (unsigned)fx_id);
         s_user_slot = 0xFFFF;
         s_us_phase = 0;
+        s_us_bank_valid = false;
+        s_us_bank_slot  = 0xFFFF;
         sound_comm_set_sampler_mode(false, 0, false);
     }
     /* Already applied? (avoids a duplicate send when an exit path fires
@@ -1703,27 +1691,29 @@ void freeplay_set_patch(uint16_t fx_id)
     fp_patch_labels();
 }
 
-/* Poll the WAV-bank load ack for the pending user slot and arm the
- * sampler.  Runs from freeplay_update in normal operation, and from the
- * SFX browser poll while browsing — freeplay_update is suspended then,
- * but a live preview must still complete: SD load ack → kit + sampler
- * on → keys play the sample with the browser still open. */
+/* Poll the patch-arm ack for the pending user slot.  Runs from
+ * freeplay_update in normal operation, and from the SFX browser poll
+ * while browsing — freeplay_update is suspended then, but a live
+ * preview must still complete: RAM load ack → synth armed with the PCM
+ * patch → keys play the sample with the browser still open. */
 void freeplay_sample_poll(void)
 {
     if (s_us_phase != 1) return;
     uint16_t ack_slot;
-    uint8_t  ack_bank;
     bool     ack_ok;
-    if (sound_comm_poll_slot_bank_load(&ack_slot, &ack_bank, &ack_ok)) {
-        if (ack_slot == s_user_slot && ack_bank == FP_SAMPLE_BANK) {
-            if (ack_ok) {
-                s_us_bank_valid = true;
-                s_us_bank_slot  = s_user_slot;
-                fp_sample_arm();
-            } else {
-                ESP_LOGW(TAG, "FreePlay: slot %u bank load FAILED",
-                         (unsigned)s_user_slot);
-            }
+    if (sound_comm_poll_slot_patch_arm(&ack_slot, &ack_ok)) {
+        if (ack_slot != s_user_slot) return;   /* stale arm — ignore */
+        if (ack_ok) {
+            s_us_bank_valid = true;
+            s_us_bank_slot  = s_user_slot;
+            s_us_phase      = 2;
+            fp_sample_labels();
+            ESP_LOGI(TAG, "FreePlay: slot %u armed as PCM patch (polyphonic)",
+                     (unsigned)s_user_slot);
+        } else {
+            s_us_phase = 0;   /* next select / ui_enter retries */
+            ESP_LOGW(TAG, "FreePlay: slot %u patch arm FAILED (too long?)",
+                     (unsigned)s_user_slot);
         }
     }
 }

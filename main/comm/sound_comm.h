@@ -327,6 +327,15 @@ esp_err_t sound_comm_slot_bank_load(uint16_t slot, uint8_t bank);
 /** Collect the slot-bank-load ack.  false = none pending. */
 bool sound_comm_poll_slot_bank_load(uint16_t *slot, uint8_t *bank, bool *ok);
 
+/** Arm the slot's WAV as a polyphonic PCM patch on Board C
+ *  (CMD_SLOT_PATCH_ARM): the file is decoded into a RAM preset and
+ *  wrapped in user patch 1024 on a dedicated synth — AMY's voice
+ *  allocator then renders every key (true multi-note playback). */
+esp_err_t sound_comm_slot_patch_arm(uint16_t slot);
+
+/** Collect the patch-arm ack (slot + ok).  false = none pending. */
+bool sound_comm_poll_slot_patch_arm(uint16_t *slot, bool *ok);
+
 /** Read the persisted key→slot kit from Board C's SD manifest
  *  (CMD_KIT_GET).  `ok` reports a pre-restore answer (false). */
 esp_err_t sound_comm_kit_get(void);
