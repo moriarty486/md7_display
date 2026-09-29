@@ -54,6 +54,21 @@ uint16_t sfx_get_current_fx(void);
 /** Get the patch name for a given FX ID. */
 const char *sfx_get_patch_name(uint16_t fx_id);
 
+/* ── Pitch tune view (freeplay SFX page, user slots 258..359) ── */
+
+/** True while the pitch-tune view is open. */
+bool sfx_tune_is_active(void);
+
+/** AUX3 handler: opens the tune view for the browsed user slot (no-op
+ *  for factory patches); toggles SEMI <-> FINE while the view is open. */
+void sfx_tune_handle_aux3(void);
+
+/** AUX1 handler (view open): save the tune to Board C (load_info.json). */
+void sfx_tune_handle_aux1(void);
+
+/** AUX2 handler (view open): back to the patch browser. */
+void sfx_tune_handle_aux2(void);
+
 /** Load persisted FX from NVS (call at boot). */
 void sfx_load_from_nvs(void);
 

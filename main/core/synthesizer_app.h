@@ -77,6 +77,11 @@ uint8_t synthesizer_app_current_nav_volume(void);
 /** Active output: 0 = speaker, 1 = headphone, 2 = USB. */
 uint8_t synthesizer_app_current_nav_output(void);
 
+/** USB mic input gain (0-100, persisted; 50 = 2x board default) — the
+ *  value the mic page's M1 knob edits. */
+uint8_t synthesizer_app_get_mic_vol(void);
+void synthesizer_app_set_mic_vol(uint8_t vol);
+
 #ifdef __cplusplus
 }
 #endif

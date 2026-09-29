@@ -41,6 +41,10 @@ static uint8_t  s_last_level = 0xFF;
 static uint8_t  s_last_peak  = 0xFF;
 static uint8_t  s_disp_level = 0;    /* segments lit (teal) */
 static uint8_t  s_disp_peak  = 0;    /* peak-hold segments (amber) */
+static uint8_t  s_vol = 50;          /* mic input gain shown (M1 knob) */
+static uint8_t  s_ui_state = 0;      /* last state byte for text refresh */
+
+static void mic_input_refresh(void);
 
 static lv_obj_t *mic_label(lv_obj_t *parent, const char *txt, uint32_t color,
                            const lv_font_t *font)
@@ -160,6 +164,8 @@ void mic_page_show(uint16_t slot)
     lv_label_set_text(s_line2, buf);
     lv_label_set_text(s_fname, "");
     lv_label_set_text(s_timer, "0:00");
+    s_ui_state = 0;
+    mic_input_refresh();
     lvgl_port_unlock();
 }
 
@@ -222,11 +228,8 @@ void mic_page_update(uint8_t state, uint8_t level, uint8_t peak,
     if (dot) lv_obj_remove_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
     else     lv_obj_add_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
 
-    lv_label_set_text(s_input,
-                      state == 2 ? "NO USB MIC - PLUG A 48 kHz MONO MIC"
-                                 : "INPUT USB MIC - 48 kHz - MONO");
-    lv_obj_set_style_text_color(s_input,
-        lv_color_hex(state == 2 ? C_AMBER : C_TEXT_IDLE), 0);
+    s_ui_state = state;
+    mic_input_refresh();
 
     lv_label_set_text(s_actions, act);
     lv_obj_set_style_text_color(s_actions,
@@ -261,5 +264,26 @@ void mic_page_update(uint8_t state, uint8_t level, uint8_t peak,
         lv_obj_invalidate(s_meter);
     }
 
+    lvgl_port_unlock();
+}
+
+static void mic_input_refresh(void)
+{
+    char buf[96];
+    snprintf(buf, sizeof(buf), "%s - IN VOL %u%%",
+             s_ui_state == 2 ? "NO USB MIC - PLUG A 48 kHz MONO MIC"
+                             : "INPUT USB MIC - 48 kHz - MONO",
+             (unsigned)s_vol);
+    lv_label_set_text(s_input, buf);
+    lv_obj_set_style_text_color(s_input,
+        lv_color_hex(s_ui_state == 2 ? C_AMBER : C_TEXT_IDLE), 0);
+}
+
+void mic_page_set_volume(uint8_t vol)
+{
+    if (vol > 100) vol = 100;
+    s_vol = vol;
+    if (!s_input || !lvgl_port_lock(0)) return;
+    mic_input_refresh();
     lvgl_port_unlock();
 }

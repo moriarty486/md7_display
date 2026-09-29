@@ -28,6 +28,9 @@ void mic_page_show(uint16_t slot);
 void mic_page_update(uint8_t state, uint8_t level, uint8_t peak,
                      uint16_t secs, const char *name, uint16_t slot);
 
+/** Show the USB mic input gain (0-100) on the input line (M1 knob). */
+void mic_page_set_volume(uint8_t vol);
+
 #ifdef __cplusplus
 }
 #endif

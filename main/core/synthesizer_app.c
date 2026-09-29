@@ -217,6 +217,22 @@ uint8_t synthesizer_app_current_nav_output(void)
     return (uint8_t)nav_active_volume_kind();
 }
 
+/* ── USB mic input gain (mic page M1 knob) ── */
+uint8_t synthesizer_app_get_mic_vol(void)
+{
+    return s_synth_state.mic_vol;
+}
+
+void synthesizer_app_set_mic_vol(uint8_t vol)
+{
+    if (vol > 100) vol = 100;
+    if (vol == s_synth_state.mic_vol) return;
+    s_synth_state.mic_vol = vol;
+    synth_state_save_hw_settings(&s_synth_state);
+    sound_comm_set_mic_vol(vol);
+    ESP_LOGI(TAG, "Mic input vol → %u%%", (unsigned)vol);
+}
+
 /* Snap M1 once toward vol% and arm the release timer. */
 static void nav_m1_snap(uint8_t vol)
 {
@@ -832,6 +848,10 @@ static void btn_gpio_poll(void) {
         if (sfx_mode_is_active()) {
             /* Beat & Sampler slot views (loader / assign picker) own AUX1 */
             if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
+            /* Freeplay pitch-tune view owns AUX1 (save) */
+            else if (m == SYNTH_MODE_FREE_PLAY && sfx_tune_is_active()) {
+                sfx_tune_handle_aux1();
+            }
         } else if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
@@ -846,6 +866,9 @@ static void btn_gpio_poll(void) {
         if (sfx_mode_is_active()) {
             /* Beat & Sampler assign picker: AUX3 clears the key */
             if (m3 == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux3();
+            /* Freeplay: AUX3 opens the pitch-tune view on a user slot
+             * (toggles SEMI/FINE while the view is open) */
+            else if (m3 == SYNTH_MODE_FREE_PLAY) sfx_tune_handle_aux3();
         } else if (m3 == SYNTH_MODE_LOOPER) looper_handle_aux3();
         else if (m3 == SYNTH_MODE_CHORD) chord_handle_aux3();
         else if (m3 == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux3();
@@ -883,6 +906,11 @@ static void fn_key_poll(void) {
             s_prev_aux2_global = s_btn_aux2_pressed;
             if (s_btn_aux2_pressed && !mode_nav_is_active()) {
                 if (sfx_mode_is_active()) {
+                    if (s_current_mode == SYNTH_MODE_FREE_PLAY &&
+                        sfx_tune_is_active()) {
+                        /* Pitch-tune view: AUX2 backs out to the browser */
+                        sfx_tune_handle_aux2();
+                    } else {
                     /* Exit SFX browser → restore saved mode */
                     sfx_mode_exit();
                     if (s_current_mode == SYNTH_MODE_FREE_PLAY ||
@@ -914,6 +942,7 @@ static void fn_key_poll(void) {
                     /* Update UI with current FX */
                     sfx_page_update(sfx_get_current_fx(),
                                     sfx_get_patch_name(sfx_get_current_fx()));
+                    }   /* end !pitch-tune-back path */
                 } else if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
                     dj_mode_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) {
@@ -1292,6 +1321,10 @@ static void fn_key_state_update(bool pressed) {
                         lv_obj_remove_flag(s_page_objs[PAGE_MAIN], LV_OBJ_FLAG_HIDDEN);
                     lvgl_port_unlock();
                 }
+                /* Mirror the AUX2 exit: hand the selection over to Free
+                 * Play (user slots arm the sampler, factory re-asserts). */
+                if (sel == SYNTH_MODE_FREE_PLAY)
+                    freeplay_set_patch(sfx_get_current_fx());
             }
         }
 
@@ -2001,12 +2034,13 @@ esp_err_t synthesizer_app_init(void) {
             s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[s_current_mode];
             s_synth_state.usb_vol     = s_synth_state.mode_usb_vol[s_current_mode];
         }
-        ESP_LOGI(TAG, "Applying boot volume: SPK=%d%% HP=%d%% USB=%d%%",
+        ESP_LOGI(TAG, "Applying boot volume: SPK=%d%% HP=%d%% USB=%d%% MIC=%d%%",
                  s_synth_state.speaker_vol, s_synth_state.hp_vol,
-                 s_synth_state.usb_vol);
+                 s_synth_state.usb_vol, s_synth_state.mic_vol);
         sound_comm_set_speaker_vol(s_synth_state.speaker_vol);
         sound_comm_set_hp_vol(s_synth_state.hp_vol);
         sound_comm_set_usb_vol(s_synth_state.usb_vol);
+        sound_comm_set_mic_vol(s_synth_state.mic_vol);
         sound_comm_set_usb_audio(s_synth_state.usb_audio_enabled);
     }
 

@@ -53,6 +53,11 @@ const char *freeplay_get_patch_name(void);
 /** Set the current patch index (sync from SFX browser / NVS). */
 void freeplay_set_patch(uint16_t fx_id);
 
+/** Poll the pending user-slot WAV-bank load and arm the sampler on ack.
+ *  The SFX browser calls this while browsing (freeplay_update is
+ *  suspended then — without it a live preview would stall half-way). */
+void freeplay_sample_poll(void);
+
 /** AUX3 settings menu: step to the next parameter (BEND / MOD / FILT /
  *  RES / VIB / ATK / DEC / SUS / REL), show the bottom settings strip
  *  and hand M1 to that parameter.  Global across the disc modes

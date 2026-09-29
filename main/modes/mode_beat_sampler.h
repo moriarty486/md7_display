@@ -60,6 +60,23 @@ void beat_sampler_page_refresh(void);
 /** Returns true if file explorer is active (blocks key routing). */
 bool beat_sampler_is_file_explorer_active(void);
 
+/* ── Slot-name cache (load_info.json sync — single source of truth) ──
+ * Shared by the Beat & Sampler pages, the freeplay SFX browser and the
+ * pitch-tune view. */
+
+/** Name of a user slot (258..359); "" = unknown/empty, non-user. */
+const char *beat_sampler_slot_name_ro(uint16_t slot);
+
+/** True once the slot list synced from Board C this session. */
+bool beat_sampler_names_synced(void);
+
+/** (Re)request the slot-name list from Board C (reset retry budget). */
+void beat_sampler_request_names_sync(void);
+
+/** Consume a pending slot-list answer + retry watchdog.  Safe to call
+ *  from any mode; no-ops when nothing is pending. */
+void beat_sampler_slot_sync_poll(void);
+
 #ifdef __cplusplus
 }
 #endif

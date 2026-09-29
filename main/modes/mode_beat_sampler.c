@@ -137,6 +137,8 @@ static bool     s_mic_handled = false;      /* saved take processed   */
 static bool     s_mic_wait_ack = false;     /* slot-set ack pending   */
 static int64_t  s_mic_ack_deadline = 0;
 static int64_t  s_mic_next_poll_us = 0;
+static uint8_t  s_mic_vol_last = 0xFF;      /* M1 = input gain knob   */
+static int64_t  s_mic_vol_settle_until = 0; /* ignore frames mid-snap */
 
 /* Persisted kit · v5: ONLY the key→slot map (26 B).  Slot NAMES are not
  * stored here any more — Board C's load_info.json is the single source
@@ -846,14 +848,23 @@ static void bs_mic_enter(void)
     s_mic_state = MIC_ST_IDLE;
     s_mic_next_poll_us = esp_timer_get_time();   /* poll immediately */
 
-    /* Motors idle while recording (kit table returns on close) */
+    /* M0 idles; M1 becomes the detented USB mic input-gain knob (0-100).
+     * The kit's motor table returns on close (restore_mode_motors). */
     motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
-    motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
+    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(1, 101);
+    uint8_t mic_vol = synthesizer_app_get_mic_vol();
+    motor_comm_set_angle(1, (uint16_t)((uint32_t)mic_vol * 356));
+    s_mic_vol_last = mic_vol;
+    s_mic_vol_settle_until = esp_timer_get_time() / 1000 + 800;
+    mic_page_set_volume(mic_vol);
 
     mic_page_show(slot);
     synthesizer_app_show_page(PAGE_MIC);
+    sound_comm_set_mic_vol(mic_vol);   /* re-sync Board C on page open */
     sound_comm_mic_cmd(2);         /* prime the first status */
-    ESP_LOGI(TAG, "MIC page open (slot %u)", (unsigned)slot);
+    ESP_LOGI(TAG, "MIC page open (slot %u, in-vol %u%%)",
+             (unsigned)slot, (unsigned)mic_vol);
 }
 
 static void bs_mic_close(void)
@@ -954,8 +965,9 @@ void beat_sampler_mode_enter(void)
     piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
     /* Keys play the loaded SD WAV (Board C sampler mode) — bank 0xFF =
-     * whatever was loaded last (DJ decks). */
-    sound_comm_set_sampler_mode(true, 0xFF);
+     * whatever was loaded last (DJ decks).  Kit one-shots keep their
+     * original pitch (keytrack off). */
+    sound_comm_set_sampler_mode(true, 0xFF, false);
 
     s_bs_ui = BS_UI_KIT;
     s_file_explorer_active = false;
@@ -1020,7 +1032,7 @@ void beat_sampler_mode_exit(void)
     s_mic_state            = MIC_ST_IDLE;
     sfx_page_set_view(SFX_VIEW_PATCH, NULL, NULL);
     sfx_page_set_actions(NULL, NULL, NULL);
-    sound_comm_set_sampler_mode(false, 0);   /* back to AMY patches */
+    sound_comm_set_sampler_mode(false, 0, false);   /* back to AMY patches */
 }
 
 void beat_sampler_handle_aux1(void)
@@ -1110,31 +1122,32 @@ void beat_sampler_handle_aux3(void)
     }
 }
 
-void beat_sampler_poll(void)
+/* ── Slot-name cache (load_info.json sync) ──────────────────────────
+ * Shared by the Beat & Sampler page, the freeplay SFX browser and the
+ * pitch-tune view: Board C's SD manifest is the single source of truth.
+ * Consumes whichever slot-list answer is pending and retries the request
+ * until it lands (max 6).  Safe to call from any mode. */
+const char *beat_sampler_slot_name_ro(uint16_t slot)
 {
-    /* ── Board C (re)boot detection: banks are gone, sampler mode off ──
-     * A long WAV scan in Board C's UART task blocks its PING replies for
-     * several seconds — do not mistake that for a reboot while a waveform
-     * request is in flight. */
-    bool c_alive = sound_comm_is_alive() || sound_comm_waveform_busy();
-    if (c_alive && !s_c_last_alive) {
-        ESP_LOGW(TAG, "Board C (re)booted — re-sending sampler state");
-        bs_banks_reset();
-        sound_comm_set_sampler_mode(true, 0xFF);
-        bs_resend_assignments();
-        /* SD state may have changed (card swap etc.) — re-sync both */
-        s_names_synced = false;
-        s_kit_received = false;
-        s_sl_retries = 0;
-        s_sl_retry_us = esp_timer_get_time() + 2500000;
-        sound_comm_slot_list_req();
-        sound_comm_kit_get();
-        s_slot_info_valid = false;
-        s_info_req_slot = 0xFFFF;
-    }
-    s_c_last_alive = c_alive;
+    if (!bs_slot_is_user(slot)) return "";
+    return s_slot_name[slot - SFX_NUM_FX];
+}
 
-    /* ── Slot-name list from Board C (load_info.json is authoritative) ── */
+bool beat_sampler_names_synced(void)
+{
+    return s_names_synced;
+}
+
+void beat_sampler_request_names_sync(void)
+{
+    s_names_synced = false;
+    s_sl_retries = 0;
+    s_sl_retry_us = 0;
+    sound_comm_slot_list_req();
+}
+
+void beat_sampler_slot_sync_poll(void)
+{
     static sound_comm_slot_name_t s_sl_buf[BS_SLOT_COUNT];
     bool sl_timed_out = false;
     int sl_n = sound_comm_poll_slot_list(s_sl_buf, BS_SLOT_COUNT,
@@ -1164,6 +1177,7 @@ void beat_sampler_poll(void)
                 s_slot_name[s_sl_buf[i].slot - SFX_NUM_FX][20] = '\0';
             }
             s_names_synced = true;
+            s_sl_retries = 0;
             ESP_LOGI(TAG, "slot list synced: %d record(s)", sl_n);
             bs_resend_assignments(); /* load banks for assigned slots */
             s_ui_dirty = true;
@@ -1174,21 +1188,61 @@ void beat_sampler_poll(void)
         }
     }
 
-    /* ── State-sync watchdog: retry list + kit until both land ── */
-    if (!s_names_synced || !s_kit_received) {
+    /* Names retry watchdog (covers freeplay, where beat_sampler_poll
+     * never runs). */
+    if (!s_names_synced && s_sl_retries < 6) {
+        int64_t now_us = esp_timer_get_time();
+        if (now_us >= s_sl_retry_us) {
+            s_sl_retries++;
+            ESP_LOGW(TAG, "slot names not synced — retry %u/6",
+                     (unsigned)s_sl_retries);
+            sound_comm_slot_list_req();
+            s_sl_retry_us = now_us + 1500000;
+        }
+    }
+}
+
+void beat_sampler_poll(void)
+{
+    /* ── Board C (re)boot detection: banks are gone, sampler mode off ──
+     * A long WAV scan in Board C's UART task blocks its PING replies for
+     * several seconds — do not mistake that for a reboot while a waveform
+     * request is in flight. */
+    bool c_alive = sound_comm_is_alive() || sound_comm_waveform_busy();
+    if (c_alive && !s_c_last_alive) {
+        ESP_LOGW(TAG, "Board C (re)booted — re-sending sampler state");
+        bs_banks_reset();
+        sound_comm_set_sampler_mode(true, 0xFF, false);
+        bs_resend_assignments();
+        /* SD state may have changed (card swap etc.) — re-sync both */
+        s_names_synced = false;
+        s_kit_received = false;
+        s_sl_retries = 0;
+        s_sl_retry_us = esp_timer_get_time() + 2500000;
+        sound_comm_slot_list_req();
+        sound_comm_kit_get();
+        s_slot_info_valid = false;
+        s_info_req_slot = 0xFFFF;
+    }
+    s_c_last_alive = c_alive;
+
+    /* ── Slot-name list from Board C (load_info.json is authoritative) ── */
+    beat_sampler_slot_sync_poll();
+
+    /* ── Kit watchdog: retry the manifest read until it lands (the slot
+     * name list has its own retry in beat_sampler_slot_sync_poll) ── */
+    if (!s_kit_received) {
         int64_t now_us = esp_timer_get_time();
         if (now_us >= s_sl_retry_us) {
             if (s_sl_retries < 6) {
                 s_sl_retries++;
-                ESP_LOGW(TAG, "state not synced (names=%d kit=%d) — retry %u/6",
-                         (int)s_names_synced, (int)s_kit_received,
+                ESP_LOGW(TAG, "kit not synced — retry %u/6",
                          (unsigned)s_sl_retries);
-                sound_comm_slot_list_req();
-                if (!s_kit_received) sound_comm_kit_get();
+                sound_comm_kit_get();
                 s_sl_retry_us = now_us + 1500000;
             } else if (s_sl_retries == 6) {
                 s_sl_retries++;        /* log the give-up once */
-                ESP_LOGW(TAG, "state not synced after 6 retries — giving up");
+                ESP_LOGW(TAG, "kit not synced after 6 retries — giving up");
             }
         }
     }
@@ -1478,6 +1532,21 @@ void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
     /* Trim editor reads raw motor angles — notch updates do not apply. */
     if (s_trim_active) return;
+
+    /* ── Mic page: M1 (101-detent absolute knob) = input gain 0-100 ── */
+    if (s_bs_ui == BS_UI_MIC) {
+        uint8_t vol = m1_notch > 100 ? 100 : m1_notch;
+        if (esp_timer_get_time() / 1000 < s_mic_vol_settle_until) {
+            s_mic_vol_last = vol;   /* disc self-moving after the snap */
+            return;
+        }
+        if (vol != s_mic_vol_last) {
+            s_mic_vol_last = vol;
+            synthesizer_app_set_mic_vol(vol);
+            mic_page_set_volume(vol);
+        }
+        return;
+    }
 
     /* ── SD browser: M0 scrolls the file list ── */
     if (s_file_explorer_active) {

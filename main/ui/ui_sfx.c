@@ -53,6 +53,9 @@ static sfx_view_t s_view = SFX_VIEW_PATCH;
 static sfx_slot_name_fn   s_name_fn   = NULL;
 static sfx_slot_marker_fn s_marker_fn = NULL;
 static char s_act_text[3][32];
+static lv_obj_t *s_tune_big  = NULL;   /* big active value (font 22)  */
+static lv_obj_t *s_tune_unit = NULL;   /* parameter name (font 12)    */
+static lv_obj_t *s_tune_both = NULL;   /* both values + status (12pt) */
 
 /* WAV name of a user slot: NULL = not a user slot with a WAV bank. */
 static const char *sfx_user_name(uint16_t slot)
@@ -74,7 +77,7 @@ static const char *sfx_slot_category(uint16_t slot)
     if (slot < 256)       return "DX7";
     if (slot == 256)      return "Piano";
     if (slot < SFX_NUM_FX) return "Default";
-    return "Reserved";
+    return "User";
 }
 
 /* Repaint the 7-row window centered on the selection (lock held). */
@@ -110,7 +113,12 @@ static void sfx_render_window(uint16_t sel)
         if (slot < (int32_t)SFX_NUM_FX) {
             snprintf(buf, sizeof(buf), "%ld  %s", (long)slot,
                      sfx_get_patch_name((uint16_t)slot));
-        } else if (s_view != SFX_VIEW_PATCH) {
+        } else if (s_view == SFX_VIEW_PATCH) {
+            /* Free Play user slots read their name from the shared
+             * name cache synced from Board C's load_info.json. */
+            snprintf(buf, sizeof(buf), "%ld  %s", (long)slot,
+                     sfx_get_patch_name((uint16_t)slot));
+        } else {
             const char *nm = sfx_user_name((uint16_t)slot);
             if (!nm) {
                 snprintf(buf, sizeof(buf), "%ld  - reserved -", (long)slot);
@@ -119,8 +127,6 @@ static void sfx_render_window(uint16_t sel)
             } else {
                 snprintf(buf, sizeof(buf), "%ld  - empty -", (long)slot);
             }
-        } else {
-            snprintf(buf, sizeof(buf), "%ld  - reserved -", (long)slot);
         }
         lv_label_set_text(s_labels[i], buf);
 
@@ -251,6 +257,28 @@ void sfx_page_create(lv_obj_t *parent)
     lv_obj_set_width(s_slot_sub, 116);
     lv_label_set_long_mode(s_slot_sub, LV_LABEL_LONG_DOT);
 
+    /* Pitch-tune view labels (shown only in SFX_VIEW_TUNE) */
+    s_tune_big = lv_label_create(parent);
+    lv_label_set_text(s_tune_big, "+0");
+    lv_obj_set_style_text_color(s_tune_big, lv_color_hex(C_TEXT_SEL), 0);
+    lv_obj_set_style_text_font(s_tune_big, &lv_font_montserrat_22, 0);
+    lv_obj_set_pos(s_tune_big, 16, 20);
+    lv_obj_add_flag(s_tune_big, LV_OBJ_FLAG_HIDDEN);
+
+    s_tune_unit = lv_label_create(parent);
+    lv_label_set_text(s_tune_unit, "SEMITONES");
+    lv_obj_set_style_text_color(s_tune_unit, lv_color_hex(C_TEXT_IDLE), 0);
+    lv_obj_set_style_text_font(s_tune_unit, &lv_font_montserrat_12, 0);
+    lv_obj_set_pos(s_tune_unit, 18, 52);
+    lv_obj_add_flag(s_tune_unit, LV_OBJ_FLAG_HIDDEN);
+
+    s_tune_both = lv_label_create(parent);
+    lv_label_set_text(s_tune_both, "");
+    lv_obj_set_style_text_color(s_tune_both, lv_color_hex(C_TEXT_DIM), 0);
+    lv_obj_set_style_text_font(s_tune_both, &lv_font_montserrat_12, 0);
+    lv_obj_set_pos(s_tune_both, 16, 72);
+    lv_obj_add_flag(s_tune_both, LV_OBJ_FLAG_HIDDEN);
+
     /* Right-column action lines (per view; hidden in PATCH view) */
     for (int a = 0; a < 3; a++) {
         s_act[a] = lv_label_create(parent);
@@ -293,6 +321,15 @@ void sfx_page_create(lv_obj_t *parent)
     }
 }
 
+static void sfx_rows_set_hidden(bool hidden)
+{
+    for (int i = 0; i < SFX_ROWS; i++) {
+        if (!s_rows[i]) continue;
+        if (hidden) lv_obj_add_flag(s_rows[i], LV_OBJ_FLAG_HIDDEN);
+        else        lv_obj_remove_flag(s_rows[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 void sfx_page_set_view(sfx_view_t view, const char *title, const char *hint)
 {
     s_view = view;
@@ -308,6 +345,21 @@ void sfx_page_set_view(sfx_view_t view, const char *title, const char *hint)
     if (s_slot_title) {
         if (view == SFX_VIEW_PATCH) lv_obj_remove_flag(s_slot_title, LV_OBJ_FLAG_HIDDEN);
         else                        lv_obj_add_flag(s_slot_title, LV_OBJ_FLAG_HIDDEN);
+    }
+    /* Pitch-tune variant: hide the list rows, show the value labels */
+    bool tune = (view == SFX_VIEW_TUNE);
+    sfx_rows_set_hidden(tune);
+    if (s_tune_big) {
+        if (tune) lv_obj_remove_flag(s_tune_big, LV_OBJ_FLAG_HIDDEN);
+        else      lv_obj_add_flag(s_tune_big, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_tune_unit) {
+        if (tune) lv_obj_remove_flag(s_tune_unit, LV_OBJ_FLAG_HIDDEN);
+        else      lv_obj_add_flag(s_tune_unit, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_tune_both) {
+        if (tune) lv_obj_remove_flag(s_tune_both, LV_OBJ_FLAG_HIDDEN);
+        else      lv_obj_add_flag(s_tune_both, LV_OBJ_FLAG_HIDDEN);
     }
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
@@ -339,10 +391,48 @@ void sfx_page_set_hooks(sfx_slot_name_fn name_fn, sfx_slot_marker_fn marker_fn)
 void sfx_page_update(uint16_t fx_id, const char *name)
 {
     (void)name;   /* names are fetched fresh from the slot table */
+    if (s_view == SFX_VIEW_TUNE) return;   /* tune view owns the labels */
     if (!lvgl_port_lock(0)) return;
 
     sfx_render_window(fx_id);
 
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
+}
+
+void sfx_page_set_tune(uint16_t slot, const char *name, int8_t semi,
+                       int8_t cents, bool fine_active, bool have_values)
+{
+    if (!lvgl_port_lock(0)) return;
+    if (s_tune_big) {
+        char buf[16];
+        if (fine_active) snprintf(buf, sizeof(buf), "%+dc", (int)cents);
+        else             snprintf(buf, sizeof(buf), "%+d", (int)semi);
+        lv_label_set_text(s_tune_big, buf);
+    }
+    if (s_tune_unit) {
+        lv_label_set_text(s_tune_unit,
+                          fine_active ? "FINE CENTS" : "SEMITONES");
+    }
+    if (s_tune_both) {
+        char buf[48];
+        snprintf(buf, sizeof(buf), "SEMI %+d   FINE %+dc%s", (int)semi,
+                 (int)cents, have_values ? "" : "   (READING..)");
+        lv_label_set_text(s_tune_both, buf);
+    }
+    if (s_slot_big) {
+        char big[12];
+        snprintf(big, sizeof(big), "#%u", (unsigned)slot);
+        lv_label_set_text(s_slot_big, big);
+    }
+    if (s_slot_cat) {
+        char cat[44];
+        if (name && name[0]) sfx_trim(cat, sizeof(cat), name);
+        else                 snprintf(cat, sizeof(cat), "NO FILE");
+        lv_label_set_text(s_slot_cat, cat);
+        lv_obj_remove_flag(s_slot_cat, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_slot_sub) lv_obj_add_flag(s_slot_sub, LV_OBJ_FLAG_HIDDEN);
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
 }

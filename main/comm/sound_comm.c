@@ -53,6 +53,9 @@ static int64_t  s_wf_req_us = 0;
 static uint16_t s_trim_ack_slot = 0;
 static bool     s_trim_ack_ok = false;
 static bool     s_trim_ack_pending = false;
+static uint16_t s_sp_ack_slot = 0;          /* slot pitch-save ack */
+static bool     s_sp_ack_ok = false;
+static bool     s_sp_ack_pending = false;
 
 static uint16_t s_ss_slot = 0;
 static bool     s_ss_ok = false;
@@ -473,6 +476,9 @@ static void sound_comm_rx_task(void *pvParameters)
                                       ((uint32_t)buf[19] << 16) | ((uint32_t)buf[20] << 24);
                     s_si.trim_end = (uint32_t)buf[21] | ((uint32_t)buf[22] << 8) |
                                     ((uint32_t)buf[23] << 16) | ((uint32_t)buf[24] << 24);
+                    /* Pitch tune: appended by newer Board C builds (26B). */
+                    s_si.pitch_semi  = (data_idx >= 27) ? (int8_t)buf[25] : 0;
+                    s_si.pitch_cents = (data_idx >= 27) ? (int8_t)buf[26] : 0;
                     s_si_pending = true;
                 }
                 else if (cmd == CMD_WAVEFORM_RESP && data_idx >= 4) {
@@ -503,6 +509,11 @@ static void sound_comm_rx_task(void *pvParameters)
                     s_trim_ack_slot = (uint16_t)(buf[1] | (buf[2] << 8));
                     s_trim_ack_ok = (buf[3] != 0);
                     s_trim_ack_pending = true;
+                }
+                else if (cmd == CMD_SLOT_PITCH_SET_RESP && data_idx >= 4) {
+                    s_sp_ack_slot = (uint16_t)(buf[1] | (buf[2] << 8));
+                    s_sp_ack_ok = (buf[3] != 0);
+                    s_sp_ack_pending = true;
                 }
                 else if (cmd == CMD_SLOT_SET_RESP && data_idx >= 4) {
                     s_ss_slot = (uint16_t)(buf[1] | (buf[2] << 8));
@@ -796,10 +807,11 @@ esp_err_t sound_comm_set_sound_fx(uint16_t fx_id)
     return sound_comm_send_frame(CMD_SET_SOUND_FX, data, sizeof(data));
 }
 
-esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank)
+esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank, bool keytrack)
 {
-    uint8_t data[2] = { on ? 1 : 0, bank };
-    ESP_LOGI(TAG, "SAMPLER_MODE  on=%d bank=%u", data[0], bank);
+    uint8_t data[3] = { on ? 1 : 0, bank, keytrack ? 1 : 0 };
+    ESP_LOGI(TAG, "SAMPLER_MODE  on=%d bank=%u keytrack=%d", data[0], bank,
+             keytrack ? 1 : 0);
     return sound_comm_send_frame(CMD_SAMPLER_MODE, data, sizeof(data));
 }
 
@@ -1011,6 +1023,14 @@ esp_err_t sound_comm_set_usb_vol(uint8_t pct)
     ESP_LOGI(TAG, "SET_USB_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_USB_VOL, data, sizeof(data));
+}
+
+esp_err_t sound_comm_set_mic_vol(uint8_t pct)
+{
+    if (pct > 100) pct = 100;
+    ESP_LOGI(TAG, "SET_MIC_VOL %u%%", pct);
+    uint8_t data[1] = { pct };
+    return sound_comm_send_frame(CMD_SET_MIC_VOL, data, sizeof(data));
 }
 
 bool sound_comm_usb_audio_is_streaming(void)
@@ -1268,6 +1288,28 @@ esp_err_t sound_comm_trim_set(uint16_t slot, uint32_t start, uint32_t end)
     ESP_LOGI(TAG, "TRIM_SET slot %u: %u..%u", (unsigned)slot,
              (unsigned)start, (unsigned)end);
     return sound_comm_send_frame(CMD_TRIM_SET, data, sizeof(data));
+}
+
+esp_err_t sound_comm_slot_pitch_set(uint16_t slot, int8_t semi, int8_t cents)
+{
+    uint8_t data[4];
+    data[0] = (uint8_t)(slot & 0xFF);
+    data[1] = (uint8_t)(slot >> 8);
+    data[2] = (uint8_t)semi;
+    data[3] = (uint8_t)cents;
+    s_sp_ack_pending = false;
+    ESP_LOGI(TAG, "SLOT_PITCH_SET slot %u: %+d semi %+d cents",
+             (unsigned)slot, (int)semi, (int)cents);
+    return sound_comm_send_frame(CMD_SLOT_PITCH_SET, data, sizeof(data));
+}
+
+bool sound_comm_poll_slot_pitch_ack(uint16_t *slot, bool *ok)
+{
+    if (!s_sp_ack_pending) return false;
+    s_sp_ack_pending = false;
+    if (slot) *slot = s_sp_ack_slot;
+    if (ok)   *ok = s_sp_ack_ok;
+    return true;
 }
 
 bool sound_comm_poll_trim_ack(uint16_t *slot, bool *ok)

@@ -59,7 +59,7 @@ esp_err_t sound_comm_set_sound_fx(uint16_t fx_id);
 /** Enable/disable SD sampler mode on Board C: while enabled, note on/off
  *  play the file-backed WAV of SD bank `bank` (0-3, 0xFF = last loaded)
  *  pitched from C4 instead of the AMY patch. */
-esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank);
+esp_err_t sound_comm_set_sampler_mode(bool on, uint8_t bank, bool keytrack);
 
 /** Kit map (CMD_SAMPLER_KIT): 13 entries for C4..C-HIGH — the FX slot
  *  and WAV bank each key plays.  slot 0xFFFF = no slot, bank 0xFF =
@@ -110,6 +110,10 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct);
 
 /** Set USB speaker volume on Board C. pct: 0–100. */
 esp_err_t sound_comm_set_usb_vol(uint8_t pct);
+
+/** Set USB mic input gain on Board C (software capture gain, 0..4x).
+ *  pct: 0–100; 50 = 2x (board default). */
+esp_err_t sound_comm_set_mic_vol(uint8_t pct);
 
 /** True while Board C reports an active USB audio stream. */
 bool sound_comm_usb_audio_is_streaming(void);
@@ -253,6 +257,8 @@ typedef struct {
     uint32_t duration_ms; /* whole-file length */
     uint32_t trim_start;  /* playback range [start, end) in frames… */
     uint32_t trim_end;    /* …end 0 = to end of file */
+    int8_t   pitch_semi;  /* base pitch tune: semitones -24..+24 */
+    int8_t   pitch_cents; /* base pitch tune: cents -100..+100 */
 } sound_comm_slot_info_t;
 
 /** Request info for one slot from Board C (async; poll below). */
@@ -260,6 +266,13 @@ esp_err_t sound_comm_slot_info_req(uint16_t slot);
 
 /** Collect a slot-info response.  false = none pending. */
 bool sound_comm_poll_slot_info(sound_comm_slot_info_t *out);
+
+/** Save a slot's base pitch tune (CMD_SLOT_PITCH_SET) — persisted in
+ *  Board C's load_info.json pitch section (single source of truth). */
+esp_err_t sound_comm_slot_pitch_set(uint16_t slot, int8_t semi, int8_t cents);
+
+/** Collect the pitch-save ack.  false = none pending. */
+bool sound_comm_poll_slot_pitch_ack(uint16_t *slot, bool *ok);
 
 /** Max buckets for the waveform envelope. */
 #define SOUND_COMM_WF_MAX_BUCKETS 240

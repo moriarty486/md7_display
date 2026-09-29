@@ -121,6 +121,9 @@
 #define CMD_MIC_REC            0x74  /* Board A→C: + action(1): 1=start, 0=stop, 2=status, 3=clear result,
                                       * 4=cancel+delete */
 #define CMD_MIC_RESP           0x75  /* Board C→A: + state(1)+level(1)+peak(1)+secs(2)+name_len(1)+name(N) */
+#define CMD_SET_MIC_VOL        0x76  /* Board A→C: + gain_pct(1): USB mic input gain 0-100 */
+#define CMD_SLOT_PITCH_SET     0x77  /* Board A→C: +slot(2)+semi(1)+cents(1) — base pitch tune (JSON) */
+#define CMD_SLOT_PITCH_SET_RESP 0x78 /* Board C→A: +slot(2)+ok(1) */
 
 /* ── Beat & Sampler · slot info / waveform / trim ── */
 #define CMD_SLOT_INFO          0x64  /* Board A→C: + slot_lo(1) + slot_hi(1) — query a slot's WAV info */
