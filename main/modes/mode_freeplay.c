@@ -9,6 +9,7 @@
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "modes/mode_sfx.h"
+#include "modes/mode_beat_sampler.h"   /* slot-name cache (load_info.json sync) */
 #include "hw/board_led.h"
 #include "state/synth_state.h"
 #include "esp_log.h"
@@ -1624,8 +1625,18 @@ static void fp_sample_labels(void)
     if (!lvgl_port_lock(0)) return;
     if (s_fp_patch_lbl)
         lv_label_set_text_fmt(s_fp_patch_lbl, "#%u", (unsigned)s_user_slot);
-    if (s_fp_engine_label)
-        lv_label_set_text(s_fp_engine_label, sfx_get_patch_name(s_user_slot));
+    if (s_fp_engine_label) {
+        const char *nm = beat_sampler_slot_name_ro(s_user_slot);
+        if (nm[0] == '\0' && !beat_sampler_names_synced()) {
+            /* Slot names still in flight (boot paint) — do NOT flash the
+             * misleading "- reserved -"; leave the name blank until the
+             * load_info.json sync repaints it. */
+            lv_label_set_text(s_fp_engine_label, "");
+        } else {
+            lv_label_set_text(s_fp_engine_label,
+                              sfx_get_patch_name(s_user_slot));
+        }
+    }
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
 }
@@ -1716,6 +1727,15 @@ void freeplay_sample_poll(void)
                      (unsigned)s_user_slot);
         }
     }
+}
+
+/* Repaint the main page's user-slot readout (#id + name).  Called when
+ * the slot-name cache finishes syncing from Board C's load_info.json —
+ * the boot restore paints the chip before the names have arrived. */
+void freeplay_refresh_sample_labels(void)
+{
+    if (s_user_slot == 0xFFFF) return;
+    fp_sample_labels();
 }
 
 void freeplay_note_on(uint8_t note, int8_t octave)

@@ -369,18 +369,9 @@ void sfx_mode_poll(void)
 {
     if (!s_active) return;
 
-    /* Shared slot-name sync for the freeplay SFX page + tune view (the
-     * Beat & Sampler mode poll owns the requests in its own mode). */
-    if (synthesizer_app_get_mode() != SYNTH_MODE_BEAT_SAMPLER &&
-        !beat_sampler_names_synced()) {
-        static int64_t s_last_name_req_us;
-        int64_t now_us = esp_timer_get_time();
-        if (now_us - s_last_name_req_us > 2500000) {
-            s_last_name_req_us = now_us;
-            beat_sampler_request_names_sync();
-        }
-    }
-    beat_sampler_slot_sync_poll();
+    /* Slot-name sync runs in the app's octave poll for every non-B&S
+     * mode — it must also work before this browser is opened (the
+     * freeplay chip can show a restored user slot right after boot). */
 
     /* Freeplay user-slot arming must complete while the browser is open:
      * freeplay_update (which normally polls the bank-load ack) is

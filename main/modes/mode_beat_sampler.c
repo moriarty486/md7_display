@@ -1153,16 +1153,18 @@ void beat_sampler_slot_sync_poll(void)
     int sl_n = sound_comm_poll_slot_list(s_sl_buf, BS_SLOT_COUNT,
                                          &sl_timed_out);
     if (sl_n >= 0) {
-        /* An EMPTY (or incomplete) list while keys carry assignments
-         * almost always means we caught Board C before it parsed
-         * load_info.json — keep the old cache and retry instead of
-         * believing it.  After the retry budget, accept it. */
+        /* A TIMED-OUT answer always means Board C was not ready (its
+         * boot parses load_info.json for ~2 s and stays silent until
+         * then) — keep the old cache and retry instead of believing an
+         * empty list.  An immediate empty answer is only suspect while
+         * keys carry assignments (empty-manifest race).  After the
+         * retry budget, accept it. */
         bool any_assigned = false;
         for (int i = 0; i < BS_KEY_COUNT; i++) {
             if (bs_slot_is_user(s_key_slot[i])) { any_assigned = true; break; }
         }
-        bool suspect = any_assigned && s_sl_retries < 6 &&
-                       (sl_n == 0 || sl_timed_out);
+        bool suspect = (s_sl_retries < 6) &&
+                       (sl_timed_out || (any_assigned && sl_n == 0));
         if (suspect) {
             ESP_LOGW(TAG, "slot list %s with assignments — retrying",
                      sl_timed_out ? "incomplete" : "empty");

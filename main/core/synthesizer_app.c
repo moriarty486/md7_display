@@ -1590,6 +1590,30 @@ static void synth_octave_poll_task(void *pvParameters)
             }
         }
 
+        /* ── Slot-name cache: at every startup, ask Board C for the
+         * load_info.json slot names right away — long before any picker
+         * opens.  The freeplay chip may show a restored user slot whose
+         * name is not cached yet.  Board C stays silent until its ~2 s
+         * JSON parse finishes, so timed-out answers are retried
+         * (beat_sampler_slot_sync_poll).  Beat & Sampler runs its own
+         * poll — skip there (the response queue is shared). ── */
+        if (s_current_mode != SYNTH_MODE_BEAT_SAMPLER) {
+            if (!beat_sampler_names_synced()) {
+                static int64_t s_last_name_req_us = -3000000;  /* fire at boot */
+                int64_t now_us = esp_timer_get_time();
+                if (now_us - s_last_name_req_us > 2500000) {
+                    s_last_name_req_us = now_us;
+                    beat_sampler_request_names_sync();
+                }
+            }
+            bool names_were_synced = beat_sampler_names_synced();
+            beat_sampler_slot_sync_poll();
+            if (!names_were_synced && beat_sampler_names_synced() &&
+                s_current_mode == SYNTH_MODE_FREE_PLAY) {
+                freeplay_refresh_sample_labels();   /* paint the real name */
+            }
+        }
+
         /* ── Poll the active SD-backed mode; the response queue is shared. ── */
         if (s_current_mode == SYNTH_MODE_DJ_MIXER) dj_mode_poll();
         else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) music_player_poll();
@@ -1878,6 +1902,12 @@ esp_err_t synthesizer_app_init(void) {
     sound_comm_set_sound_fx(sfx_get_current_fx());
     freeplay_set_patch(sfx_get_current_fx());  /* sync freeplay module */
 
+    /* Ask for the slot-name list (load_info.json) NOW — Board C is up or
+     * about to be; the wait loop below consumes it before the UI is
+     * shown, so the first Free Play paint already shows the restored
+     * user-slot's real name instead of "- reserved -". */
+    beat_sampler_request_names_sync();
+
     /* Wait for Boards B & C to be ready before showing synth UI */
     ESP_LOGI(TAG, "Waiting for Board B (motor) & Board C (sound)...");
     bool b_ready = false, c_ready = false;
@@ -1912,6 +1942,14 @@ esp_err_t synthesizer_app_init(void) {
             i2c_connection_monitor_get_status(&status);
             c_ready = (status.audio_board == BOARD_STATUS_CONNECTED);
             if (c_ready) ESP_LOGI(TAG, "Board C ready after %d ms", wait_ms);
+        }
+
+        /* Consume the slot-name list while we wait (requested just above):
+         * the retry watchdog inside tolerates Board C still booting its
+         * ~2 s load_info.json parse.  The octave task has not started yet
+         * — single consumer, no race. */
+        if (!beat_sampler_names_synced()) {
+            beat_sampler_slot_sync_poll();
         }
 
         /* Continue from 70% → 90% while waiting for boards */
