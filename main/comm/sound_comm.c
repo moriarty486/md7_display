@@ -597,7 +597,9 @@ static void sound_comm_rx_task(void *pvParameters)
                 }
                 else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {
                     extern void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
+                    extern void seq_on_beat_pulse(uint8_t step, uint8_t total_steps);
                     looper_on_beat_pulse(buf[1], buf[2]);
+                    seq_on_beat_pulse(buf[1], buf[2]);
                 }
                 else if (cmd == CMD_VU_LEVEL && data_idx >= 2) {
                     /* Real VU: Board C's output peak, 0-100 (Free Play page) */
@@ -1691,6 +1693,16 @@ esp_err_t sound_comm_schedule_drum(uint8_t step, uint8_t pattern_len,
 {
     uint8_t data[5] = { step, pattern_len, drum_note, velocity, tag };
     return sound_comm_send_frame_fast(CMD_SET_DRUM_PATTERN, data, sizeof(data));
+}
+
+esp_err_t sound_comm_seq_note(uint8_t step, uint8_t pattern_len,
+                               uint8_t note, uint8_t velocity,
+                               uint8_t dur_steps, uint8_t target,
+                               uint8_t tag, uint8_t tag_off)
+{
+    uint8_t data[8] = { step, pattern_len, note, velocity,
+                        dur_steps, target, tag, tag_off };
+    return sound_comm_send_frame_fast(CMD_SEQ_NOTE, data, sizeof(data));
 }
 
 esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity)

@@ -127,7 +127,10 @@
 #define CMD_SLOT_PATCH_ARM      0x79 /* Board A→C: +slot(2) — decode the slot's WAV into a RAM
                                       * PCM preset and arm the patch sampler (polyphonic) */
 #define CMD_SLOT_PATCH_ARM_RESP 0x7A /* Board C→A: +slot(2)+ok(1) */
-
+#define CMD_SEQ_NOTE            0x7B /* Board A→C: +step(1)+pattern_len(1)+note(1)+vel(1)
+                                      * +dur_steps(1)+target(1)+tag(1)+tag_off(1) — schedule a
+                                      * sequencer-page note (target: 0=GM drums, 1=current melodic,
+                                      * 2=patch sampler). dur_steps=0 → no note-off (drums). */
 /* ── Beat & Sampler · slot info / waveform / trim ── */
 #define CMD_SLOT_INFO          0x64  /* Board A→C: + slot_lo(1) + slot_hi(1) — query a slot's WAV info */
 #define CMD_SLOT_INFO_RESP     0x65  /* Board C→A: + slot(2)+ok(1)+rate_hz(4)+ch(1)+frames(4)+dur_ms(4)+trim_start(4)+trim_end(4) = 24B */

@@ -25,6 +25,7 @@
 #include "modes/mode_drum_looper.h"
 #include "modes/mode_dj_mixer.h"
 #include "modes/mode_music_player.h"
+#include "modes/mode_sequencer.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
 #include "ui/ui_chord_mode.h"
@@ -328,6 +329,13 @@ extern bool s_btn_fn_pressed;
 extern volatile uint32_t s_oct_poll_count;
 
 /* Watches the USB console for "cap" + newline and raises the request. */
+/* Remote-test VU probe: armed by "vb", sampled by the octave poll task,
+ * read (and disarmed) by "vr?".  Catches short notes that an instant
+ * read misses. */
+static volatile uint8_t s_vu_probe_max    = 0;
+static volatile bool    s_vu_probe_active = false;
+static int64_t          s_vu_probe_start_us = 0;
+
 static void screen_capture_cmd_task(void *arg)
 {
     (void)arg;
@@ -362,6 +370,17 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "k2") == 0) { ESP_LOGI(TAG, "SIM: AUX2"); beat_sampler_handle_aux2(); }
             else if (strcmp(line, "k3") == 0) { ESP_LOGI(TAG, "SIM: AUX3"); beat_sampler_handle_aux3(); }
             else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
+            /* Sequencer remote-test commands (same paths as the buttons) */
+            else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
+            else if (strcmp(line, "sa1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1 tap"); seq_aux1_press(); }
+            else if (strcmp(line, "sa3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3 tap"); seq_aux3_press(); }
+            else if (strcmp(line, "sc7") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH"); seq_cycle_role(); }
+            else if (strcmp(line, "sk") == 0) { ESP_LOGI(TAG, "SIM: SEQ key C4"); seq_key_event(60, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(60, 100, false); }
+            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? play=%d rec=%d step=%u cursor-role=%d bpm=%u", seq_is_playing(), seq_is_recording(), seq_get_step(), (int)seq_get_role(), seq_get_bpm()); }
+            else if (strcmp(line, "vu") == 0) { sound_comm_set_vu_stream(true); ESP_LOGI(TAG, "SIM: VU stream ON"); }
+            else if (strcmp(line, "vu?") == 0) { ESP_LOGI(TAG, "vu? level=%u", (unsigned)sound_comm_get_vu_level()); }
+            else if (strcmp(line, "vb") == 0) { s_vu_probe_max = 0; s_vu_probe_start_us = esp_timer_get_time(); s_vu_probe_active = true; ESP_LOGI(TAG, "SIM: VU probe armed (5s)"); }
+            else if (strcmp(line, "vr?") == 0) { s_vu_probe_active = false; ESP_LOGI(TAG, "vu probe max=%u", (unsigned)s_vu_probe_max); }
             /* ut = toggle Board C USB-Audio role (same path as the
              * Settings C# key) — lets the host role be flipped remotely
              * so Board C can be flashed without touching the panel. */
@@ -699,6 +718,11 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
             if (on && !sfx_mode_is_active()) chord_handle_c_high();
             return;
         }
+        if (s_current_mode == SYNTH_MODE_SEQUENCER && !sfx_mode_is_active()) {
+            /* Sequencer: C_HIGH cycles M0's role (OCTAVE→SAMPLE→DRUM) */
+            if (on) seq_cycle_role();
+            return;
+        }
         s_btn_c_high_pressed = on;
         int8_t oct = on ? s_synth_state.current_octave : s_btn_c_high_octave;
         if (on) s_btn_c_high_octave = oct;  /* save for matching note-off */
@@ -767,6 +791,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     /* ── DJ Mixer: black keys trigger drums, white keys control mix ── */
     if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
         dj_mode_handle_key(note, on);
+        led_refresh();
+        return;
+    }
+
+    /* ── Sequencer: keys = current M0-role instrument (recording inside) ── */
+    if (s_current_mode == SYNTH_MODE_SEQUENCER && !sfx_mode_is_active()) {
+        seq_key_event(note, velocity, on);
         led_refresh();
         return;
     }
@@ -854,6 +885,7 @@ static void btn_gpio_poll(void) {
             }
         } else if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
+        else if (m == SYNTH_MODE_SEQUENCER)    seq_aux1_press();
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
         else if (m == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_handle_aux1();
@@ -870,6 +902,7 @@ static void btn_gpio_poll(void) {
              * (toggles SEMI/FINE while the view is open) */
             else if (m3 == SYNTH_MODE_FREE_PLAY) sfx_tune_handle_aux3();
         } else if (m3 == SYNTH_MODE_LOOPER) looper_handle_aux3();
+        else if (m3 == SYNTH_MODE_SEQUENCER) seq_aux3_press();
         else if (m3 == SYNTH_MODE_CHORD) chord_handle_aux3();
         else if (m3 == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux3();
         else if (m3 == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux3();
@@ -917,16 +950,29 @@ static void fn_key_poll(void) {
                         s_current_mode == SYNTH_MODE_CHORD) {
                         freeplay_set_patch(sfx_get_current_fx());  /* sync freeplay */
                     }
+                    if (s_current_mode == SYNTH_MODE_SEQUENCER) {
+                        /* Sequencer: picked factory patch = melodic instrument
+                         * (user WAV slots are armed via M0 in SAMPLE role). */
+                        uint16_t seq_fx = sfx_get_current_fx();
+                        if (seq_fx < 258) sound_comm_set_sound_fx(seq_fx);
+                    }
                     /* Restore the previous mode's motor table (SFX set
                      * M0 to 360 detents). */
                     apply_motor_table(s_current_mode);
                     if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
                         freeplay_restore_motor_state();
                     }
+                    if (s_current_mode == SYNTH_MODE_SEQUENCER) {
+                        /* Table reset M0 to its default — re-apply the role
+                         * config (SAMPLE detents / DRUM free-spin) next poll */
+                        seq_request_motor_resync();
+                    }
                     /* Show the owning mode's page (sampler keeps its own) */
                     synthesizer_app_show_page(
                         s_current_mode == SYNTH_MODE_BEAT_SAMPLER
-                            ? PAGE_BEAT_SAMPLER : PAGE_MAIN);
+                            ? PAGE_BEAT_SAMPLER
+                            : (s_current_mode == SYNTH_MODE_SEQUENCER
+                                   ? PAGE_SEQUENCER : PAGE_MAIN));
                     if (s_current_mode == SYNTH_MODE_FREE_PLAY &&
                         lvgl_port_lock(0)) {
                         /* Update engine label with selected FX */
@@ -954,14 +1000,20 @@ static void fn_key_poll(void) {
                 } else if (s_current_mode == SYNTH_MODE_LOOPER) {
                     looper_cycle_bpm();
                 } else if (s_current_mode == SYNTH_MODE_FREE_PLAY ||
-                           s_current_mode == SYNTH_MODE_CHORD) {
-                    /* Enter SFX browser only from patch-based synth modes. */
+                           s_current_mode == SYNTH_MODE_CHORD ||
+                           s_current_mode == SYNTH_MODE_SEQUENCER) {
+                    /* Enter SFX browser from patch-based synth modes.
+                     * Sequencer: hides its page, picked patch applies to
+                     * the melodic role on exit. */
                     s_sfx_prev_mode = s_current_mode;
                     sfx_mode_enter();
-                    /* Hide main page, show SFX page */
+                    /* Hide owner page, show SFX page */
                     if (lvgl_port_lock(0)) {
-                        if (s_page_objs[PAGE_MAIN])
-                            lv_obj_add_flag(s_page_objs[PAGE_MAIN], LV_OBJ_FLAG_HIDDEN);
+                        lv_obj_t *owner = (s_current_mode == SYNTH_MODE_SEQUENCER)
+                                              ? s_page_objs[PAGE_SEQUENCER]
+                                              : s_page_objs[PAGE_MAIN];
+                        if (owner)
+                            lv_obj_add_flag(owner, LV_OBJ_FLAG_HIDDEN);
                         if (s_page_objs[PAGE_SFX])
                             lv_obj_remove_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
                         lvgl_port_unlock();
@@ -1097,6 +1149,10 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER && mode != SYNTH_MODE_MUSIC_PLAYER) {
         music_player_mode_exit();
     }
+    if (s_current_mode == SYNTH_MODE_SEQUENCER && mode != SYNTH_MODE_SEQUENCER) {
+        seq_mode_exit();   /* stop clock, clear schedule */
+        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
+    }
 
     /* Close file explorer when leaving sampler mode */
     if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER && mode != SYNTH_MODE_BEAT_SAMPLER) {
@@ -1174,6 +1230,8 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         break;
     case SYNTH_MODE_SEQUENCER:
         synthesizer_app_show_page(PAGE_SEQUENCER);
+        piano_keyboard_set_bitmask_sender(NULL);  /* keys routed via kb_note_handler */
+        seq_mode_enter();
         break;
     case SYNTH_MODE_DJ_MIXER:
         synthesizer_app_show_page(PAGE_DJ_MIXER);
@@ -1399,6 +1457,14 @@ static void synth_octave_poll_task(void *pvParameters)
 
     for (;;) {
         s_oct_poll_count++;
+        /* Remote-test VU peak probe (5 s armed window) */
+        if (s_vu_probe_active) {
+            uint8_t v = sound_comm_get_vu_level();
+            if (v > s_vu_probe_max) s_vu_probe_max = v;
+            if (esp_timer_get_time() - s_vu_probe_start_us > 5000000) {
+                s_vu_probe_active = false;
+            }
+        }
         bool motor_alive = motor_comm_is_alive();
         bool app_init_complete = atomic_load_explicit(
             &s_app_init_complete, memory_order_acquire);
@@ -1619,6 +1685,7 @@ static void synth_octave_poll_task(void *pvParameters)
         else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) music_player_poll();
         else if (s_current_mode == SYNTH_MODE_CHORD) chord_mode_poll();
         else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_poll();
+        else if (s_current_mode == SYNTH_MODE_SEQUENCER) seq_poll();
 
         /* CONFIG_FREERTOS_HZ=100 → 1 tick = 10 ms. Must stay ≥1 tick:
          * a 0-tick delay returns immediately and busy-loops this task,
@@ -1654,6 +1721,8 @@ static void restore_motor_runtime_state(void)
         freeplay_restore_motor_state();
     } else if (s_current_mode == SYNTH_MODE_LOOPER) {
         motor_comm_set_looper_cascade(true);
+    } else if (s_current_mode == SYNTH_MODE_SEQUENCER) {
+        seq_mode_enter();   /* re-sync playhead + role + Board C clock */
     } else if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
         dj_mode_restore_motors();
     }
@@ -2029,6 +2098,8 @@ esp_err_t synthesizer_app_init(void) {
         break;
     case SYNTH_MODE_SEQUENCER:
         synthesizer_app_show_page(PAGE_SEQUENCER);
+        piano_keyboard_set_bitmask_sender(NULL);
+        seq_mode_enter();
         break;
     case SYNTH_MODE_DJ_MIXER:
         synthesizer_app_show_page(PAGE_DJ_MIXER);

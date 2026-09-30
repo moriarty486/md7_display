@@ -431,6 +431,23 @@ esp_err_t sound_comm_schedule_drum(uint8_t step, uint8_t pattern_len,
                                     uint8_t drum_note, uint8_t velocity,
                                     uint8_t tag);
 
+/** Schedule a Sequencer-page note/drum on Board C's AMY sequencer.
+ *  @param step        16th-note step within the pattern (0-15)
+ *  @param pattern_len pattern length in steps (period = len×12 ticks)
+ *  @param note        MIDI note (melodic) or GM drum note (target 0)
+ *  @param velocity    1-127
+ *  @param dur_steps   note length in steps; 0 = no note-off (drums)
+ *  @param target      0 = GM drums, 1 = current melodic synth,
+ *                     2 = WAV patch sampler (user slot playback)
+ *  @param tag         tag for the note-on event
+ *  @param tag_off     SEPARATE tag for the note-off event — AMY replaces
+ *                     all events of an existing tag, so reusing `tag`
+ *                     would erase the note-on (note never plays)   */
+esp_err_t sound_comm_seq_note(uint8_t step, uint8_t pattern_len,
+                               uint8_t note, uint8_t velocity,
+                               uint8_t dur_steps, uint8_t target,
+                               uint8_t tag, uint8_t tag_off);
+
 /** Play a one-shot drum note (immediate, not scheduled). */
 esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity);
 

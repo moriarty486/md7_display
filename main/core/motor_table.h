@@ -116,15 +116,24 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=5,        .snap_on_enter=false },
         }
     },
-    /* ── Sequencer (placeholder) ───────────────── */
+    /* ── Sequencer (Figma redesign — 1-bar core) ─ */
     [SYNTH_MODE_SEQUENCER] = {
         .mode_name = "Sequencer",
         .track_octave = false,
         .on_angles = NULL,
-        .on_notches = NULL,
+        .on_notches = seq_update_notches,
         .m = {
-            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
-            { .label="None", .role=MOTOR_ROLE_NONE, .detents=0, .snap_on_enter=false },
+            /* M0: role-dependent (C-HIGH cycles OCTAVE → SAMPLE → DRUM).
+             * Table default = OCTAVE (5 detents); the mode re-applies M0
+             * config for SAMPLE (102 detents) / DRUM (free spin) after
+             * the table lands (seq_poll's first iteration). */
+            { .label="Role",      .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=5,         .snap_on_enter=false },
+            /* M1: playhead — one detent per 16th step (16 steps/rev).
+             * Playing: Board A drives it from the beat pulses.
+             * Stopped: notches scrub the cursor. */
+            { .label="Playhead",  .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=16,        .snap_on_enter=false },
         }
     },
     /* ── DJ Mixer ──────────────────────────────── */
