@@ -92,6 +92,7 @@ LV_FONT_DECLARE(md7_boot);
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "SYNTH";
@@ -383,7 +384,12 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "sc7") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH"); seq_cycle_role(); }
             else if (strcmp(line, "sk") == 0) { ESP_LOGI(TAG, "SIM: SEQ key C4"); seq_key_event(60, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(60, 100, false); }
             else if (strcmp(line, "sh") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH key"); seq_key_event(72, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(72, 100, false); }
-            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? play=%d rec=%d step=%u cursor-role=%d bpm=%u pulse_age=%lldms", seq_is_playing(), seq_is_recording(), seq_get_step(), (int)seq_get_role(), seq_get_bpm(), seq_pulse_age_ms()); }
+            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? play=%d rec=%d step=%u/%u cursor-role=%d bpm=%u pulse_age=%lldms", seq_is_playing(), seq_is_recording(), seq_get_step(), seq_get_len(), (int)seq_get_role(), seq_get_bpm(), seq_pulse_age_ms()); }
+            else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop length"); seq_debug_cycle_len(); }
+            else if (line[0] == 'w' && line[1] >= '0' && line[1] <= '9') {
+                ESP_LOGI(TAG, "SIM: M1 notch -> %d", atoi(&line[1]));
+                seq_debug_notch((uint8_t)atoi(&line[1]));
+            }
             else if (strcmp(line, "pb") == 0) { ESP_LOGI(TAG, "SIM: log next 20 pulses"); seq_debug_log_pulses(20); }
             else if (strcmp(line, "ch") == 0) {
                 ESP_LOGI(TAG, "SIM: chord C4 E4 G4");
@@ -919,7 +925,7 @@ static void btn_gpio_poll(void) {
             }
         } else if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
-        else if (m == SYNTH_MODE_SEQUENCER)    seq_cycle_role();   /* AUX1 = M0 role */
+        else if (m == SYNTH_MODE_SEQUENCER)    seq_aux1_press();   /* tap=role, hold=len */
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
         else if (m == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_handle_aux1();

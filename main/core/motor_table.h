@@ -129,11 +129,12 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
              * the table lands (seq_poll's first iteration). */
             { .label="Role",      .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=5,         .snap_on_enter=false },
-            /* M1: playhead — one detent per 16th step (16 steps/rev).
-             * Playing: Board A drives it from the beat pulses.
-             * Stopped: notches scrub the cursor. */
+            /* M1: timeline — 64 detents/rev, 1 click = 1 step (one full
+             * turn = the whole 64-step / 4-bar timeline).  Playing: Board A
+             * drives it from the beat pulses.  Stopped: notches scrub the
+             * cursor; winding past the loop end extends the pattern. */
             { .label="Playhead",  .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=16,        .snap_on_enter=false },
+              .detents=64,        .snap_on_enter=false },
         }
     },
     /* ── DJ Mixer ──────────────────────────────── */

@@ -45,22 +45,27 @@ static const char *s_note_names[12] = {
     "C","C#","D","D#","E","F","F#","G","G#","A","A#","B"
 };
 
-/* ── Pattern (volatile: rebuilt from the poll/kb tasks, read by RX) ── */
+/* ── Pattern (volatile: rebuilt from the poll/kb tasks, read by RX) ──
+ * The loop can be 16/32/48/64 steps (1–4 bars of 16ths).  s_len is the
+ * ACTIVE length; arrays are sized for the 64-step maximum and data beyond
+ * the current length is KEPT (it returns when the loop grows again). */
 #define SEQ_NOTE_SLOTS     13         /* all playable keys can stack per step */
 #define SEQ_TICKS_PER_STEP 12         /* PPQ 48 → 16th note = 12 ticks      */
-#define SEQ_MAX_DUR_TICKS  (SEQ_STEPS * SEQ_TICKS_PER_STEP)   /* one bar    */
-static uint8_t s_note_midi[SEQ_STEPS][SEQ_NOTE_SLOTS];  /* 0 = empty */
-static uint8_t s_note_tick[SEQ_STEPS][SEQ_NOTE_SLOTS];  /* on-offset in ticks, 0..11 */
-static uint8_t s_note_dur [SEQ_STEPS][SEQ_NOTE_SLOTS];  /* held duration in ticks     */
-static uint8_t s_drum_bits[SEQ_STEPS];                  /* bits 0..6 */
+#define SEQ_STEPS_MAX      64         /* 4 bars of 16 sixteenths            */
+#define SEQ_MAX_DUR_TICKS  (SEQ_STEPS_MAX * SEQ_TICKS_PER_STEP)  /* whole loop */
+static uint8_t  s_note_midi[SEQ_STEPS_MAX][SEQ_NOTE_SLOTS];  /* 0 = empty */
+static uint8_t  s_note_tick[SEQ_STEPS_MAX][SEQ_NOTE_SLOTS];  /* on-offset ticks 0..11 */
+static uint16_t s_note_dur [SEQ_STEPS_MAX][SEQ_NOTE_SLOTS];  /* held duration in ticks */
+static uint8_t  s_drum_bits[SEQ_STEPS_MAX];                  /* bits 0..6 */
 
 /* ── Transport ── */
 static volatile bool s_playing;       /* rolling; written & read across tasks */
 static volatile bool s_play_pending;  /* armed — waiting for the on-grid pulse */
 static bool    s_rec;             /* recording (overdub) */
 static bool    s_rec_armed;       /* REC on + stopped: wait for first note */
-static uint8_t s_step;            /* playhead 0..15 */
+static uint8_t s_step;            /* playhead 0..s_len-1 */
 static uint8_t s_cursor;          /* stopped position / start anchor */
+static uint8_t s_len = SEQ_STEPS; /* active loop length: 16..64 steps    */
 static uint16_t s_bpm = 120;
 
 /* ── M0 role state ── */
@@ -97,6 +102,8 @@ static volatile int s_pend_count;
 static portMUX_TYPE s_pend_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* ── AUX tap/hold tracking ── */
+static bool    s_aux1_wait, s_aux1_hold_fired;
+static int64_t s_aux1_press_us;
 static bool    s_aux2_wait, s_aux2_hold_fired;
 static int64_t s_aux2_press_us;
 static bool    s_aux3_wait, s_aux3_hold_fired;
@@ -112,6 +119,7 @@ static uint8_t s_resync_attempts;
 static volatile uint8_t s_pulse_log_left;   /* >0: log each pulse (sim) */
 
 /* Global button state owned by synthesizer_app.c */
+extern bool s_btn_aux1_pressed;
 extern bool s_btn_aux2_pressed;
 extern bool s_btn_aux3_pressed;
 
@@ -127,6 +135,27 @@ static void clear_key_tracking(void)
         s_key_slot[i]  = -1;
         s_key_off_t[i] = 0;
     }
+}
+
+/* M1 (playhead) angle for a step — one full turn = the whole 64-step
+ * maximum timeline, so one click always advances exactly one step. */
+static uint16_t seq_step_angle(uint8_t step)
+{
+    return (uint16_t)((uint32_t)step * 36000u / SEQ_STEPS_MAX);
+}
+
+/* M1 drive-gate: whenever the firmware itself moves the disc (playhead
+ * display, pattern clear, cursor clamp), Board B reports the disc's
+ * PHYSICAL position along the way — those frames must not be mistaken
+ * for a user turn (the disc can travel past far-away notches en route).
+ * Frames are ignored for a settle window after our last drive command. */
+#define SEQ_M1_SETTLE_US 600000
+static int64_t s_m1_drive_us = 0;
+
+static void m1_drive_to(uint8_t step)
+{
+    s_m1_drive_us = esp_timer_get_time();
+    motor_comm_set_angle(1, seq_step_angle(step));
 }
 
 /* ── Live step playback ────────────────────────────────
@@ -148,7 +177,7 @@ static void clear_key_tracking(void)
  * periodic timer, so notes reproduce exactly where the performer
  * pressed/released them (tick resolution) instead of snapping to step
  * boundaries.  A release can land anywhere, including across the bar. */
-#define SEQ_MICRO_MAX 256
+#define SEQ_MICRO_MAX 512
 
 typedef struct {
     int64_t target_us;
@@ -261,7 +290,7 @@ static void micro_init_once(void)
 
 static void fire_step_sounds(uint8_t step)
 {
-    if (step >= SEQ_STEPS) return;
+    if (step >= s_len) return;
 
     /* 1) Drum layer — live one-shots (step-quantized) */
     uint8_t bits = s_drum_bits[step];
@@ -278,7 +307,7 @@ static void fire_step_sounds(uint8_t step)
         if (!s_note_midi[step][n]) continue;
         uint8_t midi = s_note_midi[step][n];
         uint8_t off  = s_note_tick[step][n];
-        uint8_t dur  = s_note_dur [step][n];
+        uint16_t dur = s_note_dur [step][n];
         if (off > SEQ_TICKS_PER_STEP - 1) off = SEQ_TICKS_PER_STEP - 1;
         if (dur == 0) dur = 1;
 
@@ -363,8 +392,8 @@ void seq_mode_enter(void)
     micro_init_once();
     micro_clear();
 
-    /* M1 playhead onto the cursor detent (16 × 2250 cdeg = full turn) */
-    motor_comm_set_angle(1, (uint16_t)(s_cursor * 2250));
+    /* M1 playhead onto the cursor position (1 click = 1 step) */
+    m1_drive_to(s_cursor);
     apply_role();
     /* Leave the resync flag DOWN: set_mode() applies the mode's motor
      * table right after this call, which would override the role's M0
@@ -372,10 +401,10 @@ void seq_mode_enter(void)
     s_role_applied = false;
 
     /* Board C is the master clock: restore the drum kit, sync tempo +
-     * 16-step pattern length, and run so beat pulses drive the playhead. */
+     * pattern length, and run so beat pulses drive the playhead. */
     sound_comm_drums_on();
     sound_comm_set_bpm(s_bpm);
-    sound_comm_set_pattern_len(SEQ_STEPS);
+    sound_comm_set_pattern_len(s_len);
     sound_comm_sequencer_run(true);
     sound_comm_sequencer_clear();   /* nothing scheduled until PLAY */
 
@@ -406,6 +435,34 @@ void seq_mode_exit(void)
  *  M0 / M1 notches
  * ═══════════════════════════════════════════════ */
 
+/* M1 timeline scrub: notch = absolute step 0..63 (one full turn = the
+ * 64-step maximum timeline — 1 click = 1 step).  Winding past the
+ * current pattern end EXTENDS the loop to the next 16-step boundary
+ * (16→32→48→64); AUX1-hold shrinks it again. */
+static void seq_m1_scrub(uint8_t notch)
+{
+    if (s_playing || s_play_pending) return;
+    /* Ignore position reports caused by our own drive (playhead echo,
+     * clear/clamp travels) — only genuine user turns scrub the cursor. */
+    if ((esp_timer_get_time() - s_m1_drive_us) < SEQ_M1_SETTLE_US) return;
+    uint8_t cur = (notch >= SEQ_STEPS_MAX) ? (SEQ_STEPS_MAX - 1) : notch;
+    if (cur >= s_len) {
+        uint8_t nl = (uint8_t)(((cur / SEQ_STEPS) + 1) * SEQ_STEPS);
+        if (nl > SEQ_STEPS_MAX) nl = SEQ_STEPS_MAX;
+        if (nl != s_len) {
+            s_len = nl;
+            sound_comm_set_pattern_len(s_len);
+            ESP_LOGI(TAG, "Pattern length -> %u steps (wound M1)",
+                     (unsigned)s_len);
+        }
+    }
+    if (cur != s_cursor) {
+        s_cursor = cur;
+        s_step   = cur;
+        seq_page_request_refresh();
+    }
+}
+
 void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
     /* ── M0 by role ── */
@@ -428,15 +485,8 @@ void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch)
     }
     /* SEQ_ROLE_DRUM: M0 free-spins, nothing to do */
 
-    /* ── M1 = playhead ── */
-    if (!s_playing && !s_play_pending) {
-        uint8_t cur = (uint8_t)(m1_notch % SEQ_STEPS);
-        if (cur != s_cursor) {
-            s_cursor = cur;
-            s_step   = cur;
-            seq_page_request_refresh();
-        }
-    }
+    /* ── M1 = timeline scrub / loop extension ── */
+    seq_m1_scrub(m1_notch);
 }
 
 /* ═══════════════════════════════════════════════
@@ -451,8 +501,8 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
     /* Board C may have rebooted: its pattern length is back to the default
      * (8), which shortens the pulse cycle and desyncs the step map.  Re-push
      * our grid config from the pulse itself (fast TX path — RX-task safe). */
-    if (total_steps != SEQ_STEPS) {
-        sound_comm_set_pattern_len(SEQ_STEPS);
+    if (total_steps != s_len) {
+        sound_comm_set_pattern_len(s_len);
         sound_comm_set_bpm(s_bpm);
     }
 
@@ -471,7 +521,7 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
          * specific anchor step.  Notes captured while waiting were staged
          * on the cursor step; relocate them to the take's actual first
          * step so the opening figure keeps its timing. */
-        uint8_t start = (uint8_t)(step % SEQ_STEPS);
+        uint8_t start = (uint8_t)(step % s_len);
 
         portENTER_CRITICAL(&s_pend_mux);
         if (start != s_cursor) {
@@ -513,7 +563,7 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
         s_step         = start;
         portEXIT_CRITICAL(&s_pend_mux);
 
-        motor_comm_set_angle(1, (uint16_t)(s_step * 2250));
+        m1_drive_to(s_step);
         fire_step_sounds(s_step);     /* play the first step at once */
         ESP_LOGI(TAG, "PLAY @ step %u (next beat)", step);
         seq_page_request_refresh();
@@ -522,8 +572,8 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
 
     if (!s_playing) return;
 
-    s_step = (uint8_t)(step % SEQ_STEPS);
-    motor_comm_set_angle(1, (uint16_t)(s_step * 2250));
+    s_step = (uint8_t)(step % s_len);
+    m1_drive_to(s_step);
     fire_step_sounds(s_step);             /* immediate — no poll wait */
     seq_page_request_refresh();
 }
@@ -674,6 +724,13 @@ void seq_cycle_role(void)
  *  AUX handling (press edges from synthesizer_app)
  * ═══════════════════════════════════════════════ */
 
+void seq_aux1_press(void)
+{
+    s_aux1_wait       = true;
+    s_aux1_hold_fired = false;
+    s_aux1_press_us   = esp_timer_get_time();
+}
+
 void seq_aux2_press(void)
 {
     s_aux2_wait       = true;
@@ -693,6 +750,25 @@ void seq_aux3_press(void)
 void seq_request_motor_resync(void)
 {
     s_role_applied = false;
+}
+
+/* AUX1 hold (>=600 ms) = cycle the loop length: 16 → 32 → 48 → 64 → 16.
+ * Data beyond the active length is KEPT — shrinking only silences it. */
+static void aux1_hold(void)
+{
+    uint8_t nl = (uint8_t)(s_len + SEQ_STEPS);
+    if (nl > SEQ_STEPS_MAX) nl = SEQ_STEPS;
+    s_len = nl;
+    if (s_cursor >= s_len) {
+        s_cursor = 0;
+        if (!s_playing && !s_play_pending) {
+            s_step = 0;
+            m1_drive_to(s_cursor);      /* disc follows the clamp */
+        }
+    }
+    sound_comm_set_pattern_len(s_len);
+    ESP_LOGI(TAG, "Pattern length -> %u steps (AUX1 hold)", (unsigned)s_len);
+    seq_page_request_refresh();
 }
 
 /* AUX2 tap = play / stop */
@@ -778,7 +854,7 @@ static void clear_song(void)
     sound_comm_sequencer_clear();      /* wipe any schedule (AMY S4096 reset) */
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
     sound_comm_drums_off();
-    motor_comm_set_angle(1, 0);
+    m1_drive_to(0);                    /* park the playhead disc at step 0 */
     ESP_LOGI(TAG, "Song cleared");
     seq_page_request_refresh();
 }
@@ -803,7 +879,7 @@ void seq_poll(void)
                      (unsigned)s_resync_attempts);
             sound_comm_drums_on();
             sound_comm_set_bpm(s_bpm);
-            sound_comm_set_pattern_len(SEQ_STEPS);
+            sound_comm_set_pattern_len(s_len);
             sound_comm_sequencer_run(true);
             sound_comm_sequencer_clear();
             if (s_play_pending && s_resync_attempts >= 3) {
@@ -846,6 +922,17 @@ void seq_poll(void)
         } else if ((now - s_arm_sent_us) > 3000000) {
             s_arm_waiting_ack = false;
             ESP_LOGW(TAG, "Sample arm timeout (slot %u)", (unsigned)s_sample_slot);
+        }
+    }
+
+    /* ── AUX1: tap = role cycle, hold (>=600 ms) = loop length ── */
+    if (s_aux1_wait) {
+        if (!s_btn_aux1_pressed) {
+            if (!s_aux1_hold_fired) seq_cycle_role();
+            s_aux1_wait = false;
+        } else if (!s_aux1_hold_fired && (now - s_aux1_press_us) >= 600000) {
+            s_aux1_hold_fired = true;
+            aux1_hold();
         }
     }
 
@@ -901,6 +988,23 @@ void seq_debug_log_micro(uint8_t count)
 {
     s_micro_log_left = count;
 }
+
+void seq_debug_notch(uint8_t m1_notch)
+{
+    /* Faithful sim of a real turn: the physical disc moves too, so
+     * Board B's position reports agree with the scrubbed cursor (a sim
+     * that only moves the cursor gets bounced back by B's next report). */
+    uint8_t cur = (m1_notch >= SEQ_STEPS_MAX) ? (SEQ_STEPS_MAX - 1) : m1_notch;
+    seq_m1_scrub(cur);
+    m1_drive_to(cur);
+}
+
+void seq_debug_cycle_len(void)
+{
+    aux1_hold();
+}
+
+uint8_t    seq_get_len(void)      { return s_len; }
 uint16_t   seq_get_bpm(void)      { return s_bpm; }
 seq_role_t seq_get_role(void)     { return s_role; }
 int16_t    seq_get_octave(void)   { return s_octave; }
@@ -913,7 +1017,7 @@ uint8_t seq_get_step(void)
 
 bool seq_step_has_note(uint8_t step)
 {
-    if (step >= SEQ_STEPS) return false;
+    if (step >= s_len) return false;
     for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
         if (s_note_midi[step][n]) return true;
     }
@@ -922,12 +1026,12 @@ bool seq_step_has_note(uint8_t step)
 
 bool seq_step_has_drum(uint8_t step)
 {
-    return (step < SEQ_STEPS) && (s_drum_bits[step] != 0);
+    return (step < s_len) && (s_drum_bits[step] != 0);
 }
 
 uint8_t seq_step_activity(uint8_t step)
 {
-    if (step >= SEQ_STEPS) return 0;
+    if (step >= s_len) return 0;
     int cnt = 0;
     for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
         if (s_note_midi[step][n]) cnt++;
@@ -976,7 +1080,7 @@ void seq_format_step_info(char *buf, size_t n)
 void seq_debug_dump_pattern(void)
 {
     bool any = false;
-    for (int st = 0; st < SEQ_STEPS; st++) {
+    for (int st = 0; st < s_len; st++) {
         if (!seq_step_has_note((uint8_t)st) &&
             !seq_step_has_drum((uint8_t)st)) continue;
         any = true;

@@ -202,7 +202,7 @@ void sequencer_mode_page_create(lv_obj_t *parent)
     s_role_lbl  = make_chip_label(s_role_chip, 5);
 
     s_bar_lbl = lv_label_create(parent);
-    lv_label_set_text(s_bar_lbl, "BAR 1 BEAT 1 STEP 1");
+    lv_label_set_text(s_bar_lbl, "STEP 1/16");
     lv_obj_set_style_text_color(s_bar_lbl, lv_color_hex(C_WHITE), 0);
     lv_obj_set_style_text_font(s_bar_lbl, &lv_font_montserrat_12, 0);
     lv_obj_set_pos(s_bar_lbl, 239, 4);
@@ -282,7 +282,7 @@ void sequencer_mode_page_create(lv_obj_t *parent)
     /* ── Legend ── */
     lv_obj_t *hint = lv_label_create(parent);
     lv_label_set_text(hint,
-        "AUX1=ROLE AUX2=PLAY/STOP AUX3=REC/STOP HOLD=BPM/CLR");
+        "AUX1=ROLE/LEN AUX2=PLAY/BPM AUX3=REC/STOP/CLR");
     lv_obj_set_style_text_color(hint, lv_color_hex(C_GRAY), 0);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
@@ -299,6 +299,8 @@ void sequencer_mode_page_create(lv_obj_t *parent)
 void seq_page_refresh_locked(void)
 {
     uint8_t step    = seq_get_step();
+    uint8_t len     = seq_get_len();
+    uint8_t page    = (uint8_t)((step / 16) * 16);   /* 16-step grid page */
     bool    playing = seq_is_playing();
     bool    rec     = seq_is_recording();
     bool    rec_arm = seq_is_rec_armed();
@@ -341,19 +343,20 @@ void seq_page_refresh_locked(void)
         lv_obj_set_style_text_color(s_role_lbl, lv_color_hex(rcol), 0);
     }
 
-    /* ── BAR / BEAT / STEP + BPM ── */
+    /* ── STEP position (single timeline: no bar/beat split) + BPM ── */
     char bar_buf[28];
-    snprintf(bar_buf, sizeof(bar_buf), "BAR 1 BEAT %u STEP %u",
-             (unsigned)(step / 4 + 1), (unsigned)(step % 4 + 1));
+    snprintf(bar_buf, sizeof(bar_buf), "STEP %u/%u",
+             (unsigned)(step + 1), (unsigned)len);
     label_set(s_bar_lbl, s_t_bar, sizeof(s_t_bar), bar_buf);
 
     char bpm_buf[12];
     snprintf(bpm_buf, sizeof(bpm_buf), "%u BPM", (unsigned)bpm);
     label_set(s_bpm_lbl, s_t_bpm, sizeof(s_t_bpm), bpm_buf);
 
-    /* ── Step map + grid cells ── */
+    /* ── Step map + grid cells (the visible 16-step page) ── */
     for (int i = 0; i < 16; i++) {
-        uint8_t act = seq_step_activity((uint8_t)i);
+        uint8_t s   = (uint8_t)(page + i);
+        uint8_t act = seq_step_activity(s);
         uint32_t mcol = (act == 3) ? C_MAP_L3 :
                         (act == 2) ? C_MAP_L2 :
                         (act == 1) ? C_MAP_L1 : C_MAP_EMPTY;
@@ -363,14 +366,14 @@ void seq_page_refresh_locked(void)
             lv_obj_invalidate(s_map_sq[i]);
         }
 
-        uint32_t ncol = seq_step_has_note((uint8_t)i) ? C_TEAL : C_CELL_EMPTY;
+        uint32_t ncol = seq_step_has_note(s) ? C_TEAL : C_CELL_EMPTY;
         if (s_c_note[i] != ncol) {
             s_c_note[i] = ncol;
             lv_style_set_bg_color(&s_note_styles[i], lv_color_hex(ncol));
             lv_obj_invalidate(s_note_cell[i]);
         }
 
-        uint32_t dcol = seq_step_has_drum((uint8_t)i) ? C_AMBER : C_CELL_EMPTY;
+        uint32_t dcol = seq_step_has_drum(s) ? C_AMBER : C_CELL_EMPTY;
         if (s_c_drum[i] != dcol) {
             s_c_drum[i] = dcol;
             lv_style_set_bg_color(&s_drum_styles[i], lv_color_hex(dcol));
@@ -378,18 +381,22 @@ void seq_page_refresh_locked(void)
         }
     }
 
-    /* ── Playhead border (white while rolling, ice while stopped) ── */
+    /* ── Playhead border (white while rolling, ice while stopped) ──
+     * The grid always shows the page the playhead/cursor is in; the
+     * marker cell is step %% 16. ── */
     uint32_t mkc = playing ? 0xFFFFFF : C_ICE;
+    int cell_now  = (int)(step % 16);
+    int cell_prev = (s_prev_marker >= 0) ? (s_prev_marker % 16) : -1;
     if (s_prev_marker != (int)step || s_prev_marker_col != mkc) {
-        if (s_prev_marker >= 0 && s_prev_marker < 16) {
-            cell_set_border(s_note_cell[s_prev_marker], C_CELL_BORDER, 1);
-            cell_set_border(s_drum_cell[s_prev_marker], C_CELL_BORDER, 1);
-            lv_obj_set_style_border_color(s_map_sq[s_prev_marker],
+        if (cell_prev >= 0) {
+            cell_set_border(s_note_cell[cell_prev], C_CELL_BORDER, 1);
+            cell_set_border(s_drum_cell[cell_prev], C_CELL_BORDER, 1);
+            lv_obj_set_style_border_color(s_map_sq[cell_prev],
                                           lv_color_hex(C_MAP_BORDER), 0);
         }
-        cell_set_border(s_note_cell[step], mkc, 2);
-        cell_set_border(s_drum_cell[step], mkc, 2);
-        lv_obj_set_style_border_color(s_map_sq[step], lv_color_hex(C_ICE), 0);
+        cell_set_border(s_note_cell[cell_now], mkc, 2);
+        cell_set_border(s_drum_cell[cell_now], mkc, 2);
+        lv_obj_set_style_border_color(s_map_sq[cell_now], lv_color_hex(C_ICE), 0);
         s_prev_marker     = (int)step;
         s_prev_marker_col = mkc;
     }
@@ -403,6 +410,8 @@ void seq_page_refresh_locked(void)
     seq_format_step_info(info, sizeof(info));
     label_set(s_foot_info, s_t_info, sizeof(s_t_info), info);
 
-    label_set(s_foot_len, s_t_len, sizeof(s_t_len), "LEN 1 BAR");
+    char len_buf[16];
+    snprintf(len_buf, sizeof(len_buf), "%u STEPS", (unsigned)len);
+    label_set(s_foot_len, s_t_len, sizeof(s_t_len), len_buf);
 }
 

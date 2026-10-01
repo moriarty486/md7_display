@@ -51,6 +51,7 @@ void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 void seq_on_beat_pulse(uint8_t step, uint8_t total_steps);
 void seq_key_event(uint8_t note, uint8_t velocity, bool on);
 void seq_cycle_role(void);        /* AUX1 tap = switch M0 role */
+void seq_aux1_press(void);        /* AUX1 press edge (tap=role, hold=loop length) */
 void seq_aux2_press(void);        /* AUX2 press edge (tap=play/stop, hold=BPM) */
 void seq_aux3_press(void);        /* AUX3 press edge */
 void seq_poll(void);              /* called from the app poll task (10 ms) */
@@ -65,6 +66,7 @@ seq_role_t seq_get_role(void);
 int16_t    seq_get_octave(void);
 uint16_t   seq_get_sample_slot(void);
 uint8_t    seq_get_step(void);        /* playhead (playing) or cursor (stopped) */
+uint8_t    seq_get_len(void);         /* active loop length 16..64 steps */
 bool       seq_step_has_note(uint8_t step);
 bool       seq_step_has_drum(uint8_t step);
 uint8_t    seq_step_activity(uint8_t step);   /* 0..3 busy level for the step map */
@@ -74,6 +76,8 @@ int64_t    seq_pulse_age_ms(void);            /* ms since last Board C beat puls
 void       seq_debug_log_pulses(uint8_t count);
 void       seq_debug_log_micro(uint8_t count);    /* log fired micro events   */
 void       seq_debug_dump_pattern(void);      /* log every non-empty step */
+void       seq_debug_notch(uint8_t m1_notch); /* simulate M1 timeline wind      */
+void       seq_debug_cycle_len(void);         /* simulate AUX1 hold (length)    */
 
 #ifdef __cplusplus
 }
