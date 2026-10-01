@@ -182,32 +182,36 @@ void sequencer_mode_page_create(lv_obj_t *parent)
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_bg_color(parent, lv_color_hex(C_BG), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
+    /* The page root inherits theme padding unless cleared — without this
+     * the whole layout rendered ~14 px right/down: the bottom legend fell
+     * off-screen and the right-edge labels were clipped. */
+    lv_obj_set_style_pad_all(parent, 0, 0);
 
     /* ── Header ── */
     lv_obj_t *title = lv_label_create(parent);
     lv_label_set_text(title, "SEQUENCER");
     lv_obj_set_style_text_color(title, lv_color_hex(C_TITLE), 0);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(title, 5, 3);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_12, 0);
+    lv_obj_set_pos(title, 5, 4);
 
-    s_play_chip = make_chip(parent, 81, 66);
+    s_play_chip = make_chip(parent, 84, 66);
     lv_obj_set_style_border_color(s_play_chip, lv_color_hex(C_PLAY), 0);
     s_play_lbl  = make_chip_label(s_play_chip, 12);
 
-    s_role_chip = make_chip(parent, 153, 80);
+    s_role_chip = make_chip(parent, 156, 80);
     s_role_lbl  = make_chip_label(s_role_chip, 5);
 
     s_bar_lbl = lv_label_create(parent);
     lv_label_set_text(s_bar_lbl, "BAR 1 BEAT 1 STEP 1");
     lv_obj_set_style_text_color(s_bar_lbl, lv_color_hex(C_WHITE), 0);
     lv_obj_set_style_text_font(s_bar_lbl, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(s_bar_lbl, 236, 4);
+    lv_obj_set_pos(s_bar_lbl, 239, 4);
 
     s_bpm_lbl = lv_label_create(parent);
     lv_label_set_text(s_bpm_lbl, "120 BPM");
     lv_obj_set_style_text_color(s_bpm_lbl, lv_color_hex(C_GRAY), 0);
     lv_obj_set_style_text_font(s_bpm_lbl, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(s_bpm_lbl, 368, 5);
+    lv_obj_set_pos(s_bpm_lbl, 362, 5);
 
     /* ── Step map (16 squares, brightness = activity) ── */
     for (int i = 0; i < 16; i++) {
@@ -278,7 +282,7 @@ void sequencer_mode_page_create(lv_obj_t *parent)
     /* ── Legend ── */
     lv_obj_t *hint = lv_label_create(parent);
     lv_label_set_text(hint,
-        "C-HIGH=ROLE  AUX1=PLAY/STOP  AUX3=REC  HOLD= BPM/CLEAR");
+        "AUX1=ROLE AUX2=PLAY/STOP AUX3=REC/STOP HOLD=BPM/CLR");
     lv_obj_set_style_text_color(hint, lv_color_hex(C_GRAY), 0);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
@@ -297,10 +301,11 @@ void seq_page_refresh_locked(void)
     uint8_t step    = seq_get_step();
     bool    playing = seq_is_playing();
     bool    rec     = seq_is_recording();
+    bool    rec_arm = seq_is_rec_armed();
     uint16_t bpm    = seq_get_bpm();
 
-    /* ── Transport chip (REC takes over while recording) ── */
-    const char *ptxt = rec ? "REC" : (playing ? "PLAY" : "STOP");
+    /* ── Transport chip (REC / REC-arm take over while recording) ── */
+    const char *ptxt = rec_arm ? "ARMED" : (rec ? "REC" : (playing ? "PLAY" : "STOP"));
     uint32_t pcol = rec ? C_RED : (playing ? C_PLAY : C_GRAY);
     label_set(s_play_lbl, s_t_play, sizeof(s_t_play), ptxt);
     if (s_c_play_border != pcol) {

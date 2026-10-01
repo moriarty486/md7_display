@@ -84,6 +84,7 @@ LV_FONT_DECLARE(md7_boot);
 
 /* Espressif LVGL port (handles lv_tick + lv_timer_handler task) */
 #include "esp_lvgl_port.h"
+#include "esp_memory_utils.h"
 
 /* WS2812 LED strip */
 #include "led_strip.h"
@@ -161,13 +162,15 @@ static uint32_t s_nav_m0_restore_last_send_ms = 0;
 static bool     s_nav_m1_snap_pending  = false;
 static uint32_t s_nav_m1_snap_start_ms = 0;
 
-/* Modes with a dedicated volume knob (Sequencer & Settings excluded) */
+/* Modes with a dedicated volume knob (Settings excluded — it has its own
+ * menu; Sequencer included so FN-nav shows and edits its volume) */
 static bool mode_has_volume(synth_mode_t m)
 {
     return m == SYNTH_MODE_FREE_PLAY ||
            m == SYNTH_MODE_CHORD ||
            m == SYNTH_MODE_LOOPER ||
            m == SYNTH_MODE_BEAT_SAMPLER ||
+           m == SYNTH_MODE_SEQUENCER ||
            m == SYNTH_MODE_DJ_MIXER ||
            m == SYNTH_MODE_MUSIC_PLAYER;
 }
@@ -276,11 +279,11 @@ static void uart_test_run(void);
 /* ── Screen capture (debug hook, kept permanently) ───────────────
  * Send "cap" + Enter on the console — the USB port the Mac talks to
  * (USB-Serial-JTAG, registered by the secondary console as
- * /dev/secondary) — and the current page is dumped as two 71-row BMP
- * strips (hex between <<<BMP_START>>>/<<<BMP_END>>>).  Host helper:
- * scripts/capture_now.py.  The dump runs in LVGL context from a poll
- * timer because the active draw buffer only ever holds the last
- * flushed 71-row chunk. */
+ * /dev/secondary) — and the current page is dumped as BMP strips of up
+ * to DRAW_BUF_LINES rows (hex between <<<BMP_START>>>/<<<BMP_END>>>).
+ * Host helper: scripts/capture_now.py (stacks the strips in order).
+ * The dump runs in LVGL context from a poll timer because the active
+ * draw buffer only ever holds the last flushed chunk. */
 static volatile bool s_capture_req = false;
 
 static void screen_capture_dump(void)
@@ -291,25 +294,27 @@ static void screen_capture_dump(void)
      * captured chunk (draw-buffer header follows the last render). */
     if (!lvgl_port_lock(0)) return;
     lv_obj_t *scr = lv_screen_active();
-    lv_area_t top = { 0, 0, LCD_H_RES - 1, DRAW_BUF_LINES - 1 };
-    lv_area_t bot = { 0, DRAW_BUF_LINES, LCD_H_RES - 1, LCD_V_RES - 1 };
 
     /* Settle: two full refreshes so any pending dirty areas are flushed
-     * BEFORE the strips are flopped through the single draw buffer. */
+     * BEFORE the chunks are flopped through the single draw buffer. */
     lv_obj_invalidate(scr);
     lv_refr_now(NULL);
     lv_obj_invalidate(scr);
     lv_refr_now(NULL);
-    lv_obj_invalidate_area(scr, &top);            /* top strip -> buffer */
-    lv_refr_now(NULL);
-    screen_capture();
-    /* Re-settle before the second strip: a full render consumes any
-     * stray invalidations so the bottom strip is rendered alone. */
-    lv_obj_invalidate(scr);
-    lv_refr_now(NULL);
-    lv_obj_invalidate_area(scr, &bot);            /* bottom -> buffer    */
-    lv_refr_now(NULL);
-    screen_capture();
+
+    /* Dump chunk-by-chunk: each invalidation area is at most
+     * DRAW_BUF_LINES tall, so after the refresh the active draw buffer
+     * holds exactly that strip.  The host stacks the strips in order. */
+    for (int y = 0; y < LCD_V_RES; y += DRAW_BUF_LINES) {
+        int y2 = y + DRAW_BUF_LINES - 1;
+        if (y2 > LCD_V_RES - 1) y2 = LCD_V_RES - 1;
+        lv_area_t area = { 0, y, LCD_H_RES - 1, y2 };
+        lv_obj_invalidate(scr);
+        lv_refr_now(NULL);               /* consume stray invalidations */
+        lv_obj_invalidate_area(scr, &area);
+        lv_refr_now(NULL);               /* strip -> draw buffer        */
+        screen_capture();
+    }
     lvgl_port_unlock();
 }
 
@@ -372,11 +377,38 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
             /* Sequencer remote-test commands (same paths as the buttons) */
             else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
-            else if (strcmp(line, "sa1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1 tap"); seq_aux1_press(); }
+            else if (strcmp(line, "sa1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1 role"); seq_cycle_role(); }
+            else if (strcmp(line, "sa2") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX2 tap"); seq_aux2_press(); }
             else if (strcmp(line, "sa3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3 tap"); seq_aux3_press(); }
             else if (strcmp(line, "sc7") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH"); seq_cycle_role(); }
             else if (strcmp(line, "sk") == 0) { ESP_LOGI(TAG, "SIM: SEQ key C4"); seq_key_event(60, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(60, 100, false); }
-            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? play=%d rec=%d step=%u cursor-role=%d bpm=%u", seq_is_playing(), seq_is_recording(), seq_get_step(), (int)seq_get_role(), seq_get_bpm()); }
+            else if (strcmp(line, "sh") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH key"); seq_key_event(72, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(72, 100, false); }
+            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? play=%d rec=%d step=%u cursor-role=%d bpm=%u pulse_age=%lldms", seq_is_playing(), seq_is_recording(), seq_get_step(), (int)seq_get_role(), seq_get_bpm(), seq_pulse_age_ms()); }
+            else if (strcmp(line, "pb") == 0) { ESP_LOGI(TAG, "SIM: log next 20 pulses"); seq_debug_log_pulses(20); }
+            else if (strcmp(line, "ch") == 0) {
+                ESP_LOGI(TAG, "SIM: chord C4 E4 G4");
+                seq_key_event(60, 100, true);
+                seq_key_event(64, 100, true);
+                seq_key_event(67, 100, true);
+                vTaskDelay(pdMS_TO_TICKS(400));
+                seq_key_event(60, 100, false);
+                seq_key_event(64, 100, false);
+                seq_key_event(67, 100, false);
+            }
+            else if (strcmp(line, "fq") == 0) {
+                ESP_LOGI(TAG, "SIM: fast sequence C4 E4 G4 C5");
+                seq_key_event(60, 100, true); vTaskDelay(pdMS_TO_TICKS(25)); seq_key_event(60, 100, false);
+                seq_key_event(64, 100, true); vTaskDelay(pdMS_TO_TICKS(25)); seq_key_event(64, 100, false);
+                seq_key_event(67, 100, true); vTaskDelay(pdMS_TO_TICKS(25)); seq_key_event(67, 100, false);
+                seq_key_event(72, 100, true); vTaskDelay(pdMS_TO_TICKS(25)); seq_key_event(72, 100, false);
+            }
+            else if (strcmp(line, "ml") == 0) { ESP_LOGI(TAG, "SIM: log 40 micro events"); seq_debug_log_micro(40); }
+            else if (strcmp(line, "sp?") == 0) { ESP_LOGI(TAG, "SIM: pattern dump"); seq_debug_dump_pattern(); }
+            else if (strcmp(line, "mi?") == 0) { ESP_LOGI(TAG, "SIM: mic status request"); sound_comm_mic_cmd(2); }
+            else if (strcmp(line, "mv0") == 0)   { ESP_LOGI(TAG, "SIM: mic vol -> 0");   synthesizer_app_set_mic_vol(0); }
+            else if (strcmp(line, "mv25") == 0)  { ESP_LOGI(TAG, "SIM: mic vol -> 25");  synthesizer_app_set_mic_vol(25); }
+            else if (strcmp(line, "mv50") == 0)  { ESP_LOGI(TAG, "SIM: mic vol -> 50");  synthesizer_app_set_mic_vol(50); }
+            else if (strcmp(line, "mv100") == 0) { ESP_LOGI(TAG, "SIM: mic vol -> 100"); synthesizer_app_set_mic_vol(100); }
             else if (strcmp(line, "vu") == 0) { sound_comm_set_vu_stream(true); ESP_LOGI(TAG, "SIM: VU stream ON"); }
             else if (strcmp(line, "vu?") == 0) { ESP_LOGI(TAG, "vu? level=%u", (unsigned)sound_comm_get_vu_level()); }
             else if (strcmp(line, "vb") == 0) { s_vu_probe_max = 0; s_vu_probe_start_us = esp_timer_get_time(); s_vu_probe_active = true; ESP_LOGI(TAG, "SIM: VU probe armed (5s)"); }
@@ -560,6 +592,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_SEQUENCER], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_SEQUENCER], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_SEQUENCER], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_SEQUENCER], 0, 0);
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_SEQUENCER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_SEQUENCER], LV_OBJ_FLAG_HIDDEN);
     sequencer_mode_page_create(s_page_objs[PAGE_SEQUENCER]);
@@ -719,8 +752,9 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
             return;
         }
         if (s_current_mode == SYNTH_MODE_SEQUENCER && !sfx_mode_is_active()) {
-            /* Sequencer: C_HIGH cycles M0's role (OCTAVE→SAMPLE→DRUM) */
-            if (on) seq_cycle_role();
+            /* Sequencer: C_HIGH is the 13th playable key (note / CRASH) */
+            seq_key_event(72, velocity, on);
+            led_refresh();
             return;
         }
         s_btn_c_high_pressed = on;
@@ -885,7 +919,7 @@ static void btn_gpio_poll(void) {
             }
         } else if (m == SYNTH_MODE_LOOPER)      looper_handle_aux1();
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
-        else if (m == SYNTH_MODE_SEQUENCER)    seq_aux1_press();
+        else if (m == SYNTH_MODE_SEQUENCER)    seq_cycle_role();   /* AUX1 = M0 role */
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
         else if (m == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_handle_aux1();
@@ -999,12 +1033,12 @@ static void fn_key_poll(void) {
                     beat_sampler_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_LOOPER) {
                     looper_cycle_bpm();
+                } else if (s_current_mode == SYNTH_MODE_SEQUENCER) {
+                    /* AUX2 tap = play/stop, hold = BPM (seq handler) */
+                    seq_aux2_press();
                 } else if (s_current_mode == SYNTH_MODE_FREE_PLAY ||
-                           s_current_mode == SYNTH_MODE_CHORD ||
-                           s_current_mode == SYNTH_MODE_SEQUENCER) {
-                    /* Enter SFX browser from patch-based synth modes.
-                     * Sequencer: hides its page, picked patch applies to
-                     * the melodic role on exit. */
+                           s_current_mode == SYNTH_MODE_CHORD) {
+                    /* Enter SFX browser from patch-based synth modes. */
                     s_sfx_prev_mode = s_current_mode;
                     sfx_mode_enter();
                     /* Hide owner page, show SFX page */
@@ -1257,7 +1291,8 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         break;
     }
 
-    /* Apply this mode's dedicated volume to Board C (skip Sequencer/Settings) */
+    /* Apply this mode's dedicated volume to Board C (skip Settings — it
+     * has its own menu) */
     if (mode_has_volume(mode)) {
         s_synth_state.speaker_vol = s_synth_state.mode_spk_vol[mode];
         s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[mode];
@@ -1856,10 +1891,21 @@ esp_err_t synthesizer_app_init(void) {
         size_t buf_size = DRAW_BUF_SIZE;
         void *buf = heap_caps_malloc(buf_size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
         if (!buf) {
+            ESP_LOGW(TAG, "Internal DMA alloc failed (%u B; internal free=%u, "
+                     "largest=%u) — trying PSRAM (S3 GDMA can read it)",
+                     (unsigned)buf_size,
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+            buf = heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM);
+        }
+        if (!buf) {
             ESP_LOGE(TAG, "Unable to allocate %u-byte LCD draw buffer", (unsigned)buf_size);
             lvgl_port_unlock();
             return ESP_ERR_NO_MEM;
         }
+        ESP_LOGI(TAG, "Draw buffer: 1x%u KB in %s",
+                 (unsigned)(buf_size / 1024),
+                 esp_ptr_external_ram(buf) ? "PSRAM" : "internal DMA");
 
         lv_display_t *disp = lv_display_create(LCD_H_RES, LCD_V_RES);
         lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
@@ -1867,8 +1913,6 @@ esp_err_t synthesizer_app_init(void) {
                                LV_DISPLAY_RENDER_MODE_PARTIAL);
         lv_display_set_flush_cb(disp, app_flush_cb);
         lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
-        ESP_LOGI(TAG, "Draw buffer: 1x%u KB internal DMA memory",
-                 (unsigned)(buf_size / 1024));
         ESP_LOGI(TAG, "Display config done — calling create_ui");
 
         create_ui(disp);

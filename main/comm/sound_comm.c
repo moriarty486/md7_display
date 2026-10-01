@@ -593,6 +593,10 @@ static void sound_comm_rx_task(void *pvParameters)
                         memcpy(s_mic_name, &buf[7], cp);
                         s_mic_name[cp] = '\0';
                         s_mic_pending = true;
+                        ESP_LOGI(TAG, "MIC resp: state=%u level=%u peak=%u secs=%u name=%s",
+                                 (unsigned)s_mic_state, (unsigned)s_mic_level,
+                                 (unsigned)s_mic_peak, (unsigned)s_mic_secs,
+                                 s_mic_name);
                     }
                 }
                 else if (cmd == CMD_BEAT_PULSE && data_idx >= 3) {

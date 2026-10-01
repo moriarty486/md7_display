@@ -20,8 +20,13 @@ extern "C" {
 #define LCD_SPI_CLK_HZ (80 * 1000 * 1000)  /* 80 MHz — NV3007 handles it; halves
                                             * render transfer time vs 40 MHz */
 #define LCD_SPI_CHUNK_SIZE (32 * 1024)      /* bounded polling transfer */
-#define DRAW_BUF_LINES 71                   /* half-screen lines per buffer */
-#define DRAW_BUF_SIZE  (LCD_H_RES * DRAW_BUF_LINES * sizeof(uint16_t))  /* ~60 KB */
+#define DRAW_BUF_LINES 32                   /* strip lines per buffer — kept
+                                            * small (~27 KB) so the buffer sits
+                                            * in internal DMA RAM; PSRAM-enabled
+                                            * builds fragment internal heap, and
+                                            * the SPI driver needs internal
+                                            * bounce space otherwise. */
+#define DRAW_BUF_SIZE  (LCD_H_RES * DRAW_BUF_LINES * sizeof(uint16_t))  /* ~27 KB */
 
 /* ── SPI device handle (needed by LVGL flush cb) ── */
 extern spi_device_handle_t lcd_spi_dev;

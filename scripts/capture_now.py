@@ -2,9 +2,10 @@
 """Trigger a screen capture on Board A and save it as a PNG.
 
 The firmware listens for "cap" + newline on the USB console and dumps
-the current page as two 71-row BMP strips (hex between <<<BMP_START>>> /
-<<<BMP_END>>> markers).  This script sends the command (repeatedly, in
-case the board is still booting) and stitches the two strips.
+ the current page as BMP strips of up to DRAW_BUF_LINES rows (hex
+between <<<BMP_START>>> / <<<BMP_END>>> markers).  This script sends
+the command (repeatedly, in case the board is still booting) and
+stitches the strips in arrival order.
 
 Usage:
     python3 scripts/capture_now.py [port] [out.png]
@@ -26,6 +27,58 @@ START = b"<<<BMP_START>>>"
 END = b"<<<BMP_END>>>"
 DEFAULT_PORT = "/dev/cu.usbmodem124201"
 DEFAULT_OUT = "/tmp/capture.png"
+FULL_H = 142        # NV3007 panel height — strips stack up to this
+STRIP_MAX = 32      # firmware draws in DRAW_BUF_LINES-row chunks
+
+
+def grab_screen(port, budget_s=80):
+    """Capture the full screen; returns (width, top-down rows)."""
+    ser = serial.Serial(port, 115200, timeout=1.0)
+    buf = b""
+    frames = []
+    rows = []
+    t0 = time.time()
+    last_ping = 0.0
+    while time.time() - t0 < budget_s and len(rows) < FULL_H:
+        # Re-ping until the dump starts; the running dump then streams
+        # every strip by itself.
+        if not frames and time.time() - last_ping > 3.0:
+            ser.write(b"cap\n")
+            ser.flush()
+            last_ping = time.time()
+            print("sent 'cap' ...")
+        chunk = ser.read(8192)
+        if not chunk:
+            continue
+        buf += chunk
+        while True:
+            i = buf.find(START)
+            j = buf.find(END)
+            if i == -1 or j == -1 or j < i:
+                break
+            payload = buf[i + len(START):j]
+            buf = buf[j + len(END):]
+            try:
+                lines = payload.strip().split(b"\n")
+                bmp = bytes.fromhex(b"".join(l.strip() for l in lines[1:]).decode())
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if len(bmp) <= 66:
+                continue
+            w, h, r = bmp_pixels(bmp)
+            if h > STRIP_MAX:
+                print(f"ignoring odd frame {w}x{h}")
+                continue
+            frames.append(bmp)
+            rows += r
+            print(f"frame {len(frames)}: {w}x{h} (rows {len(rows)}/{FULL_H})")
+    ser.close()
+    if len(rows) < FULL_H:
+        raise RuntimeError(
+            f"only {len(rows)}/{FULL_H} rows received — is Board A running "
+            "firmware with the 'cap' trigger?")
+    w = max(len(r) for r in rows)
+    return w, rows[:FULL_H]
 
 
 def bmp_pixels(bmp):
@@ -65,57 +118,9 @@ def write_png(path, w, h, rows):
 def main():
     port = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PORT
     out = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_OUT
-
-    ser = serial.Serial(port, 115200, timeout=1.0)
-    buf = b""
-    frames = []
-    t0 = time.time()
-    last_ping = 0.0
-    while time.time() - t0 < 45 and len(frames) < 2:
-        # Re-ping until the first frame arrives; the running dump will
-        # deliver the second strip by itself.
-        if not frames and time.time() - last_ping > 3.0:
-            ser.write(b"cap\n")
-            ser.flush()
-            last_ping = time.time()
-            print("sent 'cap' ...")
-        chunk = ser.read(8192)
-        if not chunk:
-            continue
-        buf += chunk
-        while True:
-            i = buf.find(START)
-            j = buf.find(END)
-            if i == -1 or j == -1 or j < i:
-                break
-            payload = buf[i + len(START):j]
-            buf = buf[j + len(END):]
-            try:
-                lines = payload.strip().split(b"\n")
-                bmp = bytes.fromhex(b"".join(l.strip() for l in lines[1:]).decode())
-            except (ValueError, UnicodeDecodeError):
-                continue
-            if len(bmp) <= 66:
-                continue
-            w, h, _ = bmp_pixels(bmp)
-            # A valid strip is the full draw buffer: 428 x 71.
-            if h != 71:
-                print(f"ignoring odd frame {w}x{h} (expected 428x71)")
-                continue
-            frames.append(bmp)
-            print(f"frame {len(frames)}: {w}x{h}, {len(bmp)} bytes")
-            if len(frames) >= 2:
-                break
-    ser.close()
-
-    if len(frames) < 2:
-        sys.exit(f"only {len(frames)} frame(s) received — is Board A running "
-                 "firmware with the 'cap' trigger?")
-
-    w1, h1, r1 = bmp_pixels(frames[0])
-    w2, h2, r2 = bmp_pixels(frames[1])
-    write_png(out, max(w1, w2), h1 + h2, r1 + r2)
-    print(f"saved {out} ({max(w1, w2)}x{h1 + h2})")
+    w, rows = grab_screen(port)
+    write_png(out, w, len(rows), rows)
+    print(f"saved {out} ({w}x{len(rows)})")
 
 
 if __name__ == "__main__":
