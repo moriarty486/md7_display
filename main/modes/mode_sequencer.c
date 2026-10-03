@@ -1,30 +1,35 @@
 /*
- * mode_sequencer.c — Sequencer mode logic (1-bar core)
+ * mode_sequencer.c — 4-track sequencer core (redesign)
  *
- * Pattern model (one 16-step bar, tick resolution = PPQ 48 → 12 ticks/step):
- *   • NOTE layer — up to 13 events per step, each with SUB-STEP timing:
- *     press offset within the step (0..11 ticks) and held duration in
- *     ticks.  Recording reproduces the press/release sequence — fast
- *     figures inside one step and long held notes both survive; playback
- *     schedules offsets/releases on a 500 µs micro-timer.
- *   • DRUM layer — 8 kit voices per step (bits 0-7; C-HIGH = CRASH),
- *     step-quantized one-shots.
+ * Musical model
+ * -------------
+ *   step      = one beat of the time signature (4/4 → quarter, 9/8 →
+ *               eighth, 2/2 → half).  A bar is `numerator` steps.
+ *   loop      = per-track length in bars (1..99); steps wrap at
+ *               bars × numerator.
+ *   M1 dial   = 60 detents/rev, 6° per step.  The dial shows the
+ *               selected track's head and wraps at that track's loop.
+ *   grid      = each step holds up to SEQ_EVTS_PER_STEP key events with
+ *               sub-step timing (PPQ 48 ticks).  Quantized capture snaps
+ *               to the step; Free capture keeps the exact press offset
+ *               and release length.
  *
- * Controls:  AUX1 tap = switch M0 role (OCTAVE→SAMPLE→DRUM)
- *            AUX2 tap = play/stop · hold = BPM +20
- *            AUX3 tap = REC — arms the recorder; the transport does NOT
- *                       run until the first note is pressed (then it
- *                       starts at the NEXT beat pulse) · tap again = stop
- *                       the take · hold = clear
- *            C-HIGH   = 13th playable key (note in OCTAVE/SAMPLE,
- *                       CRASH in DRUM) — steps are fired live from the
- *                       beat pulse (see fire_step_sounds).
+ * Playback
+ * --------
+ *   Board C's AMY sequencer emits 16th-note pulses at the master BPM.
+ *   At every step boundary (pulse index % pulses_per_step == 0) all four
+ *   tracks advance their own head and fire their events through the
+ *   per-track sound channels (CMD_SEQ_TRK_NOTE).  Sub-step events and
+ *   releases go through a 500 µs micro-timer so free recordings keep
+ *   their feel.
  */
 #include "mode_sequencer.h"
+#include "mode_sfx.h"                 /* sfx_get_patch_name */
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "ui/ui_mode_nav.h"
 #include "ui/ui_sequencer_mode.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -33,90 +38,147 @@
 
 static const char *TAG = "SEQ";
 
-/* ── Drum kit (mirrors the looper's default voice bank) ──
- * 7 white keys + C-HIGH (note 72) = 8th voice (CRASH). */
-#define SEQ_DRUMS       8
-#define SEQ_DRUM_KEYS   7
-static const uint8_t s_drum_notes[SEQ_DRUMS] = {35, 38, 42, 46, 48, 45, 39, 49};
-static const char   *s_drum_names[SEQ_DRUMS] = {"KICK","SNARE","CHH","OHH","HITOM","LOTOM","CLAP","CRASH"};
-static const uint8_t s_white_keys[SEQ_DRUM_KEYS] = {60, 62, 64, 65, 67, 69, 71};
+/* ── Model constants ─────────────────────────── */
+#define SEQ_STEPS_PER_BAR_MAX 9               /* 9/8 = 9 beats          */
+#define SEQ_STEPS_MAX  (SEQ_BARS_MAX * SEQ_STEPS_PER_BAR_MAX)  /* 891   */
+#define SEQ_EVTS_PER_STEP     6
+#define SEQ_TICKS_PER_QUARTER 48              /* PPQ 48                 */
 
-static const char *s_note_names[12] = {
-    "C","C#","D","D#","E","F","F#","G","G#","A","A#","B"
+typedef struct __attribute__((packed)) {
+    uint8_t  key;    /* 0..12, 0xFF = slot free                         */
+    uint8_t  tick;   /* press offset within the step, PPQ 48 ticks      */
+    uint16_t dur;    /* held length in ticks                            */
+    uint8_t  vel;    /* captured velocity                               */
+    uint8_t  flags;  /* bit0: quantized capture                          */
+} seq_evt_t;
+
+typedef struct {
+    uint8_t  kind;   /* SEQ_KIT_NONE / SEQ_KIT_WAV / SEQ_KIT_DRUM      */
+    uint16_t val;    /* user WAV slot (258-359) or GM drum note         */
+    uint8_t  bank;   /* loaded WAV bank (SEQ_KIT_WAV)                   */
+} seq_kit_t;
+
+typedef struct {
+    uint8_t   type;                    /* SEQ_TRACK_NOTES / SAMPLER  */
+    uint8_t   bars;                    /* 1..99                      */
+    int8_t    octave;                  /* NOTES: -2..+2              */
+    uint16_t  patch;                   /* NOTES: 0..257              */
+    uint8_t   fx[SEQ_FX_COUNT];        /* ATK,LPF,HPF,PITCH,REL,PAN  */
+    bool      fx_touched[SEQ_FX_COUNT];
+    seq_kit_t kit[SEQ_KEYS];
+    volatile uint16_t head;            /* step position within loop  */
+    seq_evt_t *ev;                     /* steps × SEQ_EVTS_PER_STEP  */
+} seq_track_t;
+
+static seq_track_t s_tracks[SEQ_TRACKS];
+
+/* Time signatures: 1-3/2, 1-6/4, 1-9/8 (4/4 default = index 6). */
+typedef struct { uint8_t num, den; } seq_ts_t;
+static const seq_ts_t s_ts[SEQ_TS_COUNT] = {
+    {1,2},{2,2},{3,2},
+    {1,4},{2,4},{3,4},{4,4},{5,4},{6,4},
+    {1,8},{2,8},{3,8},{4,8},{5,8},{6,8},{7,8},{8,8},{9,8},
 };
+static uint8_t s_ts_idx = 6;   /* 4/4 */
 
-/* ── Pattern (volatile: rebuilt from the poll/kb tasks, read by RX) ──
- * The loop can be 16/32/48/64 steps (1–4 bars of 16ths).  s_len is the
- * ACTIVE length; arrays are sized for the 64-step maximum and data beyond
- * the current length is KEPT (it returns when the loop grows again). */
-#define SEQ_NOTE_SLOTS     13         /* all playable keys can stack per step */
-#define SEQ_TICKS_PER_STEP 12         /* PPQ 48 → 16th note = 12 ticks      */
-#define SEQ_STEPS_MAX      64         /* 4 bars of 16 sixteenths            */
-#define SEQ_MAX_DUR_TICKS  (SEQ_STEPS_MAX * SEQ_TICKS_PER_STEP)  /* whole loop */
-static uint8_t  s_note_midi[SEQ_STEPS_MAX][SEQ_NOTE_SLOTS];  /* 0 = empty */
-static uint8_t  s_note_tick[SEQ_STEPS_MAX][SEQ_NOTE_SLOTS];  /* on-offset ticks 0..11 */
-static uint16_t s_note_dur [SEQ_STEPS_MAX][SEQ_NOTE_SLOTS];  /* held duration in ticks */
-static uint8_t  s_drum_bits[SEQ_STEPS_MAX];                  /* bits 0..6 */
+static uint16_t s_bpm = 120;   /* 50..180 */
+static bool     s_free_mode;   /* false = quantized, true = free play */
 
-/* ── Transport ── */
-static volatile bool s_playing;       /* rolling; written & read across tasks */
-static volatile bool s_play_pending;  /* armed — waiting for the on-grid pulse */
-static bool    s_rec;             /* recording (overdub) */
-static bool    s_rec_armed;       /* REC on + stopped: wait for first note */
-static uint8_t s_step;            /* playhead 0..s_len-1 */
-static uint8_t s_cursor;          /* stopped position / start anchor */
-static uint8_t s_len = SEQ_STEPS; /* active loop length: 16..64 steps    */
-static uint16_t s_bpm = 120;
+/* ── Transport / selection / popups ──────────── */
+static volatile seq_transport_t s_transport = SEQ_TRANSPORT_STOP;
+static uint8_t  s_sel_track;
+static uint8_t  s_sel_fx;
+static bool     s_m0_fx_zone;
+static seq_popup_t s_popup = SEQ_POPUP_NONE;
+static uint8_t  s_popup_item;
+static int8_t   s_assign_key = -1;      /* KEYS sub-mode target key    */
 
-/* ── M0 role state ── */
-static seq_role_t s_role = SEQ_ROLE_OCTAVE;
-static bool       s_role_applied;      /* re-applied after motor-table setup */
-static int16_t    s_octave = 4;        /* 2..6 */
-static uint16_t   s_sample_slot = 258; /* 258..359 */
+/* ── Storage ─────────────────────────────────── */
+static uint16_t s_steps_cap;            /* allocated steps per track   */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
-/* ── Sample-slot arming (debounced) ── */
-#define SEQ_SAMPLE_FIRST  258
-#define SEQ_SAMPLE_COUNT  102
-static uint16_t s_arm_pending_slot;
-static int64_t  s_arm_pending_us;
-static bool     s_arm_waiting_ack;
-static int64_t  s_arm_sent_us;
-
-/* ── Key tracking for recording (notes 60..72: C4..B4 + C-HIGH) ── */
-static uint8_t s_key_midi[13];
-static int8_t  s_key_start[13];    /* step where capture began; -1 = none */
-static int8_t  s_key_slot[13];     /* pattern slot at capture              */
-static uint8_t s_key_off_t[13];    /* captured on-offset (ticks)           */
-static int64_t s_key_press_us[13]; /* press timestamp (for held duration)  */
-static int64_t s_rec_first_us;     /* first press of an armed take         */
-
-/* ── Take-start staging ──
- * While the transport is ARMED (waiting for the next beat pulse), captured
- * notes are staged on the cursor step; when the start pulse arrives they
- * are relocated to the take's actual first step — the take then starts
- * with at most ONE step of delay (never a full-cycle wait) and the
- * opening figure keeps its internal timing. */
-#define SEQ_PEND_MAX 13
-static uint8_t  s_pend_slot[SEQ_PEND_MAX];   /* staged pattern slots */
-static volatile int s_pend_count;
-static portMUX_TYPE s_pend_mux = portMUX_INITIALIZER_UNLOCKED;
-
-/* ── AUX tap/hold tracking ── */
-static bool    s_aux1_wait, s_aux1_hold_fired;
-static int64_t s_aux1_press_us;
-static bool    s_aux2_wait, s_aux2_hold_fired;
-static int64_t s_aux2_press_us;
-static bool    s_aux3_wait, s_aux3_hold_fired;
-static int64_t s_aux3_press_us;
-
-/* ── Pulse-health watchdog ──
- * Board C's tick clock can fall silent (e.g. after a transport stop did
- * not fully re-arm it).  Track the last pulse and, if the grid stalls
- * while ARMED or PLAYING, push the clock-arm sequence again. */
+/* ── Beat clock ──────────────────────────────── */
 static volatile int64_t s_last_pulse_us;
-static int64_t s_last_resync_us;
-static uint8_t s_resync_attempts;
-static volatile uint8_t s_pulse_log_left;   /* >0: log each pulse (sim) */
+static volatile int64_t s_step_us;      /* timestamp of last step fire */
+static volatile uint8_t s_pulse_log_left;
+static uint8_t s_notch_log_left;
+static bool     s_start_pending;        /* fire heads at next boundary */
+static int64_t  s_last_resync_us;
+static uint8_t  s_resync_attempts;
+
+/* ── M1 dial (track head) ────────────────────── */
+#define SEQ_M1_DETENTS       60
+#define SEQ_M1_JUMP_SETTLE_US 700000    /* guard after a multi-step jump */
+static int32_t  s_dial_pos;             /* continuous position, steps  */
+static uint8_t  s_dial_notch = 0xFF;    /* last reported notch         */
+static uint8_t  s_drive_notch = 0xFF;   /* notch of the last drive     */
+static int64_t  s_drive_us;
+static bool     s_drive_active;
+static int64_t  s_drive_settle_us = 200000;
+
+/* ── M0 (track / FX selector) ────────────────── */
+#define SEQ_M0_DETENTS       24         /* 12 track + 12 fx zones      */
+#define SEQ_M0_SETTLE_US     500000     /* own-drive transit guard     */
+static uint8_t  s_m0_notch_last = 0xFF;
+static bool     s_m0_applied;
+static uint8_t  s_m0_drive_notch = 0xFF;
+static bool     s_m0_drive_active;
+static int64_t  s_m0_drive_us;
+
+/* ── Key tracking ────────────────────────────── */
+static uint8_t  s_key_midi[SEQ_KEYS];   /* midi sent for live preview  */
+/* Live recording bookkeeping per key */
+static bool     s_rec_key_active[SEQ_KEYS];
+static uint8_t  s_rec_key_track[SEQ_KEYS];
+static uint16_t s_rec_key_step[SEQ_KEYS];
+static uint8_t  s_rec_key_slot[SEQ_KEYS];
+static int64_t  s_rec_key_us[SEQ_KEYS];
+
+/* ── Micro scheduler (sub-step events + releases) ── */
+#define SEQ_MICRO_MAX 512
+typedef struct {
+    int64_t target_us;
+    uint8_t track;
+    uint8_t midi;
+    uint8_t on;
+} seq_micro_t;
+static seq_micro_t s_micro[SEQ_MICRO_MAX];
+static volatile int s_micro_count;
+static portMUX_TYPE s_micro_mux = portMUX_INITIALIZER_UNLOCKED;
+static esp_timer_handle_t s_micro_timer;
+
+/* ── WAV bank pool for sampler kits (slots 258..359) ── */
+#define SEQ_SLOT_FIRST 258
+#define SEQ_SLOT_COUNT 102
+#define SEQ_BANK_FIRST 2
+#define SEQ_BANK_LAST  14
+static uint8_t  s_slot_bank[SEQ_SLOT_COUNT];       /* 0xFF = not loaded */
+static bool     s_slot_bank_ok[SEQ_SLOT_COUNT];
+static uint8_t  s_slot_fails[SEQ_SLOT_COUNT];
+static bool     s_bank_load_pending;
+static int64_t  s_bank_load_us;
+static uint16_t s_bank_load_slot;
+
+/* Debounced sends to Board C */
+static bool     s_setup_dirty[SEQ_TRACKS];
+static int64_t  s_setup_us[SEQ_TRACKS];
+static bool     s_kit_dirty[SEQ_TRACKS];
+static int64_t  s_kit_us[SEQ_TRACKS];
+static bool     s_fx_dirty[SEQ_TRACKS];
+static int64_t  s_fx_us[SEQ_TRACKS];
+static bool     s_bpm_dirty;
+
+/* ── AUX tap/hold state machines ─────────────── */
+#define SEQ_AUX_DOUBLE_MS 300
+#define SEQ_AUX_HOLD_MS   600
+typedef struct {
+    uint8_t state;          /* 0 idle, 1 pressed, 2 await double      */
+    bool    second;         /* next release is the 2nd tap            */
+    bool    hold_fired;
+    int64_t t_press;
+    int64_t t_release;
+} seq_aux_t;
+static seq_aux_t s_aux[3];
 
 /* Global button state owned by synthesizer_app.c */
 extern bool s_btn_aux1_pressed;
@@ -127,82 +189,80 @@ extern bool s_btn_aux3_pressed;
  *  Helpers
  * ═══════════════════════════════════════════════ */
 
-static void clear_key_tracking(void)
+static uint8_t ts_num(void) { return s_ts[s_ts_idx].num; }
+static uint8_t ts_den(void) { return s_ts[s_ts_idx].den; }
+
+/** 16th-note pulses per step (den 2 → 8, 4 → 4, 8 → 2). */
+static uint8_t pulses_per_step(void) { return (uint8_t)(16 / ts_den()); }
+
+/** PPQ-48 ticks per step (quarter = 48). */
+static uint32_t ticks_per_step(void)
 {
-    for (int i = 0; i < 13; i++) {
-        s_key_midi[i]  = 0;
-        s_key_start[i] = -1;
-        s_key_slot[i]  = -1;
-        s_key_off_t[i] = 0;
-    }
+    return (uint32_t)SEQ_TICKS_PER_QUARTER * 4u / ts_den();
 }
-
-/* M1 (playhead) angle for a step — one full turn = the whole 64-step
- * maximum timeline, so one click always advances exactly one step. */
-static uint16_t seq_step_angle(uint8_t step)
-{
-    return (uint16_t)((uint32_t)step * 36000u / SEQ_STEPS_MAX);
-}
-
-/* M1 drive-gate: whenever the firmware itself moves the disc (playhead
- * display, pattern clear, cursor clamp), Board B reports the disc's
- * PHYSICAL position along the way — those frames must not be mistaken
- * for a user turn (the disc can travel past far-away notches en route).
- * Frames are ignored for a settle window after our last drive command. */
-#define SEQ_M1_SETTLE_US 600000
-static int64_t s_m1_drive_us = 0;
-
-static void m1_drive_to(uint8_t step)
-{
-    s_m1_drive_us = esp_timer_get_time();
-    motor_comm_set_angle(1, seq_step_angle(step));
-}
-
-/* ── Live step playback ────────────────────────────────
- * The pattern is played by firing each step's drum hits and note-ons
- * DIRECTLY from seq_on_beat_pulse() — i.e. in the sound RX task, the
- * moment the pulse frame arrives.  The fast TX path is a bare
- * uart_write_bytes (no locks), so it is safe in that context, and this
- * removes the old 10 ms poll-task quantisation: remaining jitter is the
- * UART hop (~0.2 ms) plus AMY's 256-frame audio block (≤5.3 ms).
- * AMY's internal event table is deliberately NOT used for playback —
- * its scheduling-time voice resolution never re-triggered melodic notes
- * reliably (see repo memory).
- * Offset-0 notes fire immediately; later offsets and all releases go
- * through the micro-scheduler below. */
-/* ── Sub-step micro-scheduler ────────────────────────
- * Step pulses fire offset-0 notes directly from the RX task (tightest
- * path).  Everything else — later offsets and ALL note releases — is
- * queued with an absolute esp_timer target and fired by a 500 µs
- * periodic timer, so notes reproduce exactly where the performer
- * pressed/released them (tick resolution) instead of snapping to step
- * boundaries.  A release can land anywhere, including across the bar. */
-#define SEQ_MICRO_MAX 512
-
-typedef struct {
-    int64_t target_us;
-    uint8_t midi;
-    uint8_t on;
-} seq_micro_t;
-
-static seq_micro_t s_micro[SEQ_MICRO_MAX];
-static volatile int s_micro_count;
-static portMUX_TYPE s_micro_mux = portMUX_INITIALIZER_UNLOCKED;
-static esp_timer_handle_t s_micro_timer;
-static bool s_micro_ready;
-static volatile uint8_t s_micro_log_left;   /* >0: log each fired event (sim) */
 
 static uint32_t seq_us_per_tick(void)
 {
     uint32_t bpm = s_bpm ? s_bpm : 120;
-    return 60000000u / (bpm * 48u);        /* PPQ 48 */
+    return 60000000u / (bpm * SEQ_TICKS_PER_QUARTER);
 }
 
-static void micro_push(int64_t target_us, uint8_t midi, uint8_t on)
+static uint16_t track_loop(uint8_t t)
+{
+    uint32_t steps = (uint32_t)s_tracks[t].bars * ts_num();
+    if (steps > s_steps_cap) steps = s_steps_cap;
+    if (steps < 1) steps = 1;
+    return (uint16_t)steps;
+}
+
+static seq_evt_t *evt_at(uint8_t t, uint16_t step, uint8_t slot)
+{
+    if (!s_tracks[t].ev) return NULL;
+    if (step >= s_steps_cap || slot >= SEQ_EVTS_PER_STEP) return NULL;
+    return &s_tracks[t].ev[(uint32_t)step * SEQ_EVTS_PER_STEP + slot];
+}
+
+static int16_t fx_pitch_semi(uint8_t t)
+{
+    int v = (int)s_tracks[t].fx[SEQ_FX_PITCH] - 64;
+    int semi = v / 2;                 /* 2 units = 1 semitone       */
+    if (semi > 12)  semi = 12;
+    if (semi < -12) semi = -12;
+    return (int16_t)semi;
+}
+
+/** MIDI note an event key plays on a track (octave + pitch FX on NOTES). */
+static uint8_t event_midi(uint8_t t, uint8_t key)
+{
+    int midi = 60 + (int)key;
+    if (s_tracks[t].type == SEQ_TRACK_NOTES) {
+        midi += (int)s_tracks[t].octave * 12 + fx_pitch_semi(t);
+    }
+    if (midi < 0)   midi = 0;
+    if (midi > 127) midi = 127;
+    return (uint8_t)midi;
+}
+
+static bool step_has_events(uint8_t t, uint16_t step)
+{
+    for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+        seq_evt_t *e = evt_at(t, step, s);
+        if (e && e->key != 0xFF) return true;
+    }
+    return false;
+}
+
+/* ═══════════════════════════════════════════════
+ *  Micro scheduler
+ * ═══════════════════════════════════════════════ */
+
+static void micro_push(int64_t target_us, uint8_t track, uint8_t midi,
+                       uint8_t on)
 {
     portENTER_CRITICAL(&s_micro_mux);
     if (s_micro_count < SEQ_MICRO_MAX) {
         s_micro[s_micro_count].target_us = target_us;
+        s_micro[s_micro_count].track     = track;
         s_micro[s_micro_count].midi      = midi;
         s_micro[s_micro_count].on        = on;
         s_micro_count++;
@@ -217,13 +277,14 @@ static void micro_clear(void)
     portEXIT_CRITICAL(&s_micro_mux);
 }
 
-/* Drop pending releases for a midi note — a fresh note-on of the same
- * note must not be cut by the previous event's queued release. */
-static void micro_cancel_offs(uint8_t midi)
+/* Drop pending releases for one track+note — a fresh note-on must not
+ * be cut by the previous event's queued release. */
+static void micro_cancel_offs(uint8_t track, uint8_t midi)
 {
     portENTER_CRITICAL(&s_micro_mux);
     for (int i = 0; i < s_micro_count; ) {
-        if (s_micro[i].midi == midi && !s_micro[i].on) {
+        if (s_micro[i].track == track && s_micro[i].midi == midi &&
+            !s_micro[i].on) {
             s_micro[i] = s_micro[--s_micro_count];
         } else {
             i++;
@@ -232,22 +293,19 @@ static void micro_cancel_offs(uint8_t midi)
     portEXIT_CRITICAL(&s_micro_mux);
 }
 
-static void seq_micro_timer_cb(void *arg)
+static void micro_timer_cb(void *arg)
 {
     (void)arg;
     int64_t now = esp_timer_get_time();
-    int64_t tgt[16];
-    uint8_t midi[16];
-    uint8_t on[16];
+    uint8_t track[16], midi[16], on[16];
     int n = 0;
 
-    /* Collect everything due (400 µs slack ≈ the timer period) */
     portENTER_CRITICAL(&s_micro_mux);
     for (int i = 0; i < s_micro_count; ) {
         if (s_micro[i].target_us <= now + 400 && n < 16) {
-            tgt[n]  = s_micro[i].target_us;
-            midi[n] = s_micro[i].midi;
-            on[n]   = s_micro[i].on;
+            track[n] = s_micro[i].track;
+            midi[n]  = s_micro[i].midi;
+            on[n]    = s_micro[i].on;
             n++;
             s_micro[i] = s_micro[--s_micro_count];
         } else {
@@ -257,30 +315,26 @@ static void seq_micro_timer_cb(void *arg)
     portEXIT_CRITICAL(&s_micro_mux);
 
     for (int i = 0; i < n; i++) {
-        if (s_micro_log_left > 0) {
-            s_micro_log_left--;
-            ESP_LOGI(TAG, "MICRO %s n=%u late=%lldus", on[i] ? "ON" : "OFF",
-                     midi[i], (long long)(now - tgt[i]));
-        }
         if (on[i] == 1) {
-            micro_cancel_offs(midi[i]);
-            /* A matching off in this same batch is superseded too. */
+            micro_cancel_offs(track[i], midi[i]);
             for (int j = i + 1; j < n; j++) {
-                if (on[j] == 0 && midi[j] == midi[i]) on[j] = 2;
+                if (on[j] == 0 && midi[j] == midi[i] &&
+                    track[j] == track[i]) on[j] = 2;
             }
-            sound_comm_send_note(CMD_NOTE_ON, midi[i], 100);
+            sound_comm_seq_track_note(track[i], true, midi[i], 100);
         } else if (on[i] == 0) {
-            sound_comm_send_note(CMD_NOTE_OFF, midi[i], 0);
+            sound_comm_seq_track_note(track[i], false, midi[i], 0);
         }
     }
 }
 
 static void micro_init_once(void)
 {
-    if (s_micro_ready) return;
-    s_micro_ready = true;
+    static bool ready;
+    if (ready) return;
+    ready = true;
     const esp_timer_create_args_t args = {
-        .callback = seq_micro_timer_cb,
+        .callback = micro_timer_cb,
         .name     = "seq_micro",
     };
     if (esp_timer_create(&args, &s_micro_timer) == ESP_OK) {
@@ -288,209 +342,846 @@ static void micro_init_once(void)
     }
 }
 
-static void fire_step_sounds(uint8_t step)
-{
-    if (step >= s_len) return;
+/* ═══════════════════════════════════════════════
+ *  Board C sends (debounced where needed)
+ * ═══════════════════════════════════════════════ */
 
-    /* 1) Drum layer — live one-shots (step-quantized) */
-    uint8_t bits = s_drum_bits[step];
-    for (int d = 0; d < SEQ_DRUMS; d++) {
-        if (bits & (1u << d)) {
-            sound_comm_drum_note(s_drum_notes[d], 100);
+static void send_track_setup(uint8_t t)
+{
+    sound_comm_seq_track_setup(t, s_tracks[t].type, s_tracks[t].patch);
+}
+
+static void send_track_kit(uint8_t t)
+{
+    sound_comm_seq_kit_t kit[SEQ_KEYS];
+    for (int i = 0; i < SEQ_KEYS; i++) {
+        kit[i].kind = s_tracks[t].kit[i].kind;
+        kit[i].val  = s_tracks[t].kit[i].val;
+        kit[i].bank = s_tracks[t].kit[i].bank;
+        /* A WAV key whose slot has no loaded bank yet is sent as NONE so
+         * Board C can never fall back to an unrelated bank. */
+        if (kit[i].kind == SEQ_KIT_WAV && kit[i].bank == 0xFF)
+            kit[i].kind = SEQ_KIT_NONE;
+    }
+    sound_comm_seq_track_kit(t, kit);
+}
+
+static void send_track_fx(uint8_t t)
+{
+    for (uint8_t fx = 0; fx < SEQ_FX_COUNT; fx++) {
+        if (fx == SEQ_FX_PITCH) continue;    /* applied by Board A */
+        if (!s_tracks[t].fx_touched[fx]) continue;
+        sound_comm_seq_track_param(t, fx, s_tracks[t].fx[fx]);
+    }
+}
+
+static void mark_setup_dirty(uint8_t t)
+{
+    s_setup_dirty[t] = true;
+    s_setup_us[t] = esp_timer_get_time();
+}
+
+static void mark_kit_dirty(uint8_t t)
+{
+    s_kit_dirty[t] = true;
+    s_kit_us[t] = esp_timer_get_time();
+}
+
+static void mark_fx_dirty(uint8_t t)
+{
+    s_fx_dirty[t] = true;
+    s_fx_us[t] = esp_timer_get_time();
+}
+
+/* ═══════════════════════════════════════════════
+ *  WAV bank pool
+ * ═══════════════════════════════════════════════ */
+
+static bool slot_is_user(uint16_t slot)
+{
+    return slot >= SEQ_SLOT_FIRST && slot < SEQ_SLOT_FIRST + SEQ_SLOT_COUNT;
+}
+
+static int slot_idx(uint16_t slot) { return (int)slot - SEQ_SLOT_FIRST; }
+
+static uint8_t bank_find_free(void)
+{
+    for (uint8_t b = SEQ_BANK_FIRST; b <= SEQ_BANK_LAST; b++) {
+        bool used = false;
+        for (int i = 0; i < SEQ_SLOT_COUNT; i++) {
+            if (s_slot_bank[i] == b) { used = true; break; }
+        }
+        if (!used) return b;
+    }
+    return 0xFF;
+}
+
+/** Kick off a bank load for a slot (no-op when loaded/pending/failed). */
+static void ensure_slot_bank(uint16_t slot)
+{
+    if (!slot_is_user(slot)) return;
+    int idx = slot_idx(slot);
+    if (s_slot_bank[idx] != 0xFF) return;
+    if (s_slot_fails[idx] >= 3) return;
+    if (s_bank_load_pending) return;
+    uint8_t bank = bank_find_free();
+    if (bank == 0xFF) {
+        ESP_LOGW(TAG, "bank pool full — slot %u stays silent", (unsigned)slot);
+        return;
+    }
+    ESP_LOGI(TAG, "load slot %u → bank %u", (unsigned)slot, (unsigned)bank);
+    sound_comm_slot_bank_load(slot, bank);
+    s_bank_load_pending = true;
+    s_bank_load_slot    = slot;
+    s_bank_load_us      = esp_timer_get_time();
+}
+
+/** Update every kit key that references `slot` with its bank and re-send. */
+static void kit_apply_bank(uint16_t slot, uint8_t bank, bool ok)
+{
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        bool changed = false;
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            if (s_tracks[t].kit[k].kind == SEQ_KIT_WAV &&
+                s_tracks[t].kit[k].val == slot) {
+                if (ok) s_tracks[t].kit[k].bank = bank;
+                changed = true;
+            }
+        }
+        if (changed && ok) mark_kit_dirty(t);
+    }
+}
+
+static void bank_poll(void)
+{
+    uint16_t slot = 0;
+    uint8_t  bank = 0;
+    bool     ok = false;
+    if (sound_comm_poll_slot_bank_load(&slot, &bank, &ok)) {
+        s_bank_load_pending = false;
+        if (slot_is_user(slot)) {
+            int idx = slot_idx(slot);
+            if (ok) {
+                s_slot_bank[idx]    = bank;
+                s_slot_bank_ok[idx] = true;
+                ESP_LOGI(TAG, "slot %u loaded in bank %u", (unsigned)slot,
+                         (unsigned)bank);
+                kit_apply_bank(slot, bank, true);
+            } else {
+                if (s_slot_fails[idx] < 3) s_slot_fails[idx]++;
+                ESP_LOGW(TAG, "slot %u load FAILED (try %u)", (unsigned)slot,
+                         (unsigned)s_slot_fails[idx]);
+            }
+            seq_page_request_refresh();
         }
     }
-
-    /* 2) Note layer — reproduced at the recorded sub-step times */
-    int64_t pulse_us = esp_timer_get_time();
-    uint32_t tpt = seq_us_per_tick();
-    for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
-        if (!s_note_midi[step][n]) continue;
-        uint8_t midi = s_note_midi[step][n];
-        uint8_t off  = s_note_tick[step][n];
-        uint16_t dur = s_note_dur [step][n];
-        if (off > SEQ_TICKS_PER_STEP - 1) off = SEQ_TICKS_PER_STEP - 1;
-        if (dur == 0) dur = 1;
-
-        /* If this slot's note is still under a HELD key (live recording),
-         * its final duration isn't known yet — don't queue the placeholder
-         * cut; the live key release ends it and updates the duration. */
-        bool held = false;
-        portENTER_CRITICAL(&s_pend_mux);
-        for (int k = 0; k < 13; k++) {
-            if (s_key_start[k] == (int8_t)step &&
-                s_key_slot[k] == (int8_t)n) { held = true; break; }
+    /* Retry pass: assigned WAV keys with no bank yet. */
+    if (!s_bank_load_pending) {
+        static int64_t s_retry_us;
+        int64_t now = esp_timer_get_time();
+        if (now - s_retry_us > 3000000) {
+            s_retry_us = now;
+            for (uint8_t t = 0; t < SEQ_TRACKS && !s_bank_load_pending; t++) {
+                for (int k = 0; k < SEQ_KEYS; k++) {
+                    if (s_tracks[t].kit[k].kind == SEQ_KIT_WAV)
+                        ensure_slot_bank(s_tracks[t].kit[k].val);
+                }
+            }
         }
-        portEXIT_CRITICAL(&s_pend_mux);
+    }
+    if (s_bank_load_pending &&
+        (esp_timer_get_time() - s_bank_load_us) > 3000000) {
+        if (slot_is_user(s_bank_load_slot)) {
+            int idx = slot_idx(s_bank_load_slot);
+            if (s_slot_fails[idx] < 3) s_slot_fails[idx]++;
+        }
+        ESP_LOGW(TAG, "bank load timeout (slot %u)",
+                 (unsigned)s_bank_load_slot);
+        s_bank_load_pending = false;
+    }
+}
 
-        if (off == 0) {
-            micro_cancel_offs(midi);   /* stale release must not cut the new hit */
-            sound_comm_send_note(CMD_NOTE_ON, midi, 100);
+/* ═══════════════════════════════════════════════
+ *  Sound helpers
+ * ═══════════════════════════════════════════════ */
+
+static const char *s_drum_names[12] = {
+    "KICK","SNARE","CHH","OHH","HITOM","LOTOM",
+    "CLAP","CRASH","RIDE","COWBELL","CONGA","CABASA"
+};
+static const uint8_t s_drum_notes[12] = {
+    35, 38, 42, 46, 48, 45, 39, 49, 51, 56, 62, 69
+};
+
+static const char *s_note_names[12] = {
+    "C","C#","D","D#","E","F","F#","G","G#","A","A#","B"
+};
+
+/** Sound-list index → kit entry (0 = NONE, 1..12 drums, 13+ WAV). */
+#define SEQ_SOUND_COUNT (1 + 12 + SEQ_SLOT_COUNT)
+static void sound_idx_to_kit(int idx, seq_kit_t *out)
+{
+    out->bank = 0xFF;
+    if (idx <= 0) {
+        out->kind = SEQ_KIT_NONE; out->val = 0;
+    } else if (idx <= 12) {
+        out->kind = SEQ_KIT_DRUM; out->val = s_drum_notes[idx - 1];
+    } else {
+        out->kind = SEQ_KIT_WAV;
+        out->val  = (uint16_t)(SEQ_SLOT_FIRST + (idx - 13));
+    }
+}
+
+static int kit_to_sound_idx(const seq_kit_t *k)
+{
+    if (k->kind == SEQ_KIT_DRUM) {
+        for (int i = 0; i < 12; i++)
+            if (s_drum_notes[i] == k->val) return 1 + i;
+        return 0;
+    }
+    if (k->kind == SEQ_KIT_WAV && slot_is_user(k->val))
+        return 13 + slot_idx(k->val);
+    return 0;
+}
+
+void seq_get_key_sound_name(uint8_t track, uint8_t key, char *buf, size_t n)
+{
+    if (!buf || n == 0) return;
+    buf[0] = '\0';
+    if (track >= SEQ_TRACKS || key >= SEQ_KEYS) return;
+    const seq_kit_t *k = &s_tracks[track].kit[key];
+    switch (k->kind) {
+    case SEQ_KIT_DRUM:
+        for (int i = 0; i < 12; i++)
+            if (s_drum_notes[i] == k->val) {
+                snprintf(buf, n, "%s", s_drum_names[i]);
+                return;
+            }
+        snprintf(buf, n, "DRUM %u", (unsigned)k->val);
+        break;
+    case SEQ_KIT_WAV:
+        snprintf(buf, n, "WAV %u", (unsigned)k->val);
+        break;
+    default:
+        snprintf(buf, n, "NONE");
+        break;
+    }
+}
+
+/** Live note on/off on a track channel (key index → MIDI note). */
+static void track_key_sound(uint8_t t, bool on, uint8_t key, uint8_t vel)
+{
+    uint8_t midi = event_midi(t, key);   /* sampler: key + 60 */
+    sound_comm_seq_track_note(t, on, midi, on ? (vel ? vel : 100) : 0);
+    s_key_midi[key] = midi;
+}
+
+/* ═══════════════════════════════════════════════
+ *  Step firing
+ * ═══════════════════════════════════════════════ */
+
+static void fire_step(uint8_t t, uint16_t step)
+{
+    if (step >= track_loop(t)) return;
+    int64_t now = esp_timer_get_time();
+    uint32_t tpt = seq_us_per_tick();
+
+    for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+        seq_evt_t *e = evt_at(t, step, s);
+        if (!e || e->key == 0xFF) continue;
+        uint8_t midi = event_midi(t, e->key);
+        uint16_t dur = e->dur ? e->dur : 1;
+
+        bool held = false;
+        portENTER_CRITICAL(&s_mux);
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            if (s_rec_key_active[k] && s_rec_key_track[k] == t &&
+                s_rec_key_step[k] == step && s_rec_key_slot[k] == s) {
+                held = true;
+                break;
+            }
+        }
+        portEXIT_CRITICAL(&s_mux);
+
+        if (e->tick == 0) {
+            micro_cancel_offs(t, midi);
+            sound_comm_seq_track_note(t, true, midi, e->vel ? e->vel : 100);
         } else {
-            micro_push(pulse_us + (int64_t)off * tpt, midi, 1);
+            micro_push(now + (int64_t)e->tick * tpt, t, midi, 1);
         }
         if (!held) {
-            micro_push(pulse_us + (int64_t)(off + dur) * tpt, midi, 0);
+            micro_push(now + (int64_t)(e->tick + dur) * tpt, t, midi, 0);
         }
     }
 }
 
-/* M0 configuration for the current role.
- *
- * Sound routing follows the role: only SAMPLE keeps a WAV sample armed
- * (note-ons route to the patch sampler).  Leaving SAMPLE releases it —
- * and cancels any queued arm — so OCTAVE/DRUM note playback returns to
- * the selected FX patch instead of the last sample. */
-static void apply_role(void)
+/* ═══════════════════════════════════════════════
+ *  M1 dial / track head
+ * ═══════════════════════════════════════════════ */
+
+static void dial_drive_to_head(void)
 {
-    if (s_role == SEQ_ROLE_OCTAVE) {
-        s_arm_pending_slot = 0;                             /* cancel queued arm */
-        sound_comm_set_sampler_mode(false, 0, false);       /* back to AMY patches */
-        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, 5);
-        motor_comm_set_angle(0, (uint16_t)((s_octave - 2) * 7200));
-    } else if (s_role == SEQ_ROLE_SAMPLE) {
-        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, SEQ_SAMPLE_COUNT);
-        uint16_t idx = (uint16_t)(s_sample_slot - SEQ_SAMPLE_FIRST);
-        motor_comm_set_angle(0, (uint16_t)((uint32_t)idx * 36000u / SEQ_SAMPLE_COUNT));
-        /* Arm whatever slot is selected right away */
-        s_arm_pending_slot = s_sample_slot;
-        s_arm_pending_us   = esp_timer_get_time();
+    uint16_t head = s_tracks[s_sel_track].head % SEQ_M1_DETENTS;
+    s_dial_pos     = s_tracks[s_sel_track].head;
+    s_drive_notch  = (uint8_t)head;
+    s_drive_us     = esp_timer_get_time();
+    s_drive_active = true;
+    /* Single-detent moves (playhead steps) settle in ~65 ms; longer jumps
+     * make Board B's motor overshoot and ring, so they need a wider guard. */
+    int dist = 0;
+    if (s_dial_notch != 0xFF) {
+        dist = (int)head - (int)s_dial_notch;
+        if (dist >  SEQ_M1_DETENTS / 2) dist -= SEQ_M1_DETENTS;
+        if (dist < -SEQ_M1_DETENTS / 2) dist += SEQ_M1_DETENTS;
+    }
+    s_drive_settle_us = (dist <= 1 && dist >= -1) ? 200000 : SEQ_M1_JUMP_SETTLE_US;
+    motor_comm_set_angle(1, (uint16_t)(head * (36000 / SEQ_M1_DETENTS)));
+}
+
+static void head_set(uint8_t t, uint16_t head)
+{
+    uint16_t loop = track_loop(t);
+    if (head >= loop) head %= loop;
+    s_tracks[t].head = head;
+}
+
+static void dial_apply_delta(int delta)
+{
+    uint16_t loop = track_loop(s_sel_track);
+    int32_t p = (int32_t)s_tracks[s_sel_track].head + delta;
+    while (p < 0) p += loop;
+    head_set(s_sel_track, (uint16_t)p);
+    s_dial_pos = s_tracks[s_sel_track].head;
+    seq_page_request_refresh();
+}
+
+/* ═══════════════════════════════════════════════
+ *  Popups
+ * ═══════════════════════════════════════════════ */
+
+static uint8_t popup_item_count(void)
+{
+    switch (s_popup) {
+    case SEQ_POPUP_FX:     return SEQ_FX_COUNT;
+    case SEQ_POPUP_MASTER: return 3;
+    case SEQ_POPUP_TRACK:
+        return (s_tracks[s_sel_track].type == SEQ_TRACK_NOTES) ? 4 : 3;
+    default: return 0;
+    }
+}
+
+static void popup_set(seq_popup_t p)
+{
+    if (s_popup == p) {
+        p = SEQ_POPUP_NONE;     /* double-tap toggles closed */
+    }
+    s_popup = p;
+    /* The FX popup opens on the FX type the M0 zone is already pointing at. */
+    s_popup_item = (p == SEQ_POPUP_FX) ? s_sel_fx : 0;
+    s_assign_key = -1;
+    ESP_LOGI(TAG, "popup -> %d", (int)s_popup);
+    seq_page_request_refresh();
+}
+
+static void popup_item_move(int delta)
+{
+    uint8_t count = popup_item_count();
+    if (count == 0) return;
+    int item = (int)s_popup_item + delta;
+    while (item < 0) item += count;
+    s_popup_item = (uint8_t)(item % count);
+    if (s_popup == SEQ_POPUP_FX) {
+        s_sel_fx     = s_popup_item;
+        s_m0_fx_zone = true;
+    }
+    seq_page_request_refresh();
+}
+
+/** Apply an M1 delta to the popup's selected item. */
+static void popup_adjust(int delta)
+{
+    if (delta == 0) return;
+    uint8_t t = s_sel_track;
+    switch (s_popup) {
+    case SEQ_POPUP_FX: {
+        uint8_t fx = s_popup_item;
+        int v = s_tracks[t].fx[fx] + delta;
+        if (fx == SEQ_FX_PITCH) {
+            if (v < 40) v = 40;
+            if (v > 88) v = 88;
+        } else {
+            if (v < 0)   v = 0;
+            if (v > 127) v = 127;
+        }
+        if (v != (int)s_tracks[t].fx[fx]) {
+            s_tracks[t].fx[fx] = (uint8_t)v;
+            s_tracks[t].fx_touched[fx] = true;
+            if (fx != SEQ_FX_PITCH) mark_fx_dirty(t);
+        }
+        break;
+    }
+    case SEQ_POPUP_TRACK: {
+        bool notes = (s_tracks[t].type == SEQ_TRACK_NOTES);
+        uint8_t item = s_popup_item;
+        if (item == 0) {                          /* TYPE */
+            uint8_t want = (delta > 0) ? SEQ_TRACK_SAMPLER : SEQ_TRACK_NOTES;
+            if (want != s_tracks[t].type) {
+                s_tracks[t].type = want;
+                s_assign_key = -1;
+                if (want == SEQ_TRACK_NOTES) {
+                    mark_setup_dirty(t);
+                } else {
+                    mark_setup_dirty(t);          /* release notes synth */
+                    mark_kit_dirty(t);
+                }
+            }
+        } else if (item == 1) {                   /* BARS */
+            int bars = (int)s_tracks[t].bars + delta;
+            if (bars < 1) bars = 1;
+            if (bars > SEQ_BARS_MAX) bars = SEQ_BARS_MAX;
+            s_tracks[t].bars = (uint8_t)bars;
+            head_set(t, s_tracks[t].head);
+            if (t == s_sel_track) s_dial_pos = s_tracks[t].head;
+        } else if (notes && item == 2) {          /* PATCH */
+            int patch = (int)s_tracks[t].patch + delta;
+            while (patch < 0) patch += 258;
+            while (patch > 257) patch -= 258;
+            s_tracks[t].patch = (uint16_t)patch;
+            mark_setup_dirty(t);
+        } else if (notes && item == 3) {          /* OCTAVE */
+            int oct = (int)s_tracks[t].octave + delta;
+            if (oct < -2) oct = -2;
+            if (oct > 2)  oct = 2;
+            s_tracks[t].octave = (int8_t)oct;
+        } else if (!notes && item == 2) {         /* KEYS assignment */
+            if (s_assign_key < 0) break;
+            int idx = kit_to_sound_idx(&s_tracks[t].kit[s_assign_key]);
+            idx += delta;
+            while (idx < 0) idx += SEQ_SOUND_COUNT;
+            while (idx >= SEQ_SOUND_COUNT) idx -= SEQ_SOUND_COUNT;
+            seq_kit_t nk;
+            sound_idx_to_kit(idx, &nk);
+            s_tracks[t].kit[s_assign_key].kind = nk.kind;
+            s_tracks[t].kit[s_assign_key].val  = nk.val;
+            s_tracks[t].kit[s_assign_key].bank = 0xFF;
+            mark_kit_dirty(t);
+            /* One-shot preview of the new sound (WAV keys preview once
+             * the bank load settles — see the kit send path). */
+            if (nk.kind == SEQ_KIT_DRUM) {
+                sound_comm_drum_note((uint8_t)nk.val, 100);
+            }
+        }
+        break;
+    }
+    case SEQ_POPUP_MASTER: {
+        if (s_popup_item == 0) {                  /* BPM */
+            int bpm = (int)s_bpm + delta;
+            if (bpm < 50)  bpm = 50;
+            if (bpm > 180) bpm = 180;
+            if ((uint16_t)bpm != s_bpm) {
+                s_bpm = (uint16_t)bpm;
+                s_bpm_dirty = true;
+            }
+        } else if (s_popup_item == 1) {           /* TIME SIGNATURE */
+            int idx = (int)s_ts_idx + delta;
+            while (idx < 0) idx += SEQ_TS_COUNT;
+            while (idx >= SEQ_TS_COUNT) idx -= SEQ_TS_COUNT;
+            if (idx != s_ts_idx) {
+                s_ts_idx = (uint8_t)idx;
+                for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+                    head_set(t, s_tracks[t].head);
+                }
+                s_dial_pos = s_tracks[s_sel_track].head;
+                ESP_LOGI(TAG, "Time signature -> %u/%u", ts_num(), ts_den());
+            }
+        } else {                                  /* SAMPLING MODE */
+            s_free_mode = (delta > 0);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    /* A type switch can shrink the item list — keep the cursor in range. */
+    if (s_popup != SEQ_POPUP_NONE && s_popup_item >= popup_item_count())
+        s_popup_item = (uint8_t)(popup_item_count() - 1);
+    seq_page_request_refresh();
+}
+
+/* ═══════════════════════════════════════════════
+ *  Recording / editing
+ * ═══════════════════════════════════════════════ */
+
+static int evt_find_key(uint8_t t, uint16_t step, uint8_t key)
+{
+    for (int s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+        seq_evt_t *e = evt_at(t, step, (uint8_t)s);
+        if (e && e->key == key) return s;
+    }
+    return -1;
+}
+
+static int evt_find_free(uint8_t t, uint16_t step)
+{
+    for (int s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+        seq_evt_t *e = evt_at(t, step, (uint8_t)s);
+        if (e && e->key == 0xFF) return s;
+    }
+    return -1;
+}
+
+/** STOP-mode edit: toggle the key's event at the cursor step. */
+static void edit_toggle(uint8_t t, uint8_t key, uint8_t vel)
+{
+    uint16_t step = s_tracks[t].head;
+    int outcome = -1;   /* -1 = slots full, 0 = removed, 1 = added */
+
+    portENTER_CRITICAL(&s_mux);
+    int idx = evt_find_key(t, step, key);
+    if (idx >= 0) {
+        /* Remove every event of this key at the step. */
+        for (int s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+            seq_evt_t *e = evt_at(t, step, (uint8_t)s);
+            if (e && e->key == key) {
+                e->key   = 0xFF;
+                e->tick  = 0;
+                e->dur   = 0;
+                e->flags = 0;
+            }
+        }
+        outcome = 0;
     } else {
-        /* DRUM: keys are the kit; the melodic note layer also returns to
-         * the FX patch (a leftover sample must not hijack it). */
-        s_arm_pending_slot = 0;
-        sound_comm_set_sampler_mode(false, 0, false);
-        motor_comm_set_mode(0, MOTOR_MODE_FREE_SPIN);
-    }
-
-    /* Instrument changed — live playback uses the new routing at once.
-     * (No rescheduling needed: firing is step-by-step.) */
-    seq_page_request_refresh();
-    ESP_LOGI(TAG, "M0 role -> %s", s_role == SEQ_ROLE_OCTAVE ? "OCTAVE" :
-             (s_role == SEQ_ROLE_SAMPLE ? "SAMPLE" : "DRUM"));
-}
-
-/* ═══════════════════════════════════════════════
- *  Lifecycle
- * ═══════════════════════════════════════════════ */
-
-void seq_mode_enter(void)
-{
-    s_playing      = false;
-    s_play_pending = false;
-    s_rec          = false;
-    s_rec_armed    = false;
-    s_step         = s_cursor;
-    s_aux2_wait    = s_aux3_wait = false;
-    s_aux2_hold_fired = s_aux3_hold_fired = false;
-    s_arm_pending_slot = 0;
-    s_arm_waiting_ack  = false;
-    s_role_applied = false;   /* re-apply M0 role after motor table runs */
-    clear_key_tracking();
-    s_pend_count = 0;
-    micro_init_once();
-    micro_clear();
-
-    /* M1 playhead onto the cursor position (1 click = 1 step) */
-    m1_drive_to(s_cursor);
-    apply_role();
-    /* Leave the resync flag DOWN: set_mode() applies the mode's motor
-     * table right after this call, which would override the role's M0
-     * config — seq_poll() re-applies it once on its first iteration. */
-    s_role_applied = false;
-
-    /* Board C is the master clock: restore the drum kit, sync tempo +
-     * pattern length, and run so beat pulses drive the playhead. */
-    sound_comm_drums_on();
-    sound_comm_set_bpm(s_bpm);
-    sound_comm_set_pattern_len(s_len);
-    sound_comm_sequencer_run(true);
-    sound_comm_sequencer_clear();   /* nothing scheduled until PLAY */
-
-    ESP_LOGI(TAG, "Entered | role=%d oct=%d bpm=%d cursor=%u",
-             (int)s_role, (int)s_octave, (int)s_bpm, s_cursor);
-    seq_page_request_refresh();
-}
-
-void seq_mode_exit(void)
-{
-    s_playing      = false;
-    s_play_pending = false;
-    s_rec          = false;
-    s_rec_armed    = false;
-    s_aux2_wait    = s_aux3_wait = false;
-    s_pend_count   = 0;
-    micro_clear();
-
-    sound_comm_sequencer_clear();
-    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);   /* no ringing leftovers */
-    sound_comm_drums_off();
-    sound_comm_set_sampler_mode(false, 0, false);  /* release any WAV sample */
-    sound_comm_sequencer_run(false);
-    ESP_LOGI(TAG, "Exit | pattern kept");
-}
-
-/* ═══════════════════════════════════════════════
- *  M0 / M1 notches
- * ═══════════════════════════════════════════════ */
-
-/* M1 timeline scrub: notch = absolute step 0..63 (one full turn = the
- * 64-step maximum timeline — 1 click = 1 step).  Winding past the
- * current pattern end EXTENDS the loop to the next 16-step boundary
- * (16→32→48→64); AUX1-hold shrinks it again. */
-static void seq_m1_scrub(uint8_t notch)
-{
-    if (s_playing || s_play_pending) return;
-    /* Ignore position reports caused by our own drive (playhead echo,
-     * clear/clamp travels) — only genuine user turns scrub the cursor. */
-    if ((esp_timer_get_time() - s_m1_drive_us) < SEQ_M1_SETTLE_US) return;
-    uint8_t cur = (notch >= SEQ_STEPS_MAX) ? (SEQ_STEPS_MAX - 1) : notch;
-    if (cur >= s_len) {
-        uint8_t nl = (uint8_t)(((cur / SEQ_STEPS) + 1) * SEQ_STEPS);
-        if (nl > SEQ_STEPS_MAX) nl = SEQ_STEPS_MAX;
-        if (nl != s_len) {
-            s_len = nl;
-            sound_comm_set_pattern_len(s_len);
-            ESP_LOGI(TAG, "Pattern length -> %u steps (wound M1)",
-                     (unsigned)s_len);
+        int slot = evt_find_free(t, step);
+        if (slot >= 0) {
+            seq_evt_t *e = evt_at(t, step, (uint8_t)slot);
+            e->key   = key;
+            e->tick  = 0;
+            e->dur   = (uint16_t)ticks_per_step();
+            e->vel   = vel ? vel : 100;
+            e->flags = 1;
+            outcome = 1;
         }
     }
-    if (cur != s_cursor) {
-        s_cursor = cur;
-        s_step   = cur;
-        seq_page_request_refresh();
+    portEXIT_CRITICAL(&s_mux);
+
+    /* Logging must stay outside the critical section (it takes locks). */
+    if (outcome == 0)
+        ESP_LOGI(TAG, "T%u S%u: remove key %u", (unsigned)t,
+                 (unsigned)step, (unsigned)key);
+    else if (outcome == 1)
+        ESP_LOGI(TAG, "T%u S%u: add key %u", (unsigned)t,
+                 (unsigned)step, (unsigned)key);
+    else
+        ESP_LOGW(TAG, "T%u S%u: event slots full", (unsigned)t,
+                 (unsigned)step);
+    seq_page_request_refresh();
+}
+
+/** REC capture on note-on. */
+static void record_key_on(uint8_t t, uint8_t key, uint8_t vel)
+{
+    uint16_t step = s_tracks[t].head;
+    uint32_t tps  = ticks_per_step();
+    uint8_t  tick = 0;
+
+    if (!s_free_mode) {
+        tick = 0;
+    } else {
+        int64_t base = s_step_us;
+        int64_t off  = (esp_timer_get_time() - base + (int64_t)(seq_us_per_tick() / 2))
+                       / (int64_t)seq_us_per_tick();
+        if (off < 0) off = 0;
+        if (off > (int64_t)(tps - 1)) off = (int64_t)(tps - 1);
+        tick = (uint8_t)off;
     }
+
+    bool ok = false;
+    portENTER_CRITICAL(&s_mux);
+    int slot = evt_find_free(t, step);
+    if (slot >= 0) {
+        seq_evt_t *e = evt_at(t, step, (uint8_t)slot);
+        e->key   = key;
+        e->tick  = tick;
+        e->dur   = (uint16_t)(s_free_mode ? 1 : tps);
+        e->vel   = vel ? vel : 100;
+        e->flags = s_free_mode ? 0 : 1;
+        s_rec_key_active[key] = true;
+        s_rec_key_track[key]  = t;
+        s_rec_key_step[key]   = step;
+        s_rec_key_slot[key]   = (uint8_t)slot;
+        s_rec_key_us[key]     = esp_timer_get_time();
+        ok = true;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    if (!ok)
+        ESP_LOGW(TAG, "T%u S%u: event slots full (REC)", (unsigned)t,
+                 (unsigned)step);
+    seq_page_request_refresh();
+}
+
+/** REC capture on note-off — finalize the held duration. */
+static void record_key_off(uint8_t key)
+{
+    if (!s_rec_key_active[key]) return;
+    uint8_t  t    = s_rec_key_track[key];
+    uint16_t step = s_rec_key_step[key];
+    uint8_t  slot = s_rec_key_slot[key];
+    int64_t  held = esp_timer_get_time() - s_rec_key_us[key];
+
+    uint32_t dur;
+    if (s_free_mode) {
+        uint32_t tpt = seq_us_per_tick();
+        dur = (uint32_t)((held + (int64_t)tpt / 2) / (int64_t)tpt);
+        if (dur < 1) dur = 1;
+    } else {
+        /* Quantized: duration snaps to whole steps, minimum one step. */
+        uint32_t tps = ticks_per_step();
+        uint32_t step_us = (uint32_t)((uint64_t)tps * seq_us_per_tick());
+        uint32_t steps = (uint32_t)((held + step_us / 2) / step_us);
+        if (steps < 1) steps = 1;
+        dur = steps * tps;
+    }
+    if (dur > 65535u) dur = 65535u;
+
+    portENTER_CRITICAL(&s_mux);
+    seq_evt_t *e = evt_at(t, step, slot);
+    if (e && e->key == key) e->dur = (uint16_t)dur;
+    s_rec_key_active[key] = false;
+    portEXIT_CRITICAL(&s_mux);
+    seq_page_request_refresh();
+}
+
+/* ═══════════════════════════════════════════════
+ *  Transport
+ * ═══════════════════════════════════════════════ */
+
+static void transport_stop(void)
+{
+    s_transport = SEQ_TRANSPORT_STOP;
+    s_start_pending = false;
+    micro_clear();
+    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+    for (int k = 0; k < SEQ_KEYS; k++) {
+        if (s_rec_key_active[k]) record_key_off((uint8_t)k);
+    }
+    s_dial_pos = s_tracks[s_sel_track].head;
+    seq_page_request_refresh();
+    ESP_LOGI(TAG, "STOP @ T%u S%u", (unsigned)s_sel_track,
+             (unsigned)s_tracks[s_sel_track].head);
+}
+
+static void transport_start(seq_transport_t t)
+{
+    s_transport = t;
+    s_start_pending = true;
+    s_step_us = esp_timer_get_time();
+    micro_clear();
+    ESP_LOGI(TAG, "%s — armed for next beat", t == SEQ_TRANSPORT_REC ? "REC" : "PLAY");
+    seq_page_request_refresh();
+}
+
+static void transport_toggle(void)
+{
+    if (s_transport == SEQ_TRANSPORT_STOP) {
+        transport_start(SEQ_TRANSPORT_PLAY);
+    } else {
+        transport_stop();
+    }
+}
+
+static void rec_toggle(void)
+{
+    if (s_transport == SEQ_TRANSPORT_REC) {
+        s_transport = SEQ_TRANSPORT_PLAY;    /* end take, keep playing */
+        ESP_LOGI(TAG, "REC OFF — playing");
+        seq_page_request_refresh();
+    } else if (s_transport == SEQ_TRANSPORT_PLAY) {
+        s_transport = SEQ_TRANSPORT_REC;
+        ESP_LOGI(TAG, "REC ON (dub over playback)");
+        seq_page_request_refresh();
+    } else {
+        transport_start(SEQ_TRANSPORT_REC);
+    }
+}
+
+/* ═══════════════════════════════════════════════
+ *  Clearing
+ * ═══════════════════════════════════════════════ */
+
+static void clear_track(uint8_t t)
+{
+    portENTER_CRITICAL(&s_mux);
+    uint32_t total = (uint32_t)s_steps_cap * SEQ_EVTS_PER_STEP;
+    for (uint32_t i = 0; i < total; i++) {
+        s_tracks[t].ev[i].key   = 0xFF;
+        s_tracks[t].ev[i].tick  = 0;
+        s_tracks[t].ev[i].dur   = 0;
+        s_tracks[t].ev[i].flags = 0;
+    }
+    s_tracks[t].head = 0;
+    portEXIT_CRITICAL(&s_mux);
+    if (t == s_sel_track) {
+        s_dial_pos = 0;
+        dial_drive_to_head();
+    }
+    micro_clear();
+    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+    ESP_LOGI(TAG, "Track %u cleared", (unsigned)(t + 1));
+    seq_page_request_refresh();
+}
+
+static void clear_all(void)
+{
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        portENTER_CRITICAL(&s_mux);
+        uint32_t total = (uint32_t)s_steps_cap * SEQ_EVTS_PER_STEP;
+        for (uint32_t i = 0; i < total; i++) {
+            s_tracks[t].ev[i].key   = 0xFF;
+            s_tracks[t].ev[i].tick  = 0;
+            s_tracks[t].ev[i].dur   = 0;
+            s_tracks[t].ev[i].flags = 0;
+        }
+        s_tracks[t].head = 0;
+        portEXIT_CRITICAL(&s_mux);
+    }
+    micro_clear();
+    s_dial_pos = 0;
+    dial_drive_to_head();
+    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+    ESP_LOGI(TAG, "All tracks cleared");
+    seq_page_request_refresh();
+}
+
+/* ═══════════════════════════════════════════════
+ *  Notches
+ * ═══════════════════════════════════════════════ */
+
+static void m0_notch_update(uint8_t notch)
+{
+    if (notch >= SEQ_M0_DETENTS) notch %= SEQ_M0_DETENTS;
+
+    if (s_notch_log_left > 0) {
+        s_notch_log_left--;
+        ESP_LOGI(TAG, "M0 frame %u gate=%d tgt=%u dt=%lldms",
+                 (unsigned)notch, (int)s_m0_drive_active,
+                 (unsigned)s_m0_drive_notch,
+                 (long long)((esp_timer_get_time() - s_m0_drive_us) / 1000));
+    }
+
+    /* Frames from our own drive (mode entry / track-select snap) are echoes;
+     * see the M1 path above for why the guard is time based. */
+    if (s_m0_drive_active) {
+        if ((esp_timer_get_time() - s_m0_drive_us) < SEQ_M0_SETTLE_US) return;
+        s_m0_drive_active = false;
+        /* Fall through: disc settled, treat this frame normally. */
+    }
+
+    uint8_t prev = s_m0_notch_last;
+    s_m0_notch_last = notch;
+
+    if (s_popup != SEQ_POPUP_NONE) {
+        if (s_popup == SEQ_POPUP_FX) {
+            /* M0 = track (left half) / FX type (right half), like main. */
+            if (notch < 12) {
+                uint8_t trk = (uint8_t)(notch / 3);
+                if (trk != s_sel_track) {
+                    s_sel_track  = trk;
+                    s_m0_fx_zone = false;
+                    s_assign_key = -1;
+                    s_dial_pos   = s_tracks[trk].head;
+                    dial_drive_to_head();
+                }
+            } else {
+                uint8_t fx = (uint8_t)((notch - 12) / 2);
+                s_m0_fx_zone = true;
+                s_sel_fx = fx;
+                s_popup_item = fx;
+            }
+        } else {
+            /* TRACK/MASTER popups: M0 steps through the item list. */
+            int d = 0;
+            if (prev != 0xFF && notch != prev) {
+                d = (int)notch - (int)prev;
+                if (prev == SEQ_M0_DETENTS - 1 && notch == 0)      d = 1;
+                else if (prev == 0 && notch == SEQ_M0_DETENTS - 1) d = -1;
+                else if (d > 12)  d -= SEQ_M0_DETENTS;
+                else if (d < -12) d += SEQ_M0_DETENTS;
+            }
+            if (d != 0) popup_item_move(d);
+        }
+        seq_page_request_refresh();
+        return;
+    }
+
+    if (notch < 12) {
+        uint8_t trk = (uint8_t)(notch / 3);
+        s_m0_fx_zone = false;
+        if (trk != s_sel_track) {
+            s_sel_track = trk;
+            s_dial_pos  = s_tracks[trk].head;
+            dial_drive_to_head();
+            ESP_LOGI(TAG, "Track select -> T%u (%u bars, %u steps)",
+                     (unsigned)(trk + 1), (unsigned)s_tracks[trk].bars,
+                     (unsigned)track_loop(trk));
+        }
+    } else {
+        s_m0_fx_zone = true;
+        s_sel_fx = (uint8_t)((notch - 12) / 2);
+    }
+    seq_page_request_refresh();
+}
+
+static void m1_notch_update(uint8_t notch)
+{
+    if (notch >= SEQ_M1_DETENTS) notch %= SEQ_M1_DETENTS;
+
+    if (s_notch_log_left > 0) {
+        s_notch_log_left--;
+        ESP_LOGI(TAG, "M1 frame %u gate=%d tgt=%u last=%u dt=%lldms",
+                 (unsigned)notch, (int)s_drive_active,
+                 (unsigned)s_drive_notch, (unsigned)s_dial_notch,
+                 (long long)((esp_timer_get_time() - s_drive_us) / 1000));
+    }
+
+    int delta = 0;
+    if (s_dial_notch != 0xFF && notch != s_dial_notch) {
+        int d = (int)notch - (int)s_dial_notch;
+        if (s_dial_notch == SEQ_M1_DETENTS - 1 && notch == 0)      d = 1;
+        else if (s_dial_notch == 0 && notch == SEQ_M1_DETENTS - 1) d = -1;
+        else if (d > 40)  d -= SEQ_M1_DETENTS;
+        else if (d < -40) d += SEQ_M1_DETENTS;
+        delta = d;
+    }
+    s_dial_notch = notch;
+
+    /* Frames from our own drive (playhead steps, track-switch jumps) must
+     * never move the head or a popup value.  The guard is time based: Board
+     * B's motor overshoots and rings after a big jump, so anything it sends
+     * inside the window is an echo, not a hand turn. */
+    if (s_drive_active) {
+        if ((esp_timer_get_time() - s_drive_us) < s_drive_settle_us) return;
+        s_drive_active = false;
+        /* Fall through: the disc is settled, this frame is the truth. */
+    }
+
+    if (delta == 0) return;
+
+    if (s_popup != SEQ_POPUP_NONE) {
+        popup_adjust(delta);     /* M1 = value knob in every popup */
+        return;
+    }
+
+    dial_apply_delta(delta);
 }
 
 void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
-    /* ── M0 by role ── */
-    if (s_role == SEQ_ROLE_OCTAVE) {
-        uint8_t oct = (uint8_t)(2 + (m0_notch % 5));
-        if (oct != (uint8_t)s_octave) {
-            s_octave = (int16_t)oct;
-            ESP_LOGI(TAG, "Octave -> %d", (int)s_octave);
-            seq_page_request_refresh();
-        }
-    } else if (s_role == SEQ_ROLE_SAMPLE) {
-        uint16_t slot = (uint16_t)(SEQ_SAMPLE_FIRST + (m0_notch % SEQ_SAMPLE_COUNT));
-        if (slot != s_sample_slot) {
-            s_sample_slot = slot;
-            s_arm_pending_slot = slot;                 /* debounced arm */
-            s_arm_pending_us   = esp_timer_get_time();
-            ESP_LOGI(TAG, "Sample slot -> %u", (unsigned)slot);
-            seq_page_request_refresh();
-        }
-    }
-    /* SEQ_ROLE_DRUM: M0 free-spins, nothing to do */
-
-    /* ── M1 = timeline scrub / loop extension ── */
-    seq_m1_scrub(m1_notch);
+    m0_notch_update(m0_notch);
+    m1_notch_update(m1_notch);
 }
 
 /* ═══════════════════════════════════════════════
- *  Beat pulse (Board C → A) — drives the playhead
+ *  Beat pulse
  * ═══════════════════════════════════════════════ */
 
 void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
@@ -498,83 +1189,33 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
     s_last_pulse_us = esp_timer_get_time();
     s_resync_attempts = 0;
 
-    /* Board C may have rebooted: its pattern length is back to the default
-     * (8), which shortens the pulse cycle and desyncs the step map.  Re-push
-     * our grid config from the pulse itself (fast TX path — RX-task safe). */
-    if (total_steps != s_len) {
-        sound_comm_set_pattern_len(s_len);
-        sound_comm_set_bpm(s_bpm);
-    }
-
     if (s_pulse_log_left > 0) {
         s_pulse_log_left--;
-        ESP_LOGI(TAG, "PULSE %u (log %u left)", step, (unsigned)s_pulse_log_left);
+        ESP_LOGI(TAG, "PULSE %u (log %u left)", step,
+                 (unsigned)s_pulse_log_left);
     }
-
-    /* Fn navigation pauses the page — playhead and motor hold until the
-     * nav closes, then the next pulse resyncs everything. */
+    if (total_steps != 16) {
+        sound_comm_set_pattern_len(16);   /* Board C rebooted? re-push */
+        sound_comm_set_bpm(s_bpm);
+    }
     if (mode_nav_is_active()) return;
+    if (s_transport == SEQ_TRANSPORT_STOP) return;
+    if ((step % pulses_per_step()) != 0) return;   /* only step boundaries */
 
-    if (s_play_pending) {
-        /* Start on the NEXT pulse: the delay from arming to rolling is at
-         * most one step (125 ms @120 BPM) — never a full-cycle wait for a
-         * specific anchor step.  Notes captured while waiting were staged
-         * on the cursor step; relocate them to the take's actual first
-         * step so the opening figure keeps its timing. */
-        uint8_t start = (uint8_t)(step % s_len);
+    s_step_us = esp_timer_get_time();
 
-        portENTER_CRITICAL(&s_pend_mux);
-        if (start != s_cursor) {
-            for (int i = 0; i < s_pend_count; i++) {
-                uint8_t src = s_pend_slot[i];
-                if (src >= SEQ_NOTE_SLOTS) continue;
-                uint8_t midi = s_note_midi[s_cursor][src];
-                if (!midi) continue;
-                int dst = -1;
-                for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
-                    if (!s_note_midi[start][n]) { dst = n; break; }
-                }
-                if (dst >= 0) {
-                    s_note_midi[start][dst] = midi;
-                    s_note_tick[start][dst] = s_note_tick[s_cursor][src];
-                    s_note_dur [start][dst] = s_note_dur [s_cursor][src];
-                }
-                /* Clear the staged entry (moved — or dropped if no room) */
-                s_note_midi[s_cursor][src] = 0;
-                s_note_tick[s_cursor][src] = 0;
-                s_note_dur [s_cursor][src] = 0;
-                /* Re-point keys still held so their release lands right */
-                for (int k = 0; k < 13; k++) {
-                    if (s_key_start[k] == (int8_t)s_cursor &&
-                        s_key_slot[k] == (int8_t)src) {
-                        if (dst >= 0) {
-                            s_key_start[k] = (int8_t)start;
-                            s_key_slot[k]  = (int8_t)dst;
-                        } else {
-                            s_key_start[k] = -1;
-                        }
-                    }
-                }
-            }
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        uint16_t loop = track_loop(t);
+        uint16_t head = s_tracks[t].head;
+        if (!s_start_pending) {
+            head = (uint16_t)((head + 1) % loop);
+            s_tracks[t].head = head;
         }
-        s_pend_count   = 0;
-        s_play_pending = false;
-        s_playing      = true;
-        s_step         = start;
-        portEXIT_CRITICAL(&s_pend_mux);
-
-        m1_drive_to(s_step);
-        fire_step_sounds(s_step);     /* play the first step at once */
-        ESP_LOGI(TAG, "PLAY @ step %u (next beat)", step);
-        seq_page_request_refresh();
-        return;
+        fire_step(t, head);
     }
+    s_start_pending = false;
 
-    if (!s_playing) return;
-
-    s_step = (uint8_t)(step % s_len);
-    m1_drive_to(s_step);
-    fire_step_sounds(s_step);             /* immediate — no poll wait */
+    dial_drive_to_head();
     seq_page_request_refresh();
 }
 
@@ -584,279 +1225,267 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
 
 void seq_key_event(uint8_t note, uint8_t velocity, bool on)
 {
-    if (note < 60 || note > 72) return;   /* C4..B4 + C-HIGH */
-    uint8_t idx = (uint8_t)(note - 60);   /* 0..12 */
+    if (note < 60 || note > 72) return;
+    uint8_t key = (uint8_t)(note - 60);
 
-    /* REC armed + stopped: the FIRST recordable note starts the transport —
-     * it rolls at the NEXT beat pulse (≤ one step of latency).  Opening
-     * notes are staged on the cursor step; the pulse handler relocates
-     * them to the take's real first step with their timing intact. */
-    bool recordable = true;
-    if (s_role == SEQ_ROLE_DRUM && note != 72) {
-        recordable = false;
-        for (int i = 0; i < SEQ_DRUM_KEYS; i++) {
-            if (s_white_keys[i] == note) { recordable = true; break; }
-        }
-    }
-    if (on && recordable && s_rec && s_rec_armed &&
-        !s_playing && !s_play_pending) {
-        s_rec_armed    = false;
-        s_step         = s_cursor;
-        s_play_pending = true;
-        s_rec_first_us = esp_timer_get_time();
-        ESP_LOGI(TAG, "REC trigger — ARMED @ step %u", s_cursor);
-        seq_page_request_refresh();
-    }
-
-    /* ── DRUM role: white keys + C-HIGH = kit (one-shot, preview + capture) ── */
-    if (s_role == SEQ_ROLE_DRUM) {
-        if (!on) return;
-        int d = -1;
-        if (note == 72) {
-            d = 7;                            /* C-HIGH = CRASH */
-        } else {
-            for (int i = 0; i < SEQ_DRUM_KEYS; i++) {
-                if (s_white_keys[i] == note) { d = i; break; }
-            }
-        }
-        if (d < 0) return;                    /* black keys inert */
-        sound_comm_drum_note(s_drum_notes[d], 100); /* live preview */
-        if (s_rec) {
-            s_drum_bits[s_step] |= (uint8_t)(1u << d);
-            ESP_LOGI(TAG, "REC drum %s @ step %u", s_drum_names[d], s_step);
+    /* KEYS assignment sub-mode: a key press selects its target. */
+    if (s_popup == SEQ_POPUP_TRACK &&
+        s_popup_item == 2 &&
+        s_tracks[s_sel_track].type == SEQ_TRACK_SAMPLER) {
+        if (on) {
+            s_assign_key = (int8_t)key;
+            track_key_sound(s_sel_track, true, key, velocity);
             seq_page_request_refresh();
+        } else {
+            track_key_sound(s_sel_track, false, key, 0);
         }
         return;
     }
 
-    /* ── OCTAVE / SAMPLE roles: melodic key ── */
-    int midi = (int)note + ((int)s_octave - 4) * 12;
-    if (midi < 0)   midi = 0;
-    if (midi > 127) midi = 127;
-
+    uint8_t t = s_sel_track;
     if (on) {
-        s_key_midi[idx] = (uint8_t)midi;
-        s_key_press_us[idx] = esp_timer_get_time();
-        sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi,
-                             velocity ? velocity : 100);
-        if (s_rec) {
-            /* Sub-step capture: offset = time since the step boundary —
-             * or, while an armed take waits for its start pulse, since the
-             * take's first press (so an opening figure keeps its timing).
-             * Notes captured during the ARMED window are staged so the
-             * start pulse can relocate them to the take's first step. */
-            uint32_t tpt  = seq_us_per_tick();
-            int64_t  base = s_play_pending ? s_rec_first_us : s_last_pulse_us;
-            int off = (int)((s_key_press_us[idx] - base +
-                             (int64_t)tpt / 2) / (int64_t)tpt);
-            if (off < 0) off = 0;
-            if (off > SEQ_TICKS_PER_STEP - 1) off = SEQ_TICKS_PER_STEP - 1;
-
-            bool full = false;
-            portENTER_CRITICAL(&s_pend_mux);
-            bool    staging = s_play_pending;
-            uint8_t step    = s_step;          /* consistent snapshot */
-            int slot = -1;
-            for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
-                if (!s_note_midi[step][n]) { slot = n; break; }
+        track_key_sound(t, true, key, velocity);
+        if (s_popup == SEQ_POPUP_NONE) {
+            if (s_transport == SEQ_TRANSPORT_REC) {
+                record_key_on(t, key, velocity);
+            } else if (s_transport == SEQ_TRANSPORT_STOP) {
+                edit_toggle(t, key, velocity);
             }
-            if (slot >= 0) {
-                s_note_midi[step][slot] = (uint8_t)midi;
-                s_note_tick[step][slot] = (uint8_t)off;
-                s_note_dur [step][slot] = 1;      /* until release */
-                s_key_start[idx] = (int8_t)step;
-                s_key_slot [idx] = (int8_t)slot;
-                s_key_off_t[idx] = (uint8_t)off;
-                if (staging && s_pend_count < SEQ_PEND_MAX) {
-                    s_pend_slot[s_pend_count++] = (uint8_t)slot;
-                }
-            } else {
-                full = true;
-            }
-            portEXIT_CRITICAL(&s_pend_mux);
-            if (full) ESP_LOGW(TAG, "step %u note slots full", s_step);
         }
     } else {
-        sound_comm_send_note(CMD_NOTE_OFF, s_key_midi[idx], 0);
-        int done_midi = -1, done_start = 0, done_off = 0, done_dur = 0;
-        portENTER_CRITICAL(&s_pend_mux);
-        if (s_key_start[idx] >= 0) {
-            uint8_t start = (uint8_t)s_key_start[idx];
-            uint8_t slot  = (uint8_t)s_key_slot[idx];
-            s_key_start[idx] = -1;
-            if (s_rec && slot < SEQ_NOTE_SLOTS &&
-                s_note_midi[start][slot] != 0) {
-                /* Held duration measured from the real press timestamp —
-                 * tick resolution, not whole steps. */
-                uint32_t tpt = seq_us_per_tick();
-                int64_t held = esp_timer_get_time() - s_key_press_us[idx];
-                int dur = (int)((held + (int64_t)tpt / 2) / (int64_t)tpt);
-                if (dur < 1) dur = 1;
-                if (dur > SEQ_MAX_DUR_TICKS) dur = SEQ_MAX_DUR_TICKS;
-                s_note_dur[start][slot] = (uint8_t)dur;
-                done_midi  = s_note_midi[start][slot];
-                done_start = start;
-                done_off   = s_key_off_t[idx];
-                done_dur   = dur;
+        track_key_sound(t, false, key, 0);
+        if (s_transport == SEQ_TRANSPORT_REC) record_key_off(key);
+    }
+}
+
+/* ═══════════════════════════════════════════════
+ *  AUX handling (double-tap / hold)
+ * ═══════════════════════════════════════════════ */
+
+static void aux_press(uint8_t i)
+{
+    seq_aux_t *a = &s_aux[i];
+    a->second = (a->state == 2);   /* second tap landing */
+    a->state  = 1;
+    a->hold_fired = false;
+    a->t_press = esp_timer_get_time();
+    if (a->second) {
+        /* Cancel the pending single-tap action. */
+        a->t_release = 0;
+    }
+}
+
+static void aux_action_single(uint8_t i)
+{
+    switch (i) {
+    case 0:
+        /* AUX1 tap: nothing (double-tap opens the FX popup). */
+        break;
+    case 1:
+        if (s_popup == SEQ_POPUP_NONE) transport_toggle();
+        break;
+    case 2:
+        if (s_popup == SEQ_POPUP_NONE) rec_toggle();
+        break;
+    default: break;
+    }
+}
+
+static void aux_action_double(uint8_t i)
+{
+    switch (i) {
+    case 0: popup_set(SEQ_POPUP_FX);     break;
+    case 1: popup_set(SEQ_POPUP_TRACK);  break;
+    case 2: popup_set(SEQ_POPUP_MASTER); break;
+    default: break;
+    }
+}
+
+static void aux_action_hold(uint8_t i)
+{
+    switch (i) {
+    case 0: clear_track(s_sel_track); break;
+    case 2: clear_all();              break;
+    default: break;                   /* AUX2 hold: unused */
+    }
+}
+
+void seq_aux1_press(void) { aux_press(0); }
+void seq_aux2_press(void) { aux_press(1); }
+void seq_aux3_press(void) { aux_press(2); }
+
+static void aux_poll_one(uint8_t i, bool pressed)
+{
+    seq_aux_t *a = &s_aux[i];
+    int64_t now = esp_timer_get_time();
+
+    if (a->state == 1) {
+        if (!pressed) {
+            if (a->hold_fired) {
+                a->state = 0;
+            } else if (a->second) {
+                a->state = 0;
+                aux_action_double(i);
+            } else {
+                a->state = 2;
+                a->t_release = now;
             }
+        } else if (!a->hold_fired &&
+                   (now - a->t_press) >= (int64_t)SEQ_AUX_HOLD_MS * 1000) {
+            a->hold_fired = true;
+            aux_action_hold(i);
         }
-        portEXIT_CRITICAL(&s_pend_mux);
-        if (done_midi >= 0) {
-            ESP_LOGI(TAG, "REC note %u @ S%u off%u dur%ut",
-                     done_midi, done_start, (unsigned)done_off,
-                     (unsigned)done_dur);
-            seq_page_request_refresh();
+    } else if (a->state == 2) {
+        if ((now - a->t_release) >= (int64_t)SEQ_AUX_DOUBLE_MS * 1000) {
+            a->state = 0;
+            aux_action_single(i);
         }
     }
 }
 
 /* ═══════════════════════════════════════════════
- *  C-HIGH: cycle the M0 role
+ *  Lifecycle
  * ═══════════════════════════════════════════════ */
 
-void seq_cycle_role(void)
+/* Defaults, applied once: every track is a 1-bar NOTES track on patch 0
+ * (Junos "Brass Set 1"); FX start at "untouched" values. */
+static void defaults_init(void)
 {
-    s_role = (seq_role_t)(((int)s_role + 1) % SEQ_ROLE_COUNT);
-    apply_role();
+    static bool done;
+    if (done) return;
+    done = true;
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        s_tracks[t].type   = SEQ_TRACK_NOTES;
+        s_tracks[t].bars   = 1;
+        s_tracks[t].octave = 0;
+        s_tracks[t].patch  = 0;
+        s_tracks[t].fx[SEQ_FX_ATK]   = 0;
+        s_tracks[t].fx[SEQ_FX_LPF]   = 127;
+        s_tracks[t].fx[SEQ_FX_HPF]   = 0;
+        s_tracks[t].fx[SEQ_FX_PITCH] = 64;
+        s_tracks[t].fx[SEQ_FX_REL]   = 0;
+        s_tracks[t].fx[SEQ_FX_PAN]   = 64;
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            s_tracks[t].kit[k].kind = SEQ_KIT_NONE;
+            s_tracks[t].kit[k].val  = 0;
+            s_tracks[t].kit[k].bank = 0xFF;
+        }
+    }
 }
 
-/* ═══════════════════════════════════════════════
- *  AUX handling (press edges from synthesizer_app)
- * ═══════════════════════════════════════════════ */
-
-void seq_aux1_press(void)
+static void storage_alloc(void)
 {
-    s_aux1_wait       = true;
-    s_aux1_hold_fired = false;
-    s_aux1_press_us   = esp_timer_get_time();
+    defaults_init();
+    if (s_steps_cap) return;
+    size_t bytes = (size_t)SEQ_STEPS_MAX * SEQ_EVTS_PER_STEP *
+                   sizeof(seq_evt_t);
+    bool ok = true;
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        s_tracks[t].ev = (seq_evt_t *)heap_caps_malloc(
+            bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_tracks[t].ev) s_tracks[t].ev = malloc(bytes);
+        if (!s_tracks[t].ev) ok = false;
+    }
+    if (ok) {
+        s_steps_cap = SEQ_STEPS_MAX;
+    } else {
+        /* Degraded fallback: 128 steps per track in internal RAM. */
+        for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+            if (s_tracks[t].ev) { free(s_tracks[t].ev); s_tracks[t].ev = NULL; }
+        }
+        size_t small = 128u * SEQ_EVTS_PER_STEP * sizeof(seq_evt_t);
+        for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+            s_tracks[t].ev = malloc(small);
+            if (!s_tracks[t].ev) {
+                ESP_LOGE(TAG, "pattern storage allocation failed");
+                s_steps_cap = 0;
+                return;
+            }
+        }
+        s_steps_cap = 128;
+        ESP_LOGW(TAG, "PSRAM unavailable — loop length capped at %u steps",
+                 (unsigned)s_steps_cap);
+    }
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        uint32_t total = (uint32_t)s_steps_cap * SEQ_EVTS_PER_STEP;
+        for (uint32_t i = 0; i < total; i++) s_tracks[t].ev[i].key = 0xFF;
+    }
 }
 
-void seq_aux2_press(void)
+static void apply_m0(void)
 {
-    s_aux2_wait       = true;
-    s_aux2_hold_fired = false;
-    s_aux2_press_us   = esp_timer_get_time();
+    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(0, SEQ_M0_DETENTS);
+    uint8_t notch = s_m0_notch_last;
+    if (notch == 0xFF) notch = (uint8_t)(s_sel_track * 3);
+    s_m0_drive_notch  = notch;
+    s_m0_drive_active = true;
+    s_m0_drive_us     = esp_timer_get_time();
+    motor_comm_set_angle(0, (uint16_t)((uint32_t)notch * 36000u / SEQ_M0_DETENTS));
 }
 
-void seq_aux3_press(void)
+void seq_mode_enter(void)
 {
-    s_aux3_wait       = true;
-    s_aux3_hold_fired = false;
-    s_aux3_press_us   = esp_timer_get_time();
+    storage_alloc();
+
+    s_transport = SEQ_TRANSPORT_STOP;
+    s_start_pending = false;
+    micro_init_once();
+    micro_clear();
+    s_popup = SEQ_POPUP_NONE;
+    s_assign_key = -1;
+    for (int i = 0; i < 3; i++) {
+        s_aux[i].state = 0;
+        s_aux[i].second = false;
+        s_aux[i].hold_fired = false;
+    }
+    for (int k = 0; k < SEQ_KEYS; k++) s_rec_key_active[k] = false;
+    s_last_pulse_us = esp_timer_get_time();
+    s_step_us = s_last_pulse_us;
+    s_dial_notch = 0xFF;
+    s_drive_active = false;
+    s_m0_applied = false;   /* re-applied by the first poll tick */
+
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        send_track_setup(t);          /* NOTES: patch; SAMPLER: release */
+        send_track_kit(t);
+        send_track_fx(t);
+    }
+
+    sound_comm_drums_on();
+    sound_comm_set_bpm(s_bpm);
+    sound_comm_set_pattern_len(16);
+    sound_comm_sequencer_run(true);
+    sound_comm_sequencer_clear();
+
+    s_dial_pos = s_tracks[s_sel_track].head;
+    dial_drive_to_head();
+    apply_m0();
+
+    ESP_LOGI(TAG, "Entered | %u tracks | TS %u/%u | BPM %u | %s",
+             (unsigned)SEQ_TRACKS, ts_num(), ts_den(), (unsigned)s_bpm,
+             s_free_mode ? "FREE" : "QNT");
+    seq_page_request_refresh();
 }
 
-/* Called when the SFX browser (or anything else) re-applied the motor
- * table behind our back — forces a one-shot M0 role re-apply in seq_poll. */
+void seq_mode_exit(void)
+{
+    s_transport = SEQ_TRANSPORT_STOP;
+    s_start_pending = false;
+    micro_clear();
+    for (int k = 0; k < SEQ_KEYS; k++) s_rec_key_active[k] = false;
+    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        sound_comm_seq_track_setup(t, SEQ_TRACK_OFF, 0);  /* free synths */
+    }
+    sound_comm_sequencer_run(false);
+    sound_comm_drums_off();
+    ESP_LOGI(TAG, "Exit | patterns kept");
+}
+
 void seq_request_motor_resync(void)
 {
-    s_role_applied = false;
-}
-
-/* AUX1 hold (>=600 ms) = cycle the loop length: 16 → 32 → 48 → 64 → 16.
- * Data beyond the active length is KEPT — shrinking only silences it. */
-static void aux1_hold(void)
-{
-    uint8_t nl = (uint8_t)(s_len + SEQ_STEPS);
-    if (nl > SEQ_STEPS_MAX) nl = SEQ_STEPS;
-    s_len = nl;
-    if (s_cursor >= s_len) {
-        s_cursor = 0;
-        if (!s_playing && !s_play_pending) {
-            s_step = 0;
-            m1_drive_to(s_cursor);      /* disc follows the clamp */
-        }
-    }
-    sound_comm_set_pattern_len(s_len);
-    ESP_LOGI(TAG, "Pattern length -> %u steps (AUX1 hold)", (unsigned)s_len);
-    seq_page_request_refresh();
-}
-
-/* AUX2 tap = play / stop */
-static void transport_tap(void)
-{
-    if (s_playing || s_play_pending) {
-        /* STOP: remove any schedule AND cut every sounding voice —
-         * clearing the sequencer alone leaves sustained notes ringing. */
-        s_playing      = false;
-        s_play_pending = false;
-        s_cursor       = s_step;
-        micro_clear();               /* drop any queued sub-step events */
-        portENTER_CRITICAL(&s_pend_mux);
-        s_pend_count = 0;            /* staged notes stay on their step */
-        portEXIT_CRITICAL(&s_pend_mux);
-        sound_comm_sequencer_clear();
-        sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
-        sound_comm_drums_off();
-        /* Still in REC mode: re-arm so the next note starts a new take. */
-        s_rec_armed    = s_rec;
-        ESP_LOGI(TAG, "STOP @ step %u%s", s_cursor,
-                 s_rec_armed ? " — REC armed" : "");
-    } else {
-        /* START: arm and wait for the pulse on the anchor step (on-grid) */
-        s_rec_armed    = false;
-        s_step         = s_cursor;
-        s_play_pending = true;
-        s_rec_first_us = esp_timer_get_time();
-        micro_clear();               /* fresh slate per play */
-        ESP_LOGI(TAG, "ARMED @ step %u — starts on next beat", s_cursor);
-    }
-    seq_page_request_refresh();
-}
-
-/* AUX3 tap = REC toggle.
- *  - REC off → arm: the transport does NOT run until the first note is
- *    pressed (then it starts at the next beat pulse).
- *  - REC on  → finish the take: REC turns off AND the transport STOPS
- *    (pressing the REC button a second time ends the recording, like the
- *    record button on a tape machine). */
-static void aux3_tap(void)
-{
-    if (!s_rec) {
-        s_rec = true;
-        if (!s_playing && !s_play_pending) {
-            s_rec_armed = true;
-            ESP_LOGI(TAG, "REC ON — armed, play a note to start");
-        } else {
-            ESP_LOGI(TAG, "REC ON (dub over playback)");
-        }
-    } else {
-        s_rec       = false;
-        s_rec_armed = false;
-        if (s_playing || s_play_pending) {
-            transport_tap();           /* stop: cut notes + clear schedule */
-            ESP_LOGI(TAG, "REC OFF — take stopped");
-        } else {
-            ESP_LOGI(TAG, "REC OFF");
-        }
-    }
-    seq_page_request_refresh();
-}
-
-/* AUX3 hold = clear song */
-static void clear_song(void)
-{
-    portENTER_CRITICAL(&s_pend_mux);
-    memset(s_note_midi, 0, sizeof(s_note_midi));
-    memset(s_note_tick, 0, sizeof(s_note_tick));
-    memset(s_note_dur,  0, sizeof(s_note_dur));
-    memset(s_drum_bits, 0, sizeof(s_drum_bits));
-    for (int i = 0; i < 13; i++) {
-        s_key_midi[i]  = 0;
-        s_key_start[i] = -1;
-        s_key_slot[i]  = -1;
-        s_key_off_t[i] = 0;
-    }
-    s_pend_count = 0;
-    portEXIT_CRITICAL(&s_pend_mux);
-    micro_clear();
-    s_cursor = 0;
-    s_step   = 0;
-    sound_comm_sequencer_clear();      /* wipe any schedule (AMY S4096 reset) */
-    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
-    sound_comm_drums_off();
-    m1_drive_to(0);                    /* park the playhead disc at step 0 */
-    ESP_LOGI(TAG, "Song cleared");
-    seq_page_request_refresh();
+    s_m0_applied = false;
 }
 
 /* ═══════════════════════════════════════════════
@@ -867,10 +1496,8 @@ void seq_poll(void)
 {
     int64_t now = esp_timer_get_time();
 
-    /* ── Pulse-health watchdog: if the grid stalls while ARMED or
-     * PLAYING, re-push C's clock settings; after a few attempts while
-     * ARMED, force-start so the transport never hangs. ── */
-    if (s_playing || s_play_pending) {
+    /* ── Board C clock watchdog while rolling ── */
+    if (s_transport != SEQ_TRANSPORT_STOP) {
         if ((now - s_last_pulse_us) > 1500000 &&
             (now - s_last_resync_us) > 2000000) {
             s_last_resync_us = now;
@@ -879,88 +1506,59 @@ void seq_poll(void)
                      (unsigned)s_resync_attempts);
             sound_comm_drums_on();
             sound_comm_set_bpm(s_bpm);
-            sound_comm_set_pattern_len(s_len);
+            sound_comm_set_pattern_len(16);
             sound_comm_sequencer_run(true);
-            sound_comm_sequencer_clear();
-            if (s_play_pending && s_resync_attempts >= 3) {
-                s_play_pending = false;
-                s_playing      = true;
-                s_pend_count   = 0;      /* staged notes stay on the start step */
-                s_last_pulse_us = now;   /* grace period for the new clock */
-                ESP_LOGW(TAG, "Force-start @ step %u (off-grid)", s_step);
-                seq_page_request_refresh();
+            if (s_resync_attempts >= 3 && s_start_pending) {
+                s_start_pending = false;      /* force start off-grid */
+                s_step_us = now;
+                for (uint8_t t = 0; t < SEQ_TRACKS; t++)
+                    fire_step(t, s_tracks[t].head);
+                ESP_LOGW(TAG, "Force-started (off-grid)");
             }
         }
     } else {
-        s_last_pulse_us = now;   /* idle: nothing to watch */
+        s_last_pulse_us = now;
     }
 
-    /* Re-apply the M0 role once after the mode's motor table took over */
-    if (!s_role_applied) {
-        s_role_applied = true;
-        apply_role();
+    /* Re-apply M0 once after the mode's motor table took over. */
+    if (!s_m0_applied) {
+        s_m0_applied = true;
+        apply_m0();
     }
 
-    /* ── Debounced sample-slot arm + ack ── */
-    if (s_arm_pending_slot && !s_arm_waiting_ack &&
-        (now - s_arm_pending_us) > 300000) {
-        uint16_t slot = s_arm_pending_slot;
-        s_arm_pending_slot = 0;
-        s_arm_waiting_ack  = true;
-        s_arm_sent_us      = now;
-        ESP_LOGI(TAG, "Arming sample slot %u", (unsigned)slot);
-        sound_comm_slot_patch_arm(slot);
-    }
-    if (s_arm_waiting_ack) {
-        uint16_t slot = 0;
-        bool ok = false;
-        if (sound_comm_poll_slot_patch_arm(&slot, &ok)) {
-            s_arm_waiting_ack = false;
-            ESP_LOGI(TAG, "Sample slot %u %s", (unsigned)slot,
-                     ok ? "armed" : "FAILED");
-            seq_page_request_refresh();
-        } else if ((now - s_arm_sent_us) > 3000000) {
-            s_arm_waiting_ack = false;
-            ESP_LOGW(TAG, "Sample arm timeout (slot %u)", (unsigned)s_sample_slot);
+    /* ── AUX buttons ── */
+    aux_poll_one(0, s_btn_aux1_pressed);
+    aux_poll_one(1, s_btn_aux2_pressed);
+    aux_poll_one(2, s_btn_aux3_pressed);
+
+    /* ── Debounced sends to Board C ── */
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        if (s_setup_dirty[t] && (now - s_setup_us[t]) > 300000) {
+            s_setup_dirty[t] = false;
+            send_track_setup(t);
+        }
+        if (s_kit_dirty[t] && (now - s_kit_us[t]) > 250000) {
+            s_kit_dirty[t] = false;
+            send_track_kit(t);
+            /* Assignment settled: make sure its WAV slot has a bank. */
+            for (int k = 0; k < SEQ_KEYS; k++) {
+                if (s_tracks[t].kit[k].kind == SEQ_KIT_WAV)
+                    ensure_slot_bank(s_tracks[t].kit[k].val);
+            }
+        }
+        if (s_fx_dirty[t] && (now - s_fx_us[t]) > 80000) {
+            s_fx_dirty[t] = false;
+            send_track_fx(t);
         }
     }
-
-    /* ── AUX1: tap = role cycle, hold (>=600 ms) = loop length ── */
-    if (s_aux1_wait) {
-        if (!s_btn_aux1_pressed) {
-            if (!s_aux1_hold_fired) seq_cycle_role();
-            s_aux1_wait = false;
-        } else if (!s_aux1_hold_fired && (now - s_aux1_press_us) >= 600000) {
-            s_aux1_hold_fired = true;
-            aux1_hold();
-        }
+    if (s_bpm_dirty) {
+        s_bpm_dirty = false;
+        sound_comm_set_bpm(s_bpm);
+        seq_page_request_refresh();
     }
 
-    /* ── AUX2: tap = play/stop, hold (>=500 ms) = BPM +20 ── */
-    if (s_aux2_wait) {
-        if (!s_btn_aux2_pressed) {
-            if (!s_aux2_hold_fired) transport_tap();
-            s_aux2_wait = false;
-        } else if (!s_aux2_hold_fired && (now - s_aux2_press_us) >= 500000) {
-            s_aux2_hold_fired = true;
-            s_bpm = (uint16_t)(s_bpm + 20);
-            if (s_bpm > 240) s_bpm = 60;
-            sound_comm_set_bpm(s_bpm);
-            ESP_LOGI(TAG, "BPM -> %u", (unsigned)s_bpm);
-            seq_page_request_refresh();
-        }
-    }
-
-    /* ── AUX3: tap = REC toggle, hold (>=1.5 s) = clear song ── */
-    if (s_aux3_wait) {
-        if (!s_btn_aux3_pressed) {
-            if (!s_aux3_hold_fired) aux3_tap();
-            s_aux3_wait = false;
-        } else if (!s_aux3_hold_fired && (now - s_aux3_press_us) >= 1500000) {
-            s_aux3_hold_fired = true;
-            clear_song();
-        }
-    }
+    /* ── WAV bank loads for sampler kits ── */
+    bank_poll();
 
     /* ── Deferred UI refresh (try-lock; retries next tick if busy) ── */
     seq_page_process_deferred();
@@ -970,139 +1568,277 @@ void seq_poll(void)
  *  UI getters
  * ═══════════════════════════════════════════════ */
 
-bool       seq_is_playing(void)   { return s_playing || s_play_pending; }
-bool       seq_is_recording(void) { return s_rec; }
-bool       seq_is_rec_armed(void) { return s_rec && s_rec_armed; }
+seq_transport_t seq_get_transport(void) { return s_transport; }
+uint16_t seq_get_bpm(void) { return s_bpm; }
+uint8_t  seq_get_ts_index(void) { return s_ts_idx; }
+bool     seq_sampling_is_free(void) { return s_free_mode; }
 
-int64_t seq_pulse_age_ms(void)
+void seq_get_ts_str(char *buf, size_t n)
 {
-    return (esp_timer_get_time() - s_last_pulse_us) / 1000;
+    if (buf && n) snprintf(buf, n, "%u/%u", ts_num(), ts_den());
 }
 
-void seq_debug_log_pulses(uint8_t count)
+uint8_t seq_get_selected_track(void) { return s_sel_track; }
+uint8_t seq_get_selected_fx(void) { return s_sel_fx; }
+bool seq_m0_in_fx_zone(void) { return s_m0_fx_zone; }
+
+seq_popup_t seq_get_popup(void) { return s_popup; }
+uint8_t seq_get_popup_item(void) { return s_popup_item; }
+int8_t seq_get_assign_key(void) { return s_assign_key; }
+
+const char *seq_fx_name(uint8_t fx)
 {
-    s_pulse_log_left = count;
+    static const char *names[SEQ_FX_COUNT] = {
+        "ATK", "LPF", "HPF", "PITCH", "REL", "PAN"
+    };
+    return (fx < SEQ_FX_COUNT) ? names[fx] : "?";
 }
 
-void seq_debug_log_micro(uint8_t count)
+uint8_t seq_get_fx_value(uint8_t track, uint8_t fx)
 {
-    s_micro_log_left = count;
+    if (track >= SEQ_TRACKS || fx >= SEQ_FX_COUNT) return 0;
+    return s_tracks[track].fx[fx];
 }
 
-void seq_debug_notch(uint8_t m1_notch)
+int8_t seq_get_fx_pitch_semi(uint8_t track)
 {
-    /* Faithful sim of a real turn: the physical disc moves too, so
-     * Board B's position reports agree with the scrubbed cursor (a sim
-     * that only moves the cursor gets bounced back by B's next report). */
-    uint8_t cur = (m1_notch >= SEQ_STEPS_MAX) ? (SEQ_STEPS_MAX - 1) : m1_notch;
-    seq_m1_scrub(cur);
-    m1_drive_to(cur);
+    if (track >= SEQ_TRACKS) return 0;
+    return (int8_t)fx_pitch_semi(track);
 }
 
-void seq_debug_cycle_len(void)
+uint8_t seq_get_track_type(uint8_t track)
 {
-    aux1_hold();
+    return (track < SEQ_TRACKS) ? s_tracks[track].type : SEQ_TRACK_NOTES;
 }
 
-uint8_t    seq_get_len(void)      { return s_len; }
-uint16_t   seq_get_bpm(void)      { return s_bpm; }
-seq_role_t seq_get_role(void)     { return s_role; }
-int16_t    seq_get_octave(void)   { return s_octave; }
-uint16_t   seq_get_sample_slot(void) { return s_sample_slot; }
-
-uint8_t seq_get_step(void)
+uint8_t seq_get_track_bars(uint8_t track)
 {
-    return (s_playing || s_play_pending) ? s_step : s_cursor;
+    return (track < SEQ_TRACKS) ? s_tracks[track].bars : 1;
 }
 
-bool seq_step_has_note(uint8_t step)
+int8_t seq_get_track_octave(uint8_t track)
 {
-    if (step >= s_len) return false;
-    for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
-        if (s_note_midi[step][n]) return true;
+    return (track < SEQ_TRACKS) ? s_tracks[track].octave : 0;
+}
+
+uint16_t seq_get_track_patch(uint8_t track)
+{
+    return (track < SEQ_TRACKS) ? s_tracks[track].patch : 0;
+}
+
+uint16_t seq_get_track_head(uint8_t track)
+{
+    return (track < SEQ_TRACKS) ? s_tracks[track].head : 0;
+}
+
+uint16_t seq_get_track_loop_steps(uint8_t track)
+{
+    return (track < SEQ_TRACKS) ? track_loop(track) : 0;
+}
+
+void seq_get_track_desc(uint8_t track, char *buf, size_t n)
+{
+    if (!buf || n == 0) return;
+    buf[0] = '\0';
+    if (track >= SEQ_TRACKS) return;
+    if (s_tracks[track].type == SEQ_TRACK_NOTES) {
+        snprintf(buf, n, "%s", sfx_get_patch_name(s_tracks[track].patch));
+    } else {
+        int wav = 0, drum = 0;
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            if (s_tracks[track].kit[k].kind == SEQ_KIT_WAV) wav++;
+            else if (s_tracks[track].kit[k].kind == SEQ_KIT_DRUM) drum++;
+        }
+        snprintf(buf, n, "%d WAV + %d DRUM", wav, drum);
     }
-    return false;
 }
 
-bool seq_step_has_drum(uint8_t step)
+uint8_t seq_track_step_activity(uint8_t track, uint16_t step)
 {
-    return (step < s_len) && (s_drum_bits[step] != 0);
-}
-
-uint8_t seq_step_activity(uint8_t step)
-{
-    if (step >= s_len) return 0;
+    if (track >= SEQ_TRACKS || step >= s_steps_cap) return 0;
     int cnt = 0;
-    for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
-        if (s_note_midi[step][n]) cnt++;
+    for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+        seq_evt_t *e = evt_at(track, step, s);
+        if (e && e->key != 0xFF) cnt++;
     }
-    uint8_t bits = s_drum_bits[step];
-    while (bits) { cnt += (bits & 1u); bits >>= 1; }
     if (cnt == 0) return 0;
     if (cnt == 1) return 1;
     if (cnt <= 3) return 2;
     return 3;
 }
 
+bool seq_track_step_red(uint8_t track, uint16_t step)
+{
+    if (track >= SEQ_TRACKS || track != s_sel_track) return false;
+    if (s_transport != SEQ_TRANSPORT_REC) return false;
+    return step_has_events(track, step);
+}
+
 void seq_format_step_info(char *buf, size_t n)
 {
     if (!buf || n == 0) return;
     buf[0] = '\0';
-
-    uint8_t st = (s_playing || s_play_pending) ? s_step : s_cursor;
+    uint8_t t = s_sel_track;
+    uint16_t step = s_tracks[t].head;
     size_t used = 0;
-    bool   any  = false;
+    bool any = false;
 
-    for (int k = 0; k < SEQ_NOTE_SLOTS; k++) {
-        if (!s_note_midi[st][k]) continue;
-        int m = s_note_midi[st][k];
-        if (used + 8 >= n) break;
-        int w = snprintf(buf + used, n - used, "%s%s%d",
-                         any ? " " : "", s_note_names[m % 12], m / 12 - 1);
+    for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+        seq_evt_t *e = evt_at(t, step, s);
+        if (!e || e->key == 0xFF) continue;
+        char item[24];
+        if (s_tracks[t].type == SEQ_TRACK_NOTES) {
+            uint8_t midi = event_midi(t, e->key);
+            snprintf(item, sizeof(item), "%s%d",
+                     s_note_names[midi % 12], (int)(midi / 12) - 1);
+        } else {
+            seq_get_key_sound_name(t, e->key, item, sizeof(item));
+        }
+        int w = snprintf(buf + used, n - used, "%s%s", any ? " " : "", item);
         if (w > 0) used += (size_t)w;
         any = true;
-    }
-    for (int d = 0; d < SEQ_DRUMS; d++) {
-        if (!(s_drum_bits[st] & (1u << d))) continue;
         if (used + 8 >= n) break;
-        int w = snprintf(buf + used, n - used, "%s%s",
-                         any ? " " : "", s_drum_names[d]);
-        if (w > 0) used += (size_t)w;
-        any = true;
     }
-    if (!any) {
-        snprintf(buf, n, "EMPTY");
+    if (!any) snprintf(buf, n, "EMPTY");
+}
+
+/* ═══════════════════════════════════════════════
+ *  Debug helpers
+ * ═══════════════════════════════════════════════ */
+
+void seq_debug_log_pulses(uint8_t count) { s_pulse_log_left = count; }
+
+void seq_debug_log_notches(uint8_t count) { s_notch_log_left = count; }
+
+/** Inject raw Board-B style notch frames (same path as real reports).
+ *  Negative values are relative to the last reported position. */
+void seq_debug_inject_m1(int m1_notch)
+{
+    int base = (s_dial_notch == 0xFF) ? 0 : (int)s_dial_notch;
+    int n = (m1_notch >= 0) ? m1_notch : base + m1_notch + SEQ_M1_DETENTS;
+    n %= SEQ_M1_DETENTS;
+    m1_notch_update((uint8_t)n);
+}
+
+void seq_debug_inject_m0(int m0_notch)
+{
+    int base = (s_m0_notch_last == 0xFF) ? 0 : (int)s_m0_notch_last;
+    int n = (m0_notch >= 0) ? m0_notch : base + m0_notch + SEQ_M0_DETENTS;
+    n %= SEQ_M0_DETENTS;
+    m0_notch_update((uint8_t)n);
+}
+
+/** Notch simulators.  Values >= 0 are absolute detent positions; negative
+ *  values are relative to the current position (counter-clockwise). */
+void seq_debug_notch(int m1_notch)
+{
+    int n = (m1_notch >= 0) ? m1_notch
+                            : (int)s_dial_notch + m1_notch + SEQ_M1_DETENTS;
+    n %= SEQ_M1_DETENTS;
+    s_drive_active = false;              /* simulate a real user turn */
+    m1_notch_update((uint8_t)n);
+    /* Move the physical disc too (echo frames of that move are ignored). */
+    s_drive_notch     = (uint8_t)n;
+    s_drive_active    = true;
+    s_drive_us        = esp_timer_get_time();
+    s_drive_settle_us = SEQ_M1_JUMP_SETTLE_US;
+    motor_comm_set_angle(1, (uint16_t)(n * 600));
+}
+
+void seq_debug_m0_notch(int m0_notch)
+{
+    int base = (s_m0_notch_last == 0xFF) ? 0 : (int)s_m0_notch_last;
+    int n = (m0_notch >= 0) ? m0_notch : base + m0_notch + SEQ_M0_DETENTS;
+    n %= SEQ_M0_DETENTS;
+    s_m0_drive_active = false;           /* simulate a real user turn */
+    m0_notch_update((uint8_t)n);
+    /* Move the physical disc too (echo frames of that move are ignored). */
+    s_m0_drive_notch  = (uint8_t)n;
+    s_m0_drive_active = true;
+    s_m0_drive_us     = esp_timer_get_time();
+    motor_comm_set_angle(0, (uint16_t)((uint32_t)n * 36000u / SEQ_M0_DETENTS));
+}
+
+void seq_debug_cycle_bars(void)
+{
+    uint8_t t = s_sel_track;
+    uint8_t bars = s_tracks[t].bars;
+    bars = (bars >= 4) ? 1 : (uint8_t)(bars * 2);
+    if (bars > SEQ_BARS_MAX) bars = SEQ_BARS_MAX;
+    s_tracks[t].bars = bars;
+    head_set(t, s_tracks[t].head);
+    s_dial_pos = s_tracks[t].head;
+    ESP_LOGI(TAG, "T%u loop -> %u bars (%u steps)", (unsigned)(t + 1),
+             (unsigned)bars, (unsigned)track_loop(t));
+    seq_page_request_refresh();
+}
+
+void seq_debug_set_key(uint8_t key_idx)
+{
+    if (key_idx < SEQ_KEYS) s_assign_key = (int8_t)key_idx;
+}
+
+/** One-line-per-track state dump (type, loop, pitch/kit, FX values). */
+void seq_debug_dump_tracks(void)
+{
+    ESP_LOGI(TAG, "TRK bpm=%u ts=%u/%u free=%d sel=%u popup=%d item=%u",
+             (unsigned)s_bpm, ts_num(), ts_den(), (int)s_free_mode,
+             (unsigned)(s_sel_track + 1), (int)s_popup, (unsigned)s_popup_item);
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        if (s_tracks[t].type == SEQ_TRACK_NOTES) {
+            ESP_LOGI(TAG, "TRK T%u NOTES bars=%u loop=%u patch=%u oct=%d "
+                          "fx=%u/%u/%u/%u/%u/%u head=%u",
+                     (unsigned)(t + 1), (unsigned)s_tracks[t].bars,
+                     (unsigned)track_loop(t), (unsigned)s_tracks[t].patch,
+                     (int)s_tracks[t].octave,
+                     s_tracks[t].fx[0], s_tracks[t].fx[1], s_tracks[t].fx[2],
+                     s_tracks[t].fx[3], s_tracks[t].fx[4], s_tracks[t].fx[5],
+                     (unsigned)s_tracks[t].head);
+        } else {
+            uint8_t assigned = 0;
+            char buf[192];
+            size_t used = 0;
+            buf[0] = '\0';
+            for (uint8_t k = 0; k < SEQ_KEYS; k++) {
+                if (s_tracks[t].kit[k].kind == SEQ_KIT_NONE) continue;
+                assigned++;
+                int w = snprintf(buf + used, sizeof(buf) - used, "%sk%u=%u:%u:%u",
+                                 used ? " " : "", (unsigned)k,
+                                 (unsigned)s_tracks[t].kit[k].kind,
+                                 (unsigned)s_tracks[t].kit[k].val,
+                                 (unsigned)s_tracks[t].kit[k].bank);
+                if (w > 0) used += (size_t)w;
+            }
+            ESP_LOGI(TAG, "TRK T%u SAMPLER bars=%u loop=%u keys=%u [%s] head=%u",
+                     (unsigned)(t + 1), (unsigned)s_tracks[t].bars,
+                     (unsigned)track_loop(t), (unsigned)assigned, buf,
+                     (unsigned)s_tracks[t].head);
+        }
     }
 }
 
-/* Remote-test helper: dump every non-empty step as "NOTE@tick+dur"
- * plus drum names, e.g. "PAT  3: E4@0+24 G4@3+8 KICK". */
 void seq_debug_dump_pattern(void)
 {
-    bool any = false;
-    for (int st = 0; st < s_len; st++) {
-        if (!seq_step_has_note((uint8_t)st) &&
-            !seq_step_has_drum((uint8_t)st)) continue;
-        any = true;
-        char buf[224];
-        size_t used = 0;
-        buf[0] = '\0';
-        for (int n = 0; n < SEQ_NOTE_SLOTS; n++) {
-            if (!s_note_midi[st][n]) continue;
-            int m = s_note_midi[st][n];
-            int w = snprintf(buf + used, sizeof(buf) - used, "%s%s%d@%u+%u",
-                             used ? " " : "", s_note_names[m % 12],
-                             m / 12 - 1, (unsigned)s_note_tick[st][n],
-                             (unsigned)s_note_dur[st][n]);
-            if (w > 0) used += (size_t)w;
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        bool any = false;
+        for (uint16_t st = 0; st < track_loop(t); st++) {
+            if (!step_has_events(t, st)) continue;
+            any = true;
+            char buf[160];
+            size_t used = 0;
+            buf[0] = '\0';
+            for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+                seq_evt_t *e = evt_at(t, st, s);
+                if (!e || e->key == 0xFF) continue;
+                int w = snprintf(buf + used, sizeof(buf) - used,
+                                 "%sk%u@%u+%u", used ? " " : "",
+                                 (unsigned)e->key, (unsigned)e->tick,
+                                 (unsigned)e->dur);
+                if (w > 0) used += (size_t)w;
+            }
+            ESP_LOGI(TAG, "PAT T%u %3u: %s", (unsigned)(t + 1),
+                     (unsigned)st, buf);
         }
-        for (int d = 0; d < SEQ_DRUMS; d++) {
-            if (!(s_drum_bits[st] & (1u << d))) continue;
-            int w = snprintf(buf + used, sizeof(buf) - used, "%s%s",
-                             used ? " " : "", s_drum_names[d]);
-            if (w > 0) used += (size_t)w;
-        }
-        ESP_LOGI(TAG, "PAT %2d: %s", st, buf);
+        if (!any) ESP_LOGI(TAG, "PAT T%u: (empty)", (unsigned)(t + 1));
     }
-    if (!any) ESP_LOGI(TAG, "PAT: (empty)");
 }

@@ -131,6 +131,17 @@
                                       * +dur_steps(1)+target(1)+tag(1)+tag_off(1) — schedule a
                                       * sequencer-page note (target: 0=GM drums, 1=current melodic,
                                       * 2=patch sampler). dur_steps=0 → no note-off (drums). */
+/* ── Sequencer track channels (4-track sequencer) ──
+ * Each track is an independent sound channel on Board C:
+ *   NOTES   — one factory patch per track, played via a per-track synth
+ *   SAMPLER — per-key sources (user WAV slot or built-in drum sample) */
+#define CMD_SEQ_TRK_SETUP       0x80 /* Board A→C: + track(1) + type(1) + patch_lo(1) + patch_hi(1)
+                                      *   type: SEQ_TRACK_NOTES / SEQ_TRACK_SAMPLER */
+#define CMD_SEQ_TRK_KIT         0x81 /* Board A→C: + track(1) + 13×{kind(1),val_lo(1),val_hi(1),bank(1)}
+                                      *   kind: SEQ_KIT_*; WAV: val=slot, bank; DRUM: val=drum note */
+#define CMD_SEQ_TRK_NOTE        0x82 /* Board A→C: + track(1) + on(1) + note(1) + vel(1) */
+#define CMD_SEQ_TRK_PARAM       0x83 /* Board A→C: + track(1) + param(1) + value(1)
+                                      *   param: SEQ_TRK_PARAM_* */
 /* ── Beat & Sampler · slot info / waveform / trim ── */
 #define CMD_SLOT_INFO          0x64  /* Board A→C: + slot_lo(1) + slot_hi(1) — query a slot's WAV info */
 #define CMD_SLOT_INFO_RESP     0x65  /* Board C→A: + slot(2)+ok(1)+rate_hz(4)+ch(1)+frames(4)+dur_ms(4)+trim_start(4)+trim_end(4) = 24B */
@@ -143,6 +154,31 @@
 #define DJ_MIX_MASTER          0x01
 #define DJ_MIX_EQ_TILT         0x02
 #define CMD_ACK_KEYPRESS       0xFD  /* Board C → A: ack for note on/off, + note(1) (legacy, deprecated) */
+
+/* ── Sequencer track channel enums ─────────────── */
+#define SEQ_TRK_COUNT     4
+#define SEQ_TRK_KEYS      13   /* C4..B4 + C-HIGH */
+
+typedef enum {
+    SEQ_TRACK_NOTES = 0,       /* one factory patch per track */
+    SEQ_TRACK_SAMPLER = 1,     /* per-key WAV slot / drum sample */
+    SEQ_TRACK_OFF = 0xFF       /* release the track's synth (mode exit) */
+} seq_track_type_t;
+
+typedef enum {
+    SEQ_KIT_NONE = 0,          /* key silent */
+    SEQ_KIT_WAV  = 1,          /* val = user WAV slot (258..359), bank = loaded bank */
+    SEQ_KIT_DRUM = 2           /* val = GM drum note */
+} seq_kit_kind_t;
+
+typedef enum {
+    SEQ_TRK_PARAM_ATK = 0,     /* ADSR attack 0..127 */
+    SEQ_TRK_PARAM_LPF = 1,     /* low-pass cutoff 0..127 */
+    SEQ_TRK_PARAM_HPF = 2,     /* high-pass cutoff 0..127 */
+    SEQ_TRK_PARAM_PITCH = 3,   /* reserved (Board A transposes NOTES tracks) */
+    SEQ_TRK_PARAM_REL = 4,     /* ADSR release 0..127 */
+    SEQ_TRK_PARAM_PAN = 5      /* pan 0..127, 64 = centre */
+} seq_trk_param_t;
 
 /* ── Enums ──────────────────────────────────────── */
 typedef enum {

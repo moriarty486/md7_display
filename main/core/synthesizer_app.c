@@ -378,19 +378,36 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
             /* Sequencer remote-test commands (same paths as the buttons) */
             else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
-            else if (strcmp(line, "sa1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1 role"); seq_cycle_role(); }
-            else if (strcmp(line, "sa2") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX2 tap"); seq_aux2_press(); }
-            else if (strcmp(line, "sa3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3 tap"); seq_aux3_press(); }
-            else if (strcmp(line, "sc7") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH"); seq_cycle_role(); }
+            else if (strcmp(line, "sa1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1"); seq_aux1_press(); }
+            else if (strcmp(line, "sa2") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX2"); seq_aux2_press(); }
+            else if (strcmp(line, "sa3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3"); seq_aux3_press(); }
             else if (strcmp(line, "sk") == 0) { ESP_LOGI(TAG, "SIM: SEQ key C4"); seq_key_event(60, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(60, 100, false); }
             else if (strcmp(line, "sh") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH key"); seq_key_event(72, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(72, 100, false); }
-            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? play=%d rec=%d step=%u/%u cursor-role=%d bpm=%u pulse_age=%lldms", seq_is_playing(), seq_is_recording(), seq_get_step(), seq_get_len(), (int)seq_get_role(), seq_get_bpm(), seq_pulse_age_ms()); }
-            else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop length"); seq_debug_cycle_len(); }
-            else if (line[0] == 'w' && line[1] >= '0' && line[1] <= '9') {
+            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? transport=%d track=%u head=%u/%u bars=%u bpm=%u popup=%d", (int)seq_get_transport(), (unsigned)seq_get_selected_track(), (unsigned)seq_get_track_head(seq_get_selected_track()), (unsigned)seq_get_track_loop_steps(seq_get_selected_track()), (unsigned)seq_get_track_bars(seq_get_selected_track()), (unsigned)seq_get_bpm(), (int)seq_get_popup()); }
+            else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop bars"); seq_debug_cycle_bars(); }
+            else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
+            else if (line[0] == 'w' && ((line[1] >= '0' && line[1] <= '9') ||
+                                       (line[1] == '-' && line[2] >= '0' && line[2] <= '9'))) {
                 ESP_LOGI(TAG, "SIM: M1 notch -> %d", atoi(&line[1]));
-                seq_debug_notch((uint8_t)atoi(&line[1]));
+                seq_debug_notch(atoi(&line[1]));
+            }
+            else if (line[0] == 'm' && ((line[1] >= '0' && line[1] <= '9') ||
+                                        (line[1] == '-' && line[2] >= '0' && line[2] <= '9'))) {
+                ESP_LOGI(TAG, "SIM: M0 notch -> %d", atoi(&line[1]));
+                seq_debug_m0_notch(atoi(&line[1]));
             }
             else if (strcmp(line, "pb") == 0) { ESP_LOGI(TAG, "SIM: log next 20 pulses"); seq_debug_log_pulses(20); }
+            else if (strcmp(line, "nb") == 0) { ESP_LOGI(TAG, "SIM: log next 30 notch frames"); seq_debug_log_notches(30); }
+            else if (line[0] == 'i' && ((line[1] >= '0' && line[1] <= '9') ||
+                                        (line[1] == '-' && line[2] >= '0' && line[2] <= '9'))) {
+                ESP_LOGI(TAG, "SIM: inject M1 frame %d", atoi(&line[1]));
+                seq_debug_inject_m1(atoi(&line[1]));
+            }
+            else if (line[0] == 'j' && ((line[1] >= '0' && line[1] <= '9') ||
+                                        (line[1] == '-' && line[2] >= '0' && line[2] <= '9'))) {
+                ESP_LOGI(TAG, "SIM: inject M0 frame %d", atoi(&line[1]));
+                seq_debug_inject_m0(atoi(&line[1]));
+            }
             else if (strcmp(line, "ch") == 0) {
                 ESP_LOGI(TAG, "SIM: chord C4 E4 G4");
                 seq_key_event(60, 100, true);
@@ -408,7 +425,6 @@ static void screen_capture_cmd_task(void *arg)
                 seq_key_event(67, 100, true); vTaskDelay(pdMS_TO_TICKS(25)); seq_key_event(67, 100, false);
                 seq_key_event(72, 100, true); vTaskDelay(pdMS_TO_TICKS(25)); seq_key_event(72, 100, false);
             }
-            else if (strcmp(line, "ml") == 0) { ESP_LOGI(TAG, "SIM: log 40 micro events"); seq_debug_log_micro(40); }
             else if (strcmp(line, "sp?") == 0) { ESP_LOGI(TAG, "SIM: pattern dump"); seq_debug_dump_pattern(); }
             else if (strcmp(line, "mi?") == 0) { ESP_LOGI(TAG, "SIM: mic status request"); sound_comm_mic_cmd(2); }
             else if (strcmp(line, "mv0") == 0)   { ESP_LOGI(TAG, "SIM: mic vol -> 0");   synthesizer_app_set_mic_vol(0); }

@@ -1709,6 +1709,44 @@ esp_err_t sound_comm_seq_note(uint8_t step, uint8_t pattern_len,
     return sound_comm_send_frame_fast(CMD_SEQ_NOTE, data, sizeof(data));
 }
 
+/* ── Sequencer track channels (4-track sequencer) ── */
+
+esp_err_t sound_comm_seq_track_setup(uint8_t track, uint8_t type,
+                                     uint16_t patch)
+{
+    uint8_t data[4] = { track, type, (uint8_t)(patch & 0xFF),
+                        (uint8_t)(patch >> 8) };
+    return sound_comm_send(CMD_SEQ_TRK_SETUP, data, sizeof(data));
+}
+
+esp_err_t sound_comm_seq_track_kit(uint8_t track,
+                                   const sound_comm_seq_kit_t kit[13])
+{
+    uint8_t data[1 + 13 * 4];
+    data[0] = track;
+    for (int i = 0; i < 13; i++) {
+        data[1 + i * 4]     = kit[i].kind;
+        data[1 + i * 4 + 1] = (uint8_t)(kit[i].val & 0xFF);
+        data[1 + i * 4 + 2] = (uint8_t)(kit[i].val >> 8);
+        data[1 + i * 4 + 3] = kit[i].bank;
+    }
+    return sound_comm_send(CMD_SEQ_TRK_KIT, data, sizeof(data));
+}
+
+esp_err_t sound_comm_seq_track_note(uint8_t track, bool on, uint8_t note,
+                                    uint8_t velocity)
+{
+    uint8_t data[4] = { track, on ? 1 : 0, note, velocity };
+    return sound_comm_send_frame_fast(CMD_SEQ_TRK_NOTE, data, sizeof(data));
+}
+
+esp_err_t sound_comm_seq_track_param(uint8_t track, uint8_t param,
+                                     uint8_t value)
+{
+    uint8_t data[3] = { track, param, value };
+    return sound_comm_send(CMD_SEQ_TRK_PARAM, data, sizeof(data));
+}
+
 esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity)
 {
     uint8_t data[2] = { drum_note, velocity };

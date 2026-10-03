@@ -1,17 +1,22 @@
 /*
- * ui_sequencer_mode.c — Sequencer page (Figma "Sequencer UI" design)
+ * ui_sequencer_mode.c — 4-track sequencer page (428x142)
  *
- * Layout is a 1:1 mapping of the Figma frames at 428×142:
- *   y 0-17  header   — title, PLAY/STOP chip, role chip, BAR/BEAT/STEP, BPM
- *   y 19-33 step map — 16 squares, brightness = step activity, cyan border
- *                       marks the playhead square
- *   y 34-48 step numbers 1..16
- *   y 49-69 NOTE row (teal cells)
- *   y 73-93 DRUM row (amber cells)
- *   y 98-112 footer — "S9: E4 G4 B4" left, "LEN 1 BAR" right
- *   y 124-138 legend line
+ * Layout:
+ *   y 0-17   header — SEQUENCER, transport chip, M0 chip, BPM/TS/mode
+ *   y 19-123 four track rows (26 px each):
+ *              [T#] [type / patch / octave]  [16-cell loop grid]
+ *              [LOOP n BARS / m ST]
+ *   y 126    legend line
  *
- * 2px white border on a NOTE/DRUM cell = playhead (cyan while stopped).
+ * The loop grid is one cell per slice of the track's loop (a cell can
+ * span several steps for long loops).  Cells light with the track's
+ * colour when the slice holds events; while REC is active the selected
+ * track's recorded cells turn RED.  The current head sits under a
+ * white (rolling) / ice (stopped) border.
+ *
+ * One popup panel is reused by all three popups (2x AUX1 = FX,
+ * 2x AUX2 = track settings, 2x AUX3 = master settings): M0 picks the
+ * item, M1 changes the value.
  */
 #include "ui_sequencer_mode.h"
 #include "modes/mode_sequencer.h"
@@ -22,8 +27,7 @@
 
 static volatile bool s_refresh_requested = false;
 
-/* Paint body — defined below; loads its own LVGL lock */
-void seq_page_refresh_locked(void);
+void seq_page_refresh_locked(void);   /* defined below */
 
 void seq_page_request_refresh(void) { s_refresh_requested = true; }
 
@@ -38,78 +42,71 @@ void seq_page_process_deferred(void)
     lvgl_port_unlock();
 }
 
-/* ── Colors (from Figma) ── */
+/* ── Colors ── */
 #define C_BG          0x0A0A0E
 #define C_TITLE       0x00FFCC
 #define C_CHIP_BG     0x141B2A
 #define C_PLAY        0x00FF44
+#define C_REC         0xFF3333
 #define C_GRAY        0x7A7F8C
+#define C_DIM         0x42506A
 #define C_WHITE       0xF2F5F7
-#define C_STEPNUM     0x42506A
-#define C_TEAL        0x00FFCC
-#define C_AMBER       0xFFAA00
-#define C_RED         0xFF3333
+#define C_NOTE_COL    0x00FFCC
+#define C_SMPL_COL    0xFFAA00
+#define C_SMPL_DIM    0x7A5600
+#define C_CELL_EMPTY  0x101720
+#define C_CELL_BORDER 0x223040
+#define C_CELL_L1     0x0B5A4A
+#define C_CELL_L2     0x0AA07F
+#define C_SEL_BORDER  0xFFFFFF
 #define C_ICE         0x55CCFF
-#define C_CELL_BORDER 0x334455
-#define C_CELL_EMPTY  0x05070A
-#define C_MAP_BORDER  0x223040
-#define C_MAP_EMPTY   0x101720
-#define C_MAP_L1      0x05856B   /* 0.5 alpha teal on bg  */
-#define C_MAP_L2      0x03B592   /* 0.7 alpha teal on bg  */
-#define C_MAP_L3      0x02DAAF   /* 0.85 alpha teal on bg */
-#define C_DRUM_ROLE   0xFFAA00
-#define C_SAMPLE_ROLE 0x55CCFF
+#define C_PANEL_BG    0x0D1420
+#define C_PANEL_BRD   0x2A3A55
 
-/* ── Geometry (Figma) ── */
-static const lv_coord_t s_cell_x[16] = {
-    41, 64, 87, 110, 136, 159, 182, 205, 231, 254, 277, 300, 326, 349, 372, 395
-};
-static const lv_coord_t s_map_x[16] = {
-    5, 21, 37, 53, 73, 89, 105, 121, 141, 157, 173, 189, 209, 225, 241, 257
-};
-#define CELL_W   21
-#define CELL_H   20
-#define NOTE_Y   49
-#define DRUM_Y   73
-#define MAP_Y    19
-#define MAP_SZ   14
+/* ── Geometry ── */
+#define ROW_Y0     19
+#define ROW_H      26
+#define GRID_X     150
+#define GRID_CELLS 16
+#define CELL_W     16
+#define CELL_H     22
+#define CELL_Y_OFF 2
 
 /* ── Widgets ── */
-static lv_obj_t *s_play_chip   = NULL;
-static lv_obj_t *s_play_lbl    = NULL;
-static lv_obj_t *s_role_chip   = NULL;
-static lv_obj_t *s_role_lbl    = NULL;
-static lv_obj_t *s_bar_lbl     = NULL;
-static lv_obj_t *s_bpm_lbl     = NULL;
-static lv_obj_t *s_map_sq[16]  = {NULL};
-static lv_obj_t *s_num_lbl[16] = {NULL};
-static lv_obj_t *s_note_cell[16] = {NULL};
-static lv_obj_t *s_drum_cell[16] = {NULL};
-static lv_obj_t *s_foot_idx    = NULL;
-static lv_obj_t *s_foot_info   = NULL;
-static lv_obj_t *s_foot_len    = NULL;
+static lv_obj_t *s_play_chip;
+static lv_obj_t *s_play_lbl;
+static lv_obj_t *s_m0_chip;
+static lv_obj_t *s_m0_lbl;
+static lv_obj_t *s_master_lbl;
 
-/* ── Private bg styles (mutated in place, no remove/add) ── */
-static lv_style_t s_map_styles[16];
-static lv_style_t s_note_styles[16];
-static lv_style_t s_drum_styles[16];
+static lv_obj_t *s_row_chip[SEQ_TRACKS];
+static lv_obj_t *s_row_info[SEQ_TRACKS];
+static lv_obj_t *s_row_loop[SEQ_TRACKS];
+static lv_obj_t *s_cell[SEQ_TRACKS][GRID_CELLS];
 
-/* ── Repaint caches — avoid pointless invalidations ── */
-static uint32_t s_c_map[16];
-static uint32_t s_c_note[16];
-static uint32_t s_c_drum[16];
-static char     s_t_play[8]  = "";
-static char     s_t_role[20] = "";
-static char     s_t_bar[28]  = "";
-static char     s_t_bpm[12]  = "";
-static char     s_t_idx[8]   = "";
-static char     s_t_info[64] = "";
-static char     s_t_len[16]  = "";
-static uint32_t s_c_play_border = 0;
-static uint32_t s_c_role_border = 0;
-static uint32_t s_c_role_text   = 0;
-static int      s_prev_marker   = -1;
-static uint32_t s_prev_marker_col = 0;
+/* Single popup panel — rows are reused by every popup (the LVGL pool is
+ * too tight for three separate panel trees). */
+static lv_obj_t *s_pop_panel;
+static lv_obj_t *s_pop_title;
+static lv_obj_t *s_pop_name[6];
+static lv_obj_t *s_pop_value[6];
+static lv_obj_t *s_pop_hint;
+
+/* Repaint caches */
+static char s_t_play[8]     = "";
+static char s_t_m0[24]      = "";
+static char s_t_master[40]  = "";
+static char s_t_info[SEQ_TRACKS][48] = {""};
+static char s_t_loop[SEQ_TRACKS][40] = {""};
+static char s_t_pop_title[32] = "";
+static char s_t_pop_name[6][16] = {""};
+static char s_t_pop_value[6][40] = {""};
+static char s_t_pop_hint[48] = "";
+static uint32_t s_cell_cache[SEQ_TRACKS][GRID_CELLS];
+static uint8_t s_c_play = 0xFF;
+static uint8_t s_c_m0 = 0xFF;
+static uint8_t s_sel_row_cache[SEQ_TRACKS] = {0xFF, 0xFF, 0xFF, 0xFF};
+static uint8_t s_sel_popup_cache = 0;
 
 /* ── Helpers ── */
 
@@ -120,11 +117,12 @@ static void label_set(lv_obj_t *lbl, char *cache, size_t cache_sz, const char *t
     lv_label_set_text(lbl, cache);
 }
 
-static lv_obj_t *make_chip(lv_obj_t *parent, lv_coord_t x, lv_coord_t w)
+static lv_obj_t *make_chip(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
+                           lv_coord_t w, lv_coord_t h)
 {
     lv_obj_t *chip = lv_obj_create(parent);
-    lv_obj_set_size(chip, w, 16);
-    lv_obj_set_pos(chip, x, 1);
+    lv_obj_set_size(chip, w, h);
+    lv_obj_set_pos(chip, x, y);
     lv_obj_set_style_bg_color(chip, lv_color_hex(C_CHIP_BG), 0);
     lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(chip, 1, 0);
@@ -136,41 +134,15 @@ static lv_obj_t *make_chip(lv_obj_t *parent, lv_coord_t x, lv_coord_t w)
     return chip;
 }
 
-static lv_obj_t *make_chip_label(lv_obj_t *chip, lv_coord_t x)
+static lv_obj_t *make_label(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
+                            uint32_t color, const char *text)
 {
-    lv_obj_t *lbl = lv_label_create(chip);
+    lv_obj_t *lbl = lv_label_create(parent);
+    lv_label_set_text(lbl, text);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(color), 0);
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(lbl, lv_color_hex(C_GRAY), 0);
-    lv_obj_set_pos(lbl, x, 0);
+    lv_obj_set_pos(lbl, x, y);
     return lbl;
-}
-
-static lv_obj_t *make_square(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
-                             lv_coord_t w, lv_coord_t h, lv_style_t *style,
-                             uint32_t fill)
-{
-    lv_obj_t *sq = lv_obj_create(parent);
-    lv_obj_set_size(sq, w, h);
-    lv_obj_set_pos(sq, x, y);
-    lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(sq, 1, 0);
-    lv_obj_set_style_border_color(sq, lv_color_hex(C_CELL_BORDER), 0);
-    lv_obj_set_style_radius(sq, 4, 0);
-    lv_obj_set_style_pad_all(sq, 0, 0);
-    lv_obj_clear_flag(sq, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scrollbar_mode(sq, LV_SCROLLBAR_MODE_OFF);
-    lv_style_init(style);
-    lv_style_set_bg_color(style, lv_color_hex(fill));
-    lv_style_set_bg_opa(style, LV_OPA_COVER);
-    lv_obj_add_style(sq, style, 0);
-    return sq;
-}
-
-/* Set the playhead/normal border on a grid cell */
-static void cell_set_border(lv_obj_t *cell, uint32_t col, lv_coord_t width)
-{
-    lv_obj_set_style_border_color(cell, lv_color_hex(col), 0);
-    lv_obj_set_style_border_width(cell, width, 0);
 }
 
 /* ═══════════════════════════════════════════════
@@ -182,114 +154,207 @@ void sequencer_mode_page_create(lv_obj_t *parent)
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_bg_color(parent, lv_color_hex(C_BG), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
-    /* The page root inherits theme padding unless cleared — without this
-     * the whole layout rendered ~14 px right/down: the bottom legend fell
-     * off-screen and the right-edge labels were clipped. */
     lv_obj_set_style_pad_all(parent, 0, 0);
 
     /* ── Header ── */
-    lv_obj_t *title = lv_label_create(parent);
-    lv_label_set_text(title, "SEQUENCER");
-    lv_obj_set_style_text_color(title, lv_color_hex(C_TITLE), 0);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(title, 5, 4);
+    make_label(parent, 5, 3, C_TITLE, "SEQUENCER");
 
-    s_play_chip = make_chip(parent, 84, 66);
-    lv_obj_set_style_border_color(s_play_chip, lv_color_hex(C_PLAY), 0);
-    s_play_lbl  = make_chip_label(s_play_chip, 12);
+    s_play_chip = make_chip(parent, 84, 1, 66, 16);
+    s_play_lbl  = make_label(s_play_chip, 14, 0, C_GRAY, "STOP");
 
-    s_role_chip = make_chip(parent, 156, 80);
-    s_role_lbl  = make_chip_label(s_role_chip, 5);
+    s_m0_chip = make_chip(parent, 154, 1, 92, 16);
+    s_m0_lbl  = make_label(s_m0_chip, 4, 0, C_GRAY, "M0: T1");
 
-    s_bar_lbl = lv_label_create(parent);
-    lv_label_set_text(s_bar_lbl, "STEP 1/16");
-    lv_obj_set_style_text_color(s_bar_lbl, lv_color_hex(C_WHITE), 0);
-    lv_obj_set_style_text_font(s_bar_lbl, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(s_bar_lbl, 239, 4);
+    s_master_lbl = make_label(parent, 252, 3, C_GRAY, "120 BPM  4/4  QNT");
 
-    s_bpm_lbl = lv_label_create(parent);
-    lv_label_set_text(s_bpm_lbl, "120 BPM");
-    lv_obj_set_style_text_color(s_bpm_lbl, lv_color_hex(C_GRAY), 0);
-    lv_obj_set_style_text_font(s_bpm_lbl, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(s_bpm_lbl, 362, 5);
+    /* ── Track rows ── */
+    for (int t = 0; t < SEQ_TRACKS; t++) {
+        lv_coord_t y = ROW_Y0 + t * ROW_H;
 
-    /* ── Step map (16 squares, brightness = activity) ── */
-    for (int i = 0; i < 16; i++) {
-        s_map_sq[i] = make_square(parent, s_map_x[i], MAP_Y, MAP_SZ, MAP_SZ,
-                                  &s_map_styles[i], C_MAP_EMPTY);
-        lv_obj_set_style_radius(s_map_sq[i], 3, 0);
-        lv_obj_set_style_border_color(s_map_sq[i], lv_color_hex(C_MAP_BORDER), 0);
-        s_c_map[i] = 0xFFFFFFFF;   /* force first paint */
+        s_row_chip[t] = make_chip(parent, 4, y, 20, 20);
+        char nbuf[4];
+        snprintf(nbuf, sizeof(nbuf), "T%d", t + 1);
+        make_label(s_row_chip[t], 3, 2, C_WHITE, nbuf);
+
+        s_row_info[t] = make_label(parent, 28, y, C_GRAY, "");
+        s_row_loop[t] = make_label(parent, 28, y + 12, C_DIM, "");
+
+        for (int c = 0; c < GRID_CELLS; c++) {
+            lv_obj_t *cell = lv_obj_create(parent);
+            lv_obj_set_size(cell, CELL_W - 1, CELL_H);
+            lv_obj_set_pos(cell, GRID_X + c * CELL_W, y + CELL_Y_OFF);
+            lv_obj_set_style_bg_color(cell, lv_color_hex(C_CELL_EMPTY), 0);
+            lv_obj_set_style_bg_opa(cell, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(cell, 1, 0);
+            lv_obj_set_style_border_color(cell, lv_color_hex(C_CELL_BORDER), 0);
+            lv_obj_set_style_radius(cell, 3, 0);
+            lv_obj_set_style_pad_all(cell, 0, 0);
+            lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_scrollbar_mode(cell, LV_SCROLLBAR_MODE_OFF);
+            s_cell[t][c] = cell;
+            s_cell_cache[t][c] = 0xFFFFFFFF;
+        }
     }
-
-    /* ── Step numbers 1..16 ── */
-    for (int i = 0; i < 16; i++) {
-        char num[4];
-        snprintf(num, sizeof(num), "%d", i + 1);
-        s_num_lbl[i] = lv_label_create(parent);
-        lv_label_set_text(s_num_lbl[i], num);
-        lv_obj_set_style_text_color(s_num_lbl[i], lv_color_hex(C_STEPNUM), 0);
-        lv_obj_set_style_text_font(s_num_lbl[i], &lv_font_montserrat_12, 0);
-        lv_obj_set_style_text_align(s_num_lbl[i], LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_width(s_num_lbl[i], CELL_W);
-        lv_obj_set_pos(s_num_lbl[i], s_cell_x[i], 34);
-    }
-
-    /* ── Row labels ── */
-    lv_obj_t *lbl_note = lv_label_create(parent);
-    lv_label_set_text(lbl_note, "NOTE");
-    lv_obj_set_style_text_color(lbl_note, lv_color_hex(C_GRAY), 0);
-    lv_obj_set_style_text_font(lbl_note, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(lbl_note, 5, 52);
-
-    lv_obj_t *lbl_drum = lv_label_create(parent);
-    lv_label_set_text(lbl_drum, "DRUM");
-    lv_obj_set_style_text_color(lbl_drum, lv_color_hex(C_GRAY), 0);
-    lv_obj_set_style_text_font(lbl_drum, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(lbl_drum, 5, 76);
-
-    /* ── Grid cells ── */
-    for (int i = 0; i < 16; i++) {
-        s_note_cell[i] = make_square(parent, s_cell_x[i], NOTE_Y, CELL_W, CELL_H,
-                                     &s_note_styles[i], C_CELL_EMPTY);
-        s_drum_cell[i] = make_square(parent, s_cell_x[i], DRUM_Y, CELL_W, CELL_H,
-                                     &s_drum_styles[i], C_CELL_EMPTY);
-        s_c_note[i] = 0xFFFFFFFF;
-        s_c_drum[i] = 0xFFFFFFFF;
-    }
-
-    /* ── Footer ── */
-    s_foot_idx = lv_label_create(parent);
-    lv_label_set_text(s_foot_idx, "S1:");
-    lv_obj_set_style_text_color(s_foot_idx, lv_color_hex(C_GRAY), 0);
-    lv_obj_set_style_text_font(s_foot_idx, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(s_foot_idx, 5, 100);
-
-    s_foot_info = lv_label_create(parent);
-    lv_label_set_text(s_foot_info, "EMPTY");
-    lv_obj_set_style_text_color(s_foot_info, lv_color_hex(C_WHITE), 0);
-    lv_obj_set_style_text_font(s_foot_info, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(s_foot_info, 33, 100);
-
-    s_foot_len = lv_label_create(parent);
-    lv_label_set_text(s_foot_len, "LEN 1 BAR");
-    lv_obj_set_style_text_color(s_foot_len, lv_color_hex(C_GRAY), 0);
-    lv_obj_set_style_text_font(s_foot_len, &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_align(s_foot_len, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(s_foot_len, 122);
-    lv_obj_set_pos(s_foot_len, 299, 100);
 
     /* ── Legend ── */
-    lv_obj_t *hint = lv_label_create(parent);
-    lv_label_set_text(hint,
-        "AUX1=ROLE/LEN AUX2=PLAY/BPM AUX3=REC/STOP/CLR");
-    lv_obj_set_style_text_color(hint, lv_color_hex(C_GRAY), 0);
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
+    lv_obj_t *hint = make_label(parent, 6, 126, C_GRAY,
+        "M0 TRACK/FX  M1 HEAD  AUX2 PLAY/STOP  AUX3 REC  "
+        "2x AUX1/2/3 FX/TRK/MASTER");
+    lv_obj_set_width(hint, 420);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(hint, 416);
-    lv_obj_set_pos(hint, 6, 124);
+
+    /* ── Popup (created last → on top) ── */
+    lv_obj_t *p = lv_obj_create(parent);
+    lv_obj_set_size(p, 352, 118);
+    lv_obj_set_pos(p, 38, 12);
+    lv_obj_set_style_bg_color(p, lv_color_hex(C_PANEL_BG), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(p, 2, 0);
+    lv_obj_set_style_border_color(p, lv_color_hex(C_PANEL_BRD), 0);
+    lv_obj_set_style_radius(p, 8, 0);
+    lv_obj_set_style_pad_all(p, 0, 0);
+    lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(p, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
+
+    s_pop_panel = p;
+    s_pop_title = make_label(p, 8, 2, C_TITLE, "");
+    for (int i = 0; i < 6; i++) {
+        s_pop_name[i]  = make_label(p, 14, 20 + i * 13, C_GRAY, "");
+        s_pop_value[i] = make_label(p, 120, 20 + i * 13, C_WHITE, "");
+    }
+    s_pop_hint = make_label(p, 8, 100, C_DIM, "");
 
     seq_page_request_refresh();
+}
+
+/* ═══════════════════════════════════════════════
+ *  Popup rendering
+ * ═══════════════════════════════════════════════ */
+
+static void popup_row_show(int row, const char *name, const char *value,
+                           bool selected)
+{
+    if (selected) {
+        char sel[24];
+        snprintf(sel, sizeof(sel), "> %s", name);
+        label_set(s_pop_name[row], s_t_pop_name[row],
+                  sizeof(s_t_pop_name[row]), sel);
+    } else {
+        label_set(s_pop_name[row], s_t_pop_name[row],
+                  sizeof(s_t_pop_name[row]), name);
+    }
+    label_set(s_pop_value[row], s_t_pop_value[row],
+              sizeof(s_t_pop_value[row]), value);
+    lv_obj_set_style_text_color(s_pop_name[row],
+        lv_color_hex(selected ? C_TITLE : C_GRAY), 0);
+    lv_obj_set_style_text_color(s_pop_value[row],
+        lv_color_hex(selected ? C_WHITE : C_GRAY), 0);
+}
+
+static void popup_hide_row(int row)
+{
+    lv_obj_add_flag(s_pop_name[row], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_pop_value[row], LV_OBJ_FLAG_HIDDEN);
+}
+
+static void popup_row_active(int row)
+{
+    lv_obj_remove_flag(s_pop_name[row], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(s_pop_value[row], LV_OBJ_FLAG_HIDDEN);
+}
+
+static void refresh_popups(void)
+{
+    seq_popup_t pop = seq_get_popup();
+    uint8_t item = seq_get_popup_item();
+
+    if (pop == SEQ_POPUP_NONE) {
+        if (s_sel_popup_cache != 0) {
+            lv_obj_add_flag(s_pop_panel, LV_OBJ_FLAG_HIDDEN);
+            s_sel_popup_cache = 0;
+        }
+        return;
+    }
+    lv_obj_remove_flag(s_pop_panel, LV_OBJ_FLAG_HIDDEN);
+    if (s_sel_popup_cache != (uint8_t)pop) lv_obj_move_foreground(s_pop_panel);
+    s_sel_popup_cache = (uint8_t)pop;
+
+    uint8_t t = seq_get_selected_track();
+    bool notes = (seq_get_track_type(t) == 0 /* SEQ_TRACK_NOTES */);
+    char val[40];
+
+    if (pop == SEQ_POPUP_FX) {
+        char title[32];
+        snprintf(title, sizeof(title), "FX - TRACK %u (%s)", t + 1,
+                 notes ? "NOTES" : "SAMPLER");
+        label_set(s_pop_title, s_t_pop_title, sizeof(s_t_pop_title), title);
+        for (int i = 0; i < SEQ_FX_COUNT; i++) {
+            if (i == SEQ_FX_PITCH)
+                snprintf(val, sizeof(val), "%+d ST", seq_get_fx_pitch_semi(t));
+            else
+                snprintf(val, sizeof(val), "%u",
+                         (unsigned)seq_get_fx_value(t, i));
+            popup_row_active(i);
+            popup_row_show(i, seq_fx_name(i), val, i == item);
+        }
+        label_set(s_pop_hint, s_t_pop_hint, sizeof(s_t_pop_hint),
+                  notes ? "M0: FX type  M1: value  2x AUX1 closes"
+                        : "FX applies to NOTES tracks  2x AUX1 closes");
+    } else if (pop == SEQ_POPUP_TRACK) {
+        char title[32];
+        snprintf(title, sizeof(title), "TRACK %u", t + 1);
+        label_set(s_pop_title, s_t_pop_title, sizeof(s_t_pop_title), title);
+        int row = 0;
+        popup_row_active(row);
+        snprintf(val, sizeof(val), "%s", notes ? "NOTES" : "SAMPLER");
+        popup_row_show(row++, "TYPE", val, item == 0);
+        popup_row_active(row);
+        snprintf(val, sizeof(val), "%u", (unsigned)seq_get_track_bars(t));
+        popup_row_show(row++, "LOOP BARS", val, item == 1);
+        if (notes) {
+            popup_row_active(row);
+            snprintf(val, sizeof(val), "%u",
+                     (unsigned)seq_get_track_patch(t));
+            popup_row_show(row++, "PATCH #", val, item == 2);
+            popup_row_active(row);
+            snprintf(val, sizeof(val), "%+d", (int)seq_get_track_octave(t));
+            popup_row_show(row++, "OCTAVE", val, item == 3);
+        } else {
+            popup_row_active(row);
+            int8_t ak = seq_get_assign_key();
+            if (ak >= 0) {
+                char snd[24], keyname[8];
+                static const char *pc[12] = {"C","C#","D","D#","E","F",
+                                             "F#","G","G#","A","A#","B"};
+                seq_get_key_sound_name(t, (uint8_t)ak, snd, sizeof(snd));
+                snprintf(keyname, sizeof(keyname), "%s%d",
+                         pc[ak % 12], 4 + ak / 12);
+                snprintf(val, sizeof(val), "%s: %s", keyname, snd);
+            } else {
+                snprintf(val, sizeof(val), "press a key");
+            }
+            popup_row_show(row++, "KEYS", val, item == 2);
+        }
+        for (; row < 6; row++) popup_hide_row(row);
+        label_set(s_pop_hint, s_t_pop_hint, sizeof(s_t_pop_hint),
+                  notes ? "M0: item  M1: value  2x AUX2 closes"
+                        : "KEYS: press a key, M1 scrolls sounds");
+    } else if (pop == SEQ_POPUP_MASTER) {
+        label_set(s_pop_title, s_t_pop_title, sizeof(s_t_pop_title),
+                  "MASTER SETTINGS");
+        char ts[8];
+        snprintf(val, sizeof(val), "%u", (unsigned)seq_get_bpm());
+        popup_row_show(0, "BPM (50-180)", val, item == 0);
+        seq_get_ts_str(ts, sizeof(ts));
+        popup_row_show(1, "TIME SIGNATURE", ts, item == 1);
+        snprintf(val, sizeof(val), "%s",
+                 seq_sampling_is_free() ? "FREE PLAY" : "QUANTIZED");
+        popup_row_show(2, "SAMPLING", val, item == 2);
+        for (int row = 3; row < 6; row++) popup_hide_row(row);
+        label_set(s_pop_hint, s_t_pop_hint, sizeof(s_t_pop_hint),
+                  "M0: item  M1: value  2x AUX3 closes");
+    }
 }
 
 /* ═══════════════════════════════════════════════
@@ -298,120 +363,113 @@ void sequencer_mode_page_create(lv_obj_t *parent)
 
 void seq_page_refresh_locked(void)
 {
-    uint8_t step    = seq_get_step();
-    uint8_t len     = seq_get_len();
-    uint8_t page    = (uint8_t)((step / 16) * 16);   /* 16-step grid page */
-    bool    playing = seq_is_playing();
-    bool    rec     = seq_is_recording();
-    bool    rec_arm = seq_is_rec_armed();
-    uint16_t bpm    = seq_get_bpm();
+    seq_transport_t tr = seq_get_transport();
+    uint8_t sel = seq_get_selected_track();
 
-    /* ── Transport chip (REC / REC-arm take over while recording) ── */
-    const char *ptxt = rec_arm ? "ARMED" : (rec ? "REC" : (playing ? "PLAY" : "STOP"));
-    uint32_t pcol = rec ? C_RED : (playing ? C_PLAY : C_GRAY);
+    /* ── Transport chip ── */
+    const char *ptxt = (tr == SEQ_TRANSPORT_REC) ? "REC" :
+                       (tr == SEQ_TRANSPORT_PLAY) ? "PLAY" : "STOP";
+    uint8_t pcol = (tr == SEQ_TRANSPORT_REC) ? C_REC :
+                   (tr == SEQ_TRANSPORT_PLAY) ? C_PLAY : C_GRAY;
     label_set(s_play_lbl, s_t_play, sizeof(s_t_play), ptxt);
-    if (s_c_play_border != pcol) {
-        s_c_play_border = pcol;
+    if (pcol != s_c_play) {
+        s_c_play = pcol;
         lv_obj_set_style_border_color(s_play_chip, lv_color_hex(pcol), 0);
         lv_obj_set_style_text_color(s_play_lbl, lv_color_hex(pcol), 0);
     }
 
-    /* ── Role chip ── */
-    char role_buf[20];
-    uint32_t rcol;
-    switch (seq_get_role()) {
-    case SEQ_ROLE_SAMPLE:
-        snprintf(role_buf, sizeof(role_buf), "M0:SLOT %u",
-                 (unsigned)seq_get_sample_slot());
-        rcol = C_SAMPLE_ROLE;
-        break;
-    case SEQ_ROLE_DRUM:
-        snprintf(role_buf, sizeof(role_buf), "M0: DRUM");
-        rcol = C_DRUM_ROLE;
-        break;
-    default:
-        snprintf(role_buf, sizeof(role_buf), "M0:OCT %d",
-                 (int)seq_get_octave());
-        rcol = C_TITLE;
-        break;
-    }
-    label_set(s_role_lbl, s_t_role, sizeof(s_t_role), role_buf);
-    if (s_c_role_border != rcol) {
-        s_c_role_border = rcol;
-        s_c_role_text   = rcol;
-        lv_obj_set_style_border_color(s_role_chip, lv_color_hex(rcol), 0);
-        lv_obj_set_style_text_color(s_role_lbl, lv_color_hex(rcol), 0);
+    /* ── M0 chip ── */
+    char m0[24];
+    if (seq_m0_in_fx_zone())
+        snprintf(m0, sizeof(m0), "M0: FX %s", seq_fx_name(seq_get_selected_fx()));
+    else
+        snprintf(m0, sizeof(m0), "M0: TRACK %u", sel + 1);
+    label_set(s_m0_lbl, s_t_m0, sizeof(s_t_m0), m0);
+    uint8_t mcol = seq_m0_in_fx_zone() ? C_SMPL_COL : C_TITLE;
+    if (mcol != s_c_m0) {
+        s_c_m0 = mcol;
+        lv_obj_set_style_border_color(s_m0_chip, lv_color_hex(mcol), 0);
+        lv_obj_set_style_text_color(s_m0_lbl, lv_color_hex(mcol), 0);
     }
 
-    /* ── STEP position (single timeline: no bar/beat split) + BPM ── */
-    char bar_buf[28];
-    snprintf(bar_buf, sizeof(bar_buf), "STEP %u/%u",
-             (unsigned)(step + 1), (unsigned)len);
-    label_set(s_bar_lbl, s_t_bar, sizeof(s_t_bar), bar_buf);
+    /* ── Master line ── */
+    char tsbuf[8], mast[40];
+    seq_get_ts_str(tsbuf, sizeof(tsbuf));
+    snprintf(mast, sizeof(mast), "%u BPM  %s  %s", (unsigned)seq_get_bpm(),
+             tsbuf, seq_sampling_is_free() ? "FREE" : "QNT");
+    label_set(s_master_lbl, s_t_master, sizeof(s_t_master), mast);
 
-    char bpm_buf[12];
-    snprintf(bpm_buf, sizeof(bpm_buf), "%u BPM", (unsigned)bpm);
-    label_set(s_bpm_lbl, s_t_bpm, sizeof(s_t_bpm), bpm_buf);
+    /* ── Track rows ── */
+    for (int t = 0; t < SEQ_TRACKS; t++) {
+        bool notes = (seq_get_track_type(t) == 0);
+        uint32_t tcol = notes ? C_NOTE_COL : C_SMPL_COL;
 
-    /* ── Step map + grid cells (the visible 16-step page) ── */
-    for (int i = 0; i < 16; i++) {
-        uint8_t s   = (uint8_t)(page + i);
-        uint8_t act = seq_step_activity(s);
-        uint32_t mcol = (act == 3) ? C_MAP_L3 :
-                        (act == 2) ? C_MAP_L2 :
-                        (act == 1) ? C_MAP_L1 : C_MAP_EMPTY;
-        if (s_c_map[i] != mcol) {
-            s_c_map[i] = mcol;
-            lv_style_set_bg_color(&s_map_styles[i], lv_color_hex(mcol));
-            lv_obj_invalidate(s_map_sq[i]);
+        uint8_t row_sel = (t == sel) ? 1 : 0;
+        if (s_sel_row_cache[t] != row_sel) {
+            s_sel_row_cache[t] = row_sel;
+            lv_obj_set_style_border_color(s_row_chip[t],
+                lv_color_hex(row_sel ? C_SEL_BORDER : C_GRAY), 0);
+            lv_obj_set_style_border_width(s_row_chip[t], row_sel ? 2 : 1, 0);
         }
 
-        uint32_t ncol = seq_step_has_note(s) ? C_TEAL : C_CELL_EMPTY;
-        if (s_c_note[i] != ncol) {
-            s_c_note[i] = ncol;
-            lv_style_set_bg_color(&s_note_styles[i], lv_color_hex(ncol));
-            lv_obj_invalidate(s_note_cell[i]);
+        char info[48], loopbuf[40];
+        uint16_t loop = seq_get_track_loop_steps((uint8_t)t);
+        if (notes) {
+            snprintf(info, sizeof(info), "NOTES P%u OCT%+d",
+                     (unsigned)seq_get_track_patch((uint8_t)t),
+                     (int)seq_get_track_octave((uint8_t)t));
+        } else {
+            snprintf(info, sizeof(info), "SAMPLER");
         }
+        snprintf(loopbuf, sizeof(loopbuf), "LOOP %u BARS / %u ST",
+                 (unsigned)seq_get_track_bars((uint8_t)t), (unsigned)loop);
+        label_set(s_row_info[t], s_t_info[t], sizeof(s_t_info[t]), info);
+        lv_obj_set_style_text_color(s_row_info[t], lv_color_hex(tcol), 0);
+        label_set(s_row_loop[t], s_t_loop[t], sizeof(s_t_loop[t]), loopbuf);
 
-        uint32_t dcol = seq_step_has_drum(s) ? C_AMBER : C_CELL_EMPTY;
-        if (s_c_drum[i] != dcol) {
-            s_c_drum[i] = dcol;
-            lv_style_set_bg_color(&s_drum_styles[i], lv_color_hex(dcol));
-            lv_obj_invalidate(s_drum_cell[i]);
+        /* Loop grid — 16 cells over the track's loop. */
+        uint16_t head = seq_get_track_head((uint8_t)t);
+        if (loop == 0) loop = 1;
+        int head_cell = (int)(((uint32_t)head * GRID_CELLS) / loop);
+        if (head_cell >= GRID_CELLS) head_cell = GRID_CELLS - 1;
+
+        for (int c = 0; c < GRID_CELLS; c++) {
+            uint16_t s0 = (uint16_t)(((uint32_t)c * loop) / GRID_CELLS);
+            uint16_t s1 = (uint16_t)(((uint32_t)(c + 1) * loop) / GRID_CELLS);
+            if (s1 <= s0) s1 = s0 + 1;
+            uint8_t act = 0;
+            bool red = false;
+            for (uint16_t s = s0; s < s1 && s < loop; s++) {
+                uint8_t a = seq_track_step_activity((uint8_t)t, s);
+                if (a > act) act = a;
+                if (seq_track_step_red((uint8_t)t, s)) red = true;
+            }
+            uint32_t col;
+            if (red) {
+                col = C_REC;
+            } else if (act == 0) {
+                col = C_CELL_EMPTY;
+            } else if (notes) {
+                col = (act >= 2) ? C_CELL_L2 : C_CELL_L1;
+            } else {
+                col = (act >= 2) ? C_SMPL_COL : C_SMPL_DIM;
+            }
+            if (s_cell_cache[t][c] != col) {
+                s_cell_cache[t][c] = col;
+                lv_obj_set_style_bg_color(s_cell[t][c], lv_color_hex(col), 0);
+            }
+            /* Head marker: white while rolling, ice when stopped. */
+            if (c == head_cell) {
+                lv_obj_set_style_border_color(s_cell[t][c],
+                    lv_color_hex(tr == SEQ_TRANSPORT_STOP ? C_ICE : C_SEL_BORDER), 0);
+                lv_obj_set_style_border_width(s_cell[t][c], 2, 0);
+            } else if (lv_obj_get_style_border_width(s_cell[t][c], 0) != 1) {
+                lv_obj_set_style_border_color(s_cell[t][c],
+                                              lv_color_hex(C_CELL_BORDER), 0);
+                lv_obj_set_style_border_width(s_cell[t][c], 1, 0);
+            }
         }
     }
 
-    /* ── Playhead border (white while rolling, ice while stopped) ──
-     * The grid always shows the page the playhead/cursor is in; the
-     * marker cell is step %% 16. ── */
-    uint32_t mkc = playing ? 0xFFFFFF : C_ICE;
-    int cell_now  = (int)(step % 16);
-    int cell_prev = (s_prev_marker >= 0) ? (s_prev_marker % 16) : -1;
-    if (s_prev_marker != (int)step || s_prev_marker_col != mkc) {
-        if (cell_prev >= 0) {
-            cell_set_border(s_note_cell[cell_prev], C_CELL_BORDER, 1);
-            cell_set_border(s_drum_cell[cell_prev], C_CELL_BORDER, 1);
-            lv_obj_set_style_border_color(s_map_sq[cell_prev],
-                                          lv_color_hex(C_MAP_BORDER), 0);
-        }
-        cell_set_border(s_note_cell[cell_now], mkc, 2);
-        cell_set_border(s_drum_cell[cell_now], mkc, 2);
-        lv_obj_set_style_border_color(s_map_sq[cell_now], lv_color_hex(C_ICE), 0);
-        s_prev_marker     = (int)step;
-        s_prev_marker_col = mkc;
-    }
-
-    /* ── Footer ── */
-    char idx_buf[8];
-    snprintf(idx_buf, sizeof(idx_buf), "S%u:", (unsigned)(step + 1));
-    label_set(s_foot_idx, s_t_idx, sizeof(s_t_idx), idx_buf);
-
-    char info[64];
-    seq_format_step_info(info, sizeof(info));
-    label_set(s_foot_info, s_t_info, sizeof(s_t_info), info);
-
-    char len_buf[16];
-    snprintf(len_buf, sizeof(len_buf), "%u STEPS", (unsigned)len);
-    label_set(s_foot_len, s_t_len, sizeof(s_t_len), len_buf);
+    refresh_popups();
 }
-

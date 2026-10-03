@@ -1,25 +1,27 @@
 /*
- * mode_sequencer.h — Sequencer mode (1-bar core, Figma "Sequencer UI")
+ * mode_sequencer.h — 4-track sequencer (redesign)
  *
- * Controls (per locked design):
- *   M0  = depends on ROLE, cycled by AUX1 tap:
- *           OCTAVE  — 5-detent octave knob (2..6, default 4)
- *           SAMPLE  — scrolls user WAV slots 258-359 (patch sampler)
- *           DRUM    — idle (free spin); white keys + C-HIGH = 8-voice kit
- *   M1  = playhead (16 detents).  Playing: driven by Board C beat
- *         pulses (one step per pulse, motor moved to the step angle).
- *         Stopped: notches scrub the cursor.
- *   Keys= current role's instrument; while REC, notes are captured
- *         quantized to the 16th-note grid, held length = note length.
- *         C-HIGH (note 72) is a full 13th key: a note in OCTAVE/SAMPLE,
- *         CRASH in DRUM.
- *   AUX1 tap    = switch M0 role (OCTAVE→SAMPLE→DRUM)
- *   AUX2 tap    = play / stop (start waits for the next pulse on the
- *                 cursor step — on-grid entry)
- *   AUX2 hold   = BPM +20 (60..240 wrap)
- *   AUX3 tap    = REC toggle (starting REC while stopped also starts
- *                 the transport)
- *   AUX3 hold   = clear song (wipe all steps)
+ * Four tracks play at the same time; each has its own loop length
+ * (1..99 bars) and its own track head (M1).  A track is one of:
+ *   NOTES   — one factory patch for the whole track + octave shift
+ *   SAMPLER — per-key sound: user WAV slot (258-359) or built-in drum
+ *
+ * Controls:
+ *   M0  — left 180°: select track (4 zones); right 180°: select FX
+ *         parameter (ATK/LPF/HPF/PITCH/REL/PAN, 6 zones), 24 detents.
+ *   M1  — track head: 60 steps/rev (6°/step).  Driven by the beat
+ *         grid (step = beat of the time signature); can be nudged at
+ *         any time.  STOP = edit cursor, PLAY/REC = playhead.
+ *   Keys— play the selected track live; in REC they are recorded into
+ *         the selected track's loop; in STOP they toggle events at the
+ *         cursor step.
+ *   AUX1 double-tap = FX popup · AUX1 hold = clear selected track
+ *   AUX2 tap  = PLAY/STOP toggle · double-tap = Track Settings popup
+ *   AUX3 tap  = REC toggle · double-tap = Master Settings popup ·
+ *        hold = clear all tracks
+ *
+ * Popups: M0 selects the item, M1 adjusts the value.  FX popup:
+ * M0 selects ATK/LPF/HPF/PITCH/REL/PAN, M1 changes the value.
  */
 #pragma once
 
@@ -31,16 +33,32 @@
 extern "C" {
 #endif
 
-/* Steps per bar (v1 = one bar) */
-#define SEQ_STEPS        16
+#define SEQ_TRACKS       4
+#define SEQ_KEYS         13      /* C4..B4 + C-HIGH */
+#define SEQ_FX_COUNT     6       /* ATK, LPF, HPF, PITCH, REL, PAN */
+#define SEQ_BARS_MAX     99
+#define SEQ_TS_COUNT     18      /* 1-3/2, 1-6/4, 1-9/8 */
 
-/* M0 role (tapped through with C-HIGH) */
+/* FX parameter indexes (M0 FX half order) */
+#define SEQ_FX_ATK    0
+#define SEQ_FX_LPF    1
+#define SEQ_FX_HPF    2
+#define SEQ_FX_PITCH  3
+#define SEQ_FX_REL    4
+#define SEQ_FX_PAN    5
+
 typedef enum {
-    SEQ_ROLE_OCTAVE = 0,   /* M0 = octave 2-6, keys = current synth patch   */
-    SEQ_ROLE_SAMPLE = 1,   /* M0 = scroll user WAV slots, keys = that sample */
-    SEQ_ROLE_DRUM   = 2,   /* M0 idle, white keys = GM drum kit              */
-    SEQ_ROLE_COUNT
-} seq_role_t;
+    SEQ_TRANSPORT_STOP = 0,
+    SEQ_TRANSPORT_PLAY,
+    SEQ_TRANSPORT_REC
+} seq_transport_t;
+
+typedef enum {
+    SEQ_POPUP_NONE = 0,
+    SEQ_POPUP_FX,       /* M0 = FX type, M1 = value */
+    SEQ_POPUP_TRACK,    /* M0 = item, M1 = value (incl. KEYS assignment) */
+    SEQ_POPUP_MASTER    /* M0 = item, M1 = value */
+} seq_popup_t;
 
 /* ── Lifecycle ── */
 void seq_mode_enter(void);
@@ -50,34 +68,60 @@ void seq_mode_exit(void);
 void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 void seq_on_beat_pulse(uint8_t step, uint8_t total_steps);
 void seq_key_event(uint8_t note, uint8_t velocity, bool on);
-void seq_cycle_role(void);        /* AUX1 tap = switch M0 role */
-void seq_aux1_press(void);        /* AUX1 press edge (tap=role, hold=loop length) */
-void seq_aux2_press(void);        /* AUX2 press edge (tap=play/stop, hold=BPM) */
-void seq_aux3_press(void);        /* AUX3 press edge */
-void seq_poll(void);              /* called from the app poll task (10 ms) */
-void seq_request_motor_resync(void);  /* force M0 role re-apply (SFX exit) */
+void seq_aux1_press(void);
+void seq_aux2_press(void);
+void seq_aux3_press(void);
+void seq_poll(void);
+void seq_request_motor_resync(void);
 
-/* ── UI getters ── */
-bool       seq_is_playing(void);
-bool       seq_is_recording(void);
-bool       seq_is_rec_armed(void);   /* REC on + stopped, waiting for first note */
-uint16_t   seq_get_bpm(void);
-seq_role_t seq_get_role(void);
-int16_t    seq_get_octave(void);
-uint16_t   seq_get_sample_slot(void);
-uint8_t    seq_get_step(void);        /* playhead (playing) or cursor (stopped) */
-uint8_t    seq_get_len(void);         /* active loop length 16..64 steps */
-bool       seq_step_has_note(uint8_t step);
-bool       seq_step_has_drum(uint8_t step);
-uint8_t    seq_step_activity(uint8_t step);   /* 0..3 busy level for the step map */
-/** Format the content of the current step, e.g. "E4 G4 B4" or "KICK". */
-void       seq_format_step_info(char *buf, size_t n);
-int64_t    seq_pulse_age_ms(void);            /* ms since last Board C beat pulse */
-void       seq_debug_log_pulses(uint8_t count);
-void       seq_debug_log_micro(uint8_t count);    /* log fired micro events   */
-void       seq_debug_dump_pattern(void);      /* log every non-empty step */
-void       seq_debug_notch(uint8_t m1_notch); /* simulate M1 timeline wind      */
-void       seq_debug_cycle_len(void);         /* simulate AUX1 hold (length)    */
+/* ── UI getters: transport / master ── */
+seq_transport_t seq_get_transport(void);
+uint16_t seq_get_bpm(void);
+uint8_t  seq_get_ts_index(void);
+void     seq_get_ts_str(char *buf, size_t n);
+bool     seq_sampling_is_free(void);
+
+/* ── UI getters: M0 selection ── */
+uint8_t  seq_get_selected_track(void);
+uint8_t  seq_get_selected_fx(void);
+bool     seq_m0_in_fx_zone(void);
+
+/* ── UI getters: popups ── */
+seq_popup_t seq_get_popup(void);
+uint8_t  seq_get_popup_item(void);
+const char *seq_fx_name(uint8_t fx);
+uint8_t  seq_get_fx_value(uint8_t track, uint8_t fx);
+int8_t   seq_get_fx_pitch_semi(uint8_t track);
+/** Sampler KEYS sub-mode: currently selected key (0..12) or -1. */
+int8_t   seq_get_assign_key(void);
+void     seq_get_key_sound_name(uint8_t track, uint8_t key, char *buf,
+                                size_t n);
+
+/* ── UI getters: tracks ── */
+uint8_t  seq_get_track_type(uint8_t track);      /* SEQ_TRACK_NOTES/SAMPLER */
+uint8_t  seq_get_track_bars(uint8_t track);
+int8_t   seq_get_track_octave(uint8_t track);
+uint16_t seq_get_track_patch(uint8_t track);
+uint16_t seq_get_track_head(uint8_t track);      /* current step in loop */
+uint16_t seq_get_track_loop_steps(uint8_t track);
+void     seq_get_track_desc(uint8_t track, char *buf, size_t n);
+/** 0..3 activity level of a loop step (aggregated for the mini grid). */
+uint8_t  seq_track_step_activity(uint8_t track, uint16_t step);
+bool     seq_track_step_red(uint8_t track, uint16_t step);
+/** Format the events at the selected track's head, e.g. "E4 G4" / "KICK". */
+void     seq_format_step_info(char *buf, size_t n);
+
+/* ── Debug helpers (USB console) ── */
+void seq_debug_dump_pattern(void);
+void seq_debug_log_pulses(uint8_t count);
+void seq_debug_log_notches(uint8_t count);
+void seq_debug_inject_m1(int m1_notch);
+void seq_debug_inject_m0(int m0_notch);
+void seq_debug_notch(int m1_notch);
+void seq_debug_m0_notch(int m0_notch);
+void seq_debug_cycle_bars(void);
+void seq_debug_dump_tracks(void);
+void seq_debug_set_key(uint8_t key_idx);
 
 #ifdef __cplusplus
 }

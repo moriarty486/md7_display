@@ -448,6 +448,32 @@ esp_err_t sound_comm_seq_note(uint8_t step, uint8_t pattern_len,
                                uint8_t dur_steps, uint8_t target,
                                uint8_t tag, uint8_t tag_off);
 
+/* ── Sequencer track channels (4-track sequencer) ── */
+
+/** Configure a track channel: type (SEQ_TRACK_NOTES / SEQ_TRACK_SAMPLER)
+ *  and, for NOTES, the factory patch number (0-257). */
+esp_err_t sound_comm_seq_track_setup(uint8_t track, uint8_t type,
+                                     uint16_t patch);
+
+/** Per-key sampler map for a track: 13 entries of
+ *  {kind: SEQ_KIT_*, val: WAV slot / drum note, bank}. */
+typedef struct __attribute__((packed)) {
+    uint8_t  kind;   /* SEQ_KIT_NONE / SEQ_KIT_WAV / SEQ_KIT_DRUM */
+    uint16_t val;    /* user WAV slot (258-359) or GM drum note  */
+    uint8_t  bank;   /* loaded WAV bank (SEQ_KIT_WAV)             */
+} sound_comm_seq_kit_t;
+
+esp_err_t sound_comm_seq_track_kit(uint8_t track,
+                                   const sound_comm_seq_kit_t kit[13]);
+
+/** Note on/off on a track channel (note 60+k addresses sampler key k). */
+esp_err_t sound_comm_seq_track_note(uint8_t track, bool on, uint8_t note,
+                                    uint8_t velocity);
+
+/** Per-track FX value (SEQ_TRK_PARAM_ATK/LPF/HPF/REL/PAN, 0-127). */
+esp_err_t sound_comm_seq_track_param(uint8_t track, uint8_t param,
+                                     uint8_t value);
+
 /** Play a one-shot drum note (immediate, not scheduled). */
 esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity);
 

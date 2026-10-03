@@ -116,25 +116,24 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=5,        .snap_on_enter=false },
         }
     },
-    /* ── Sequencer (Figma redesign — 1-bar core) ─ */
+    /* ── Sequencer (4-track redesign) ───────────── */
     [SYNTH_MODE_SEQUENCER] = {
         .mode_name = "Sequencer",
         .track_octave = false,
         .on_angles = NULL,
         .on_notches = seq_update_notches,
         .m = {
-            /* M0: role-dependent (C-HIGH cycles OCTAVE → SAMPLE → DRUM).
-             * Table default = OCTAVE (5 detents); the mode re-applies M0
-             * config for SAMPLE (102 detents) / DRUM (free spin) after
-             * the table lands (seq_poll's first iteration). */
-            { .label="Role",      .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=5,         .snap_on_enter=false },
-            /* M1: timeline — 64 detents/rev, 1 click = 1 step (one full
-             * turn = the whole 64-step / 4-bar timeline).  Playing: Board A
-             * drives it from the beat pulses.  Stopped: notches scrub the
-             * cursor; winding past the loop end extends the pattern. */
-            { .label="Playhead",  .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=64,        .snap_on_enter=false },
+            /* M0: 24 detents/rev — 0-180° (notches 0-11) selects one of
+             * four tracks (3 detents = 45° each); 180-360° (notches
+             * 12-23) selects one of six FX parameters (2 detents = 30°
+             * each: ATK/LPF/HPF/PITCH/REL/PAN). */
+            { .label="Track/FX",  .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=24,        .snap_on_enter=false },
+            /* M1: track head — 60 detents/rev, 6° per step.  Playing: Board A
+             * drives it from the beat grid; the head wraps at each track's
+             * own loop length.  Stopped: notches move the edit cursor. */
+            { .label="Track Head", .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=60,        .snap_on_enter=false },
         }
     },
     /* ── DJ Mixer ──────────────────────────────── */

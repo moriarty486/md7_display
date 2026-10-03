@@ -8,7 +8,7 @@ CONFIG_FREERTOS_HZ=1000
 
 # LVGL memory pool — 64 KB was exhausted at boot by the nav-style SFX page
 # (lv_realloc NULL -> LV_ASSERT_NULL silent while(1) -> IDLE0 watchdog)
-CONFIG_LV_MEM_SIZE_KILOBYTES=128
+CONFIG_LV_MEM_SIZE_KILOBYTES=160
 
 # Display refresh at 50 Hz (was the 33 ms default) — the Free Play VU meter
 # and waveform scope stream at 50 Hz from Board C and need the cadence to
