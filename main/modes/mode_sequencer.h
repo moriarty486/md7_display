@@ -102,6 +102,7 @@ uint8_t  seq_get_track_type(uint8_t track);      /* SEQ_TRACK_NOTES/SAMPLER */
 uint8_t  seq_get_track_bars(uint8_t track);
 int8_t   seq_get_track_octave(uint8_t track);
 uint16_t seq_get_track_patch(uint8_t track);
+uint8_t  seq_get_kit_count(uint8_t track);
 uint16_t seq_get_track_head(uint8_t track);      /* current step in loop */
 uint16_t seq_get_track_loop_steps(uint8_t track);
 void     seq_get_track_desc(uint8_t track, char *buf, size_t n);
@@ -117,9 +118,10 @@ void seq_debug_log_pulses(uint8_t count);
 void seq_debug_log_notches(uint8_t count);
 void seq_debug_inject_m1(int m1_notch);
 void seq_debug_inject_m0(int m0_notch);
-void seq_debug_notch(int m1_notch);
-void seq_debug_m0_notch(int m0_notch);
+void seq_debug_notch(int value, bool relative);
+void seq_debug_m0_notch(int value, bool relative);
 void seq_debug_cycle_bars(void);
+void seq_debug_set_bars(int bars);
 void seq_debug_dump_tracks(void);
 void seq_debug_set_key(uint8_t key_idx);
 

@@ -115,6 +115,7 @@ static uint8_t  s_drive_notch = 0xFF;   /* notch of the last drive     */
 static int64_t  s_drive_us;
 static bool     s_drive_active;
 static int64_t  s_drive_settle_us = 200000;
+static bool     s_m1_hold;              /* B is spring-holding M1      */
 
 /* ── M0 (track / FX selector) ────────────────── */
 #define SEQ_M0_DETENTS       24         /* 12 track + 12 fx zones      */
@@ -635,7 +636,31 @@ static void dial_drive_to_head(void)
         if (dist < -SEQ_M1_DETENTS / 2) dist += SEQ_M1_DETENTS;
     }
     s_drive_settle_us = (dist <= 1 && dist >= -1) ? 200000 : SEQ_M1_JUMP_SETTLE_US;
+    s_m1_hold = true;
     motor_comm_set_angle(1, (uint16_t)(head * (36000 / SEQ_M1_DETENTS)));
+}
+
+/** Board B holds M1 under a spring at the last commanded angle (its position
+ *  control has no release time, and the "user grabbed the knob" escape hatch
+ *  only exists for M0).  That makes the disc feel stuck once we stop following
+ *  the playhead, so hand it back to the free detent feel as soon as the move
+ *  has settled — the same idiom Board B uses for its own beat advance. */
+static void dial_release_when_idle(void)
+{
+    if (!s_m1_hold) return;
+    if ((esp_timer_get_time() - s_drive_us) < s_drive_settle_us) return;
+    s_m1_hold      = false;
+    s_drive_active = false;
+    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+}
+
+/** Sync the physical dial to the head.  Inside a popup M1 is the value knob,
+ *  so the firmware must keep its hands off — driving it there would yank the
+ *  disc back to the playhead under the user's fingers. */
+static void dial_sync_to_head(void)
+{
+    s_dial_pos = s_tracks[s_sel_track].head;
+    if (s_popup == SEQ_POPUP_NONE) dial_drive_to_head();
 }
 
 static void head_set(uint8_t t, uint16_t head)
@@ -679,6 +704,9 @@ static void popup_set(seq_popup_t p)
     /* The FX popup opens on the FX type the M0 zone is already pointing at. */
     s_popup_item = (p == SEQ_POPUP_FX) ? s_sel_fx : 0;
     s_assign_key = -1;
+    if (p == SEQ_POPUP_NONE) {
+        dial_sync_to_head();    /* M1 is the head again: snap the disc to it */
+    }
     ESP_LOGI(TAG, "popup -> %d", (int)s_popup);
     seq_page_request_refresh();
 }
@@ -1022,7 +1050,7 @@ static void clear_track(uint8_t t)
     portEXIT_CRITICAL(&s_mux);
     if (t == s_sel_track) {
         s_dial_pos = 0;
-        dial_drive_to_head();
+        dial_sync_to_head();
     }
     micro_clear();
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
@@ -1046,7 +1074,7 @@ static void clear_all(void)
     }
     micro_clear();
     s_dial_pos = 0;
-    dial_drive_to_head();
+    dial_sync_to_head();
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
     ESP_LOGI(TAG, "All tracks cleared");
     seq_page_request_refresh();
@@ -1089,7 +1117,7 @@ static void m0_notch_update(uint8_t notch)
                     s_m0_fx_zone = false;
                     s_assign_key = -1;
                     s_dial_pos   = s_tracks[trk].head;
-                    dial_drive_to_head();
+                    dial_sync_to_head();
                 }
             } else {
                 uint8_t fx = (uint8_t)((notch - 12) / 2);
@@ -1119,7 +1147,7 @@ static void m0_notch_update(uint8_t notch)
         if (trk != s_sel_track) {
             s_sel_track = trk;
             s_dial_pos  = s_tracks[trk].head;
-            dial_drive_to_head();
+            dial_sync_to_head();
             ESP_LOGI(TAG, "Track select -> T%u (%u bars, %u steps)",
                      (unsigned)(trk + 1), (unsigned)s_tracks[trk].bars,
                      (unsigned)track_loop(trk));
@@ -1215,7 +1243,7 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
     }
     s_start_pending = false;
 
-    dial_drive_to_head();
+    dial_sync_to_head();
     seq_page_request_refresh();
 }
 
@@ -1459,7 +1487,7 @@ void seq_mode_enter(void)
     sound_comm_sequencer_clear();
 
     s_dial_pos = s_tracks[s_sel_track].head;
-    dial_drive_to_head();
+    dial_sync_to_head();
     apply_m0();
 
     ESP_LOGI(TAG, "Entered | %u tracks | TS %u/%u | BPM %u | %s",
@@ -1530,6 +1558,9 @@ void seq_poll(void)
     aux_poll_one(0, s_btn_aux1_pressed);
     aux_poll_one(1, s_btn_aux2_pressed);
     aux_poll_one(2, s_btn_aux3_pressed);
+
+    /* ── Free the M1 disc once we are done driving it ── */
+    dial_release_when_idle();
 
     /* ── Debounced sends to Board C ── */
     for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
@@ -1624,6 +1655,17 @@ int8_t seq_get_track_octave(uint8_t track)
 uint16_t seq_get_track_patch(uint8_t track)
 {
     return (track < SEQ_TRACKS) ? s_tracks[track].patch : 0;
+}
+
+/** How many keys of a SAMPLER track carry a sound (0..SEQ_KEYS). */
+uint8_t seq_get_kit_count(uint8_t track)
+{
+    if (track >= SEQ_TRACKS) return 0;
+    uint8_t n = 0;
+    for (uint8_t k = 0; k < SEQ_KEYS; k++) {
+        if (s_tracks[track].kit[k].kind != SEQ_KIT_NONE) n++;
+    }
+    return n;
 }
 
 uint16_t seq_get_track_head(uint8_t track)
@@ -1728,13 +1770,15 @@ void seq_debug_inject_m0(int m0_notch)
     m0_notch_update((uint8_t)n);
 }
 
-/** Notch simulators.  Values >= 0 are absolute detent positions; negative
- *  values are relative to the current position (counter-clockwise). */
-void seq_debug_notch(int m1_notch)
+/** Notch simulators for USB-console testing.
+ *  value >= 0, relative == false : absolute detent position.
+ *  relative == true             : move value detents (negative = CCW). */
+void seq_debug_notch(int value, bool relative)
 {
-    int n = (m1_notch >= 0) ? m1_notch
-                            : (int)s_dial_notch + m1_notch + SEQ_M1_DETENTS;
+    int base = (s_dial_notch == 0xFF) ? 0 : (int)s_dial_notch;
+    int n = relative ? base + value : value;
     n %= SEQ_M1_DETENTS;
+    if (n < 0) n += SEQ_M1_DETENTS;
     s_drive_active = false;              /* simulate a real user turn */
     m1_notch_update((uint8_t)n);
     /* Move the physical disc too (echo frames of that move are ignored). */
@@ -1742,14 +1786,16 @@ void seq_debug_notch(int m1_notch)
     s_drive_active    = true;
     s_drive_us        = esp_timer_get_time();
     s_drive_settle_us = SEQ_M1_JUMP_SETTLE_US;
+    s_m1_hold         = true;
     motor_comm_set_angle(1, (uint16_t)(n * 600));
 }
 
-void seq_debug_m0_notch(int m0_notch)
+void seq_debug_m0_notch(int value, bool relative)
 {
     int base = (s_m0_notch_last == 0xFF) ? 0 : (int)s_m0_notch_last;
-    int n = (m0_notch >= 0) ? m0_notch : base + m0_notch + SEQ_M0_DETENTS;
+    int n = relative ? base + value : value;
     n %= SEQ_M0_DETENTS;
+    if (n < 0) n += SEQ_M0_DETENTS;
     s_m0_drive_active = false;           /* simulate a real user turn */
     m0_notch_update((uint8_t)n);
     /* Move the physical disc too (echo frames of that move are ignored). */
@@ -1757,6 +1803,20 @@ void seq_debug_m0_notch(int m0_notch)
     s_m0_drive_active = true;
     s_m0_drive_us     = esp_timer_get_time();
     motor_comm_set_angle(0, (uint16_t)((uint32_t)n * 36000u / SEQ_M0_DETENTS));
+}
+
+/** Set the selected track's loop length (1..SEQ_BARS_MAX bars). */
+void seq_debug_set_bars(int bars)
+{
+    if (bars < 1) bars = 1;
+    if (bars > SEQ_BARS_MAX) bars = SEQ_BARS_MAX;
+    uint8_t t = s_sel_track;
+    s_tracks[t].bars = (uint8_t)bars;
+    head_set(t, s_tracks[t].head);
+    s_dial_pos = s_tracks[t].head;
+    ESP_LOGI(TAG, "T%u loop -> %u bars (%u steps)", (unsigned)(t + 1),
+             (unsigned)bars, (unsigned)track_loop(t));
+    seq_page_request_refresh();
 }
 
 void seq_debug_cycle_bars(void)

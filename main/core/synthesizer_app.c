@@ -386,15 +386,25 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? transport=%d track=%u head=%u/%u bars=%u bpm=%u popup=%d", (int)seq_get_transport(), (unsigned)seq_get_selected_track(), (unsigned)seq_get_track_head(seq_get_selected_track()), (unsigned)seq_get_track_loop_steps(seq_get_selected_track()), (unsigned)seq_get_track_bars(seq_get_selected_track()), (unsigned)seq_get_bpm(), (int)seq_get_popup()); }
             else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop bars"); seq_debug_cycle_bars(); }
             else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
+            else if (line[0] == 'b' && line[1] >= '0' && line[1] <= '9') {
+                ESP_LOGI(TAG, "SIM: set loop bars -> %d", atoi(&line[1]));
+                seq_debug_set_bars(atoi(&line[1]));
+            }
             else if (line[0] == 'w' && ((line[1] >= '0' && line[1] <= '9') ||
-                                       (line[1] == '-' && line[2] >= '0' && line[2] <= '9'))) {
-                ESP_LOGI(TAG, "SIM: M1 notch -> %d", atoi(&line[1]));
-                seq_debug_notch(atoi(&line[1]));
+                                       ((line[1] == '-' || line[1] == '+') &&
+                                        line[2] >= '0' && line[2] <= '9'))) {
+                bool rel = (line[1] == '-' || line[1] == '+');
+                ESP_LOGI(TAG, "SIM: M1 notch %s%d", rel ? "rel " : "",
+                         atoi(&line[1]));
+                seq_debug_notch(atoi(&line[1]), rel);
             }
             else if (line[0] == 'm' && ((line[1] >= '0' && line[1] <= '9') ||
-                                        (line[1] == '-' && line[2] >= '0' && line[2] <= '9'))) {
-                ESP_LOGI(TAG, "SIM: M0 notch -> %d", atoi(&line[1]));
-                seq_debug_m0_notch(atoi(&line[1]));
+                                        ((line[1] == '-' || line[1] == '+') &&
+                                         line[2] >= '0' && line[2] <= '9'))) {
+                bool rel = (line[1] == '-' || line[1] == '+');
+                ESP_LOGI(TAG, "SIM: M0 notch %s%d", rel ? "rel " : "",
+                         atoi(&line[1]));
+                seq_debug_m0_notch(atoi(&line[1]), rel);
             }
             else if (strcmp(line, "pb") == 0) { ESP_LOGI(TAG, "SIM: log next 20 pulses"); seq_debug_log_pulses(20); }
             else if (strcmp(line, "nb") == 0) { ESP_LOGI(TAG, "SIM: log next 30 notch frames"); seq_debug_log_notches(30); }
