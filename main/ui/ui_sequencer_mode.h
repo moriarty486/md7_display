@@ -25,6 +25,12 @@ void sequencer_mode_page_create(lv_obj_t *parent);
  *  seq_page_process_deferred() inside the app poll task). */
 void seq_page_request_refresh(void);
 
+/** Refresh health for the `rf` console hook (any output may be NULL). */
+void seq_ui_stats(uint32_t *calls, uint32_t *deferrals, uint32_t *max_gap_ms,
+                  uint32_t *busy_ms, bool reset);
+/** Microseconds spent in hdr/rows/strips/readout/popups since the last reset. */
+void seq_ui_section_stats(uint32_t (*sec_us)[5]);
+
 /** Try-lock paint; keeps the request pending if LVGL is busy. */
 void seq_page_process_deferred(void);
 

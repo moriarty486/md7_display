@@ -96,12 +96,16 @@ int8_t   seq_get_fx_pitch_semi(uint8_t track);
 int8_t   seq_get_assign_key(void);
 void     seq_get_key_sound_name(uint8_t track, uint8_t key, char *buf,
                                 size_t n);
+/** Long form for the settings popup: number *and* name, e.g. "WAV 270 bd_808". */
+void     seq_get_key_sound_desc(uint8_t track, uint8_t key, char *buf,
+                                size_t n);
 
 /* ── UI getters: tracks ── */
 uint8_t  seq_get_track_type(uint8_t track);      /* SEQ_TRACK_NOTES/SAMPLER */
 uint8_t  seq_get_track_bars(uint8_t track);
 int8_t   seq_get_track_octave(uint8_t track);
 uint16_t seq_get_track_patch(uint8_t track);
+uint8_t  seq_get_track_volume(uint8_t track);   /* 0..127 */
 uint8_t  seq_get_kit_count(uint8_t track);
 uint16_t seq_get_track_head(uint8_t track);      /* current step in loop */
 uint16_t seq_get_track_loop_steps(uint8_t track);
@@ -124,6 +128,7 @@ void seq_debug_m0_notch(int value, bool relative);
 void seq_debug_cycle_bars(void);
 void seq_debug_set_bars(int bars);
 void seq_debug_dump_tracks(void);
+void seq_debug_clear_all(void);
 void seq_debug_set_key(uint8_t key_idx);
 
 #ifdef __cplusplus

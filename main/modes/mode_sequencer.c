@@ -41,6 +41,7 @@
  */
 #include "mode_sequencer.h"
 #include "mode_sfx.h"                 /* sfx_get_patch_name */
+#include "mode_beat_sampler.h"        /* beat_sampler_slot_name_ro */
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "ui/ui_mode_nav.h"
@@ -81,6 +82,7 @@ typedef struct {
     uint16_t  patch;                   /* NOTES: 0..257              */
     uint8_t   fx[SEQ_FX_COUNT];        /* ATK,LPF,HPF,PITCH,REL,PAN  */
     bool      fx_touched[SEQ_FX_COUNT];
+    uint8_t   volume;                  /* 0..127, 127 = full         */
     seq_kit_t kit[SEQ_KEYS];
     volatile uint16_t head;            /* step position within loop  */
     seq_evt_t *ev;                     /* steps × SEQ_EVTS_PER_STEP  */
@@ -131,9 +133,12 @@ static uint8_t  s_resync_attempts;
  * hysteresis), which is what keeps the disc from hunting at these
  * resolutions.  Longer loops spread over the ceiling instead of stretching.
  * While a popup owns the dial it becomes a value knob and wants a finer,
- * fixed resolution, so it is given SEQ_M1_KNOB_DETENTS instead. */
+ * fixed resolution, so it is given SEQ_M1_KNOB_DETENTS instead.  That count
+ * must stay in Board B's fine-spacing range (>= 80): the stiff coarse spring
+ * rings on this disc, measured as a 5 deg / 15 Hz buzz at 60 detents, and the
+ * soft spring + hysteresis model is what holds it still. */
 #define SEQ_M1_DETENT_MAX     255
-#define SEQ_M1_KNOB_DETENTS   60
+#define SEQ_M1_KNOB_DETENTS   101
 #define SEQ_M1_JUMP_SETTLE_US 700000    /* guard after a wide move       */
 #define SEQ_M1_SETTLE_US      300000    /* guard after a small move      */
 static uint16_t s_m1_detents = SEQ_M1_KNOB_DETENTS;
@@ -209,6 +214,8 @@ static int64_t  s_setup_us[SEQ_TRACKS];
 static bool     s_kit_dirty[SEQ_TRACKS];
 static int64_t  s_kit_us[SEQ_TRACKS];
 static bool     s_fx_dirty[SEQ_TRACKS];
+static bool     s_vol_dirty[SEQ_TRACKS];
+static int64_t  s_vol_us[SEQ_TRACKS];
 static int64_t  s_fx_us[SEQ_TRACKS];
 static bool     s_bpm_dirty;
 
@@ -442,6 +449,17 @@ static void mark_fx_dirty(uint8_t t)
     s_fx_us[t] = esp_timer_get_time();
 }
 
+static void send_track_volume(uint8_t t)
+{
+    sound_comm_seq_track_param(t, SEQ_TRK_PARAM_VOL, s_tracks[t].volume);
+}
+
+static void mark_vol_dirty(uint8_t t)
+{
+    s_vol_dirty[t] = true;
+    s_vol_us[t] = esp_timer_get_time();
+}
+
 /* ═══════════════════════════════════════════════
  *  WAV bank pool
  * ═══════════════════════════════════════════════ */
@@ -611,6 +629,38 @@ void seq_get_key_sound_name(uint8_t track, uint8_t key, char *buf, size_t n)
     case SEQ_KIT_WAV:
         snprintf(buf, n, "WAV %u", (unsigned)k->val);
         break;
+    default:
+        snprintf(buf, n, "NONE");
+        break;
+    }
+}
+
+/** Same assignment with its number *and* its name, for the settings popup
+ *  where there is room to read it: "DRUM 35 KICK", "WAV 270 bd_808".  Slot
+ *  names come from Board C's SD manifest, the single source of truth. */
+void seq_get_key_sound_desc(uint8_t track, uint8_t key, char *buf, size_t n)
+{
+    if (!buf || n == 0) return;
+    buf[0] = '\0';
+    if (track >= SEQ_TRACKS || key >= SEQ_KEYS) return;
+    const seq_kit_t *k = &s_tracks[track].kit[key];
+    switch (k->kind) {
+    case SEQ_KIT_DRUM:
+        for (int i = 0; i < 12; i++)
+            if (s_drum_notes[i] == k->val) {
+                snprintf(buf, n, "DRUM %u %s", (unsigned)k->val, s_drum_names[i]);
+                return;
+            }
+        snprintf(buf, n, "DRUM %u", (unsigned)k->val);
+        break;
+    case SEQ_KIT_WAV: {
+        /* Board C's load_info.json names the file in that slot; an empty
+         * cache (or empty slot) simply leaves the number standing alone. */
+        const char *nm = beat_sampler_slot_name_ro(k->val);
+        if (nm[0]) snprintf(buf, n, "WAV %u %s", (unsigned)k->val, nm);
+        else       snprintf(buf, n, "WAV %u", (unsigned)k->val);
+        break;
+    }
     default:
         snprintf(buf, n, "NONE");
         break;
@@ -849,7 +899,8 @@ static uint8_t popup_item_count(void)
     case SEQ_POPUP_FX:     return SEQ_FX_COUNT;
     case SEQ_POPUP_MASTER: return 3;
     case SEQ_POPUP_TRACK:
-        return (s_tracks[s_sel_track].type == SEQ_TRACK_NOTES) ? 4 : 3;
+        /* TYPE · LOOP BARS · (PATCH · OCTAVE | KEYS) · VOLUME */
+        return (s_tracks[s_sel_track].type == SEQ_TRACK_NOTES) ? 5 : 4;
     default: return 0;
     }
 }
@@ -943,6 +994,14 @@ static void popup_adjust(int delta)
             if (oct < -2) oct = -2;
             if (oct > 2)  oct = 2;
             s_tracks[t].octave = (int8_t)oct;
+        } else if (item == (uint8_t)(notes ? 4 : 3)) {   /* VOLUME */
+            int vol = (int)s_tracks[t].volume + delta * 2;
+            if (vol < 0)   vol = 0;
+            if (vol > 127) vol = 127;
+            if ((uint8_t)vol != s_tracks[t].volume) {
+                s_tracks[t].volume = (uint8_t)vol;
+                mark_vol_dirty(t);
+            }
         } else if (!notes && item == 2) {         /* KEYS assignment */
             if (s_assign_key < 0) break;
             int idx = kit_to_sound_idx(&s_tracks[t].kit[s_assign_key]);
@@ -1247,6 +1306,13 @@ static void clear_all(void)
     seq_page_request_refresh();
 }
 
+/* Remote-test hook: the harness wipes the sequencer after every flash so it
+ * can rebuild a known pattern from scratch. */
+void seq_debug_clear_all(void)
+{
+    clear_all();
+}
+
 /** M0's position in centidegrees 0..35999, or -1 when unknown.  The plain
  *  getter only gives whole degrees, which is too coarse for the thresholds
  *  below. */
@@ -1367,33 +1433,46 @@ static void m0_notch_update(uint8_t notch)
                 else if (d >  (int)s_m0_detents / 2) d -= s_m0_detents;
                 else if (d < -(int)s_m0_detents / 2) d += s_m0_detents;
             }
-            if (d != 0) popup_item_move(d);
+            if (d == 0) return;   /* echo of a frame we already applied */
+            popup_item_move(d);   /* refreshes the page itself */
         }
-        seq_page_request_refresh();
         return;
     }
 
+    bool changed = false;
     if (track_half) {
         if (notch < SEQ_M0_TRACK_CLICKS) {
             uint8_t trk = notch;
+            bool was_fx = s_m0_fx_zone;
             s_m0_fx_zone = false;
             if (trk != s_sel_track) {
                 s_sel_track = trk;
                 s_dial_pos  = s_tracks[trk].head;
                 m1_detents_apply(false, false);  /* new track, new loop length */
                 dial_sync_to_head();
+                changed = true;
                 ESP_LOGI(TAG, "Track select -> T%u (%u bars, %u steps, M1 %u det)",
                          (unsigned)(trk + 1), (unsigned)s_tracks[trk].bars,
                          (unsigned)track_loop(trk), (unsigned)s_m1_detents);
+            } else if (was_fx) {
+                changed = true;
             }
         }
     } else if (notch >= SEQ_M0_FX_FIRST) {
         uint8_t fx = (uint8_t)((notch - SEQ_M0_FX_FIRST) / 2);
+        bool was_fx = s_m0_fx_zone;
         s_m0_fx_zone = true;
-        if (fx != s_sel_fx) ESP_LOGI(TAG, "FX select -> %s", seq_fx_name(fx));
-        s_sel_fx = fx;
+        if (fx != s_sel_fx) {
+            ESP_LOGI(TAG, "FX select -> %s", seq_fx_name(fx));
+            s_sel_fx = fx;
+            changed = true;
+        } else if (!was_fx) {
+            changed = true;
+        }
     }
-    seq_page_request_refresh();
+    /* Motor frames arrive many times a second; repaint only when the knob
+     * actually moved something (the rest is echo). */
+    if (changed) seq_page_request_refresh();
 }
 
 static void m1_notch_update(uint8_t notch)
@@ -1645,6 +1724,7 @@ static void defaults_init(void)
         s_tracks[t].bars   = 1;
         s_tracks[t].octave = 0;
         s_tracks[t].patch  = 0;
+        s_tracks[t].volume = 127;
         s_tracks[t].fx[SEQ_FX_ATK]   = 0;
         s_tracks[t].fx[SEQ_FX_LPF]   = 127;
         s_tracks[t].fx[SEQ_FX_HPF]   = 0;
@@ -1782,6 +1862,7 @@ void seq_mode_enter(void)
         send_track_setup(t);          /* NOTES: patch; SAMPLER: release */
         send_track_kit(t);
         send_track_fx(t);
+        send_track_volume(t);         /* Board C may have rebooted */
     }
 
     sound_comm_drums_on();
@@ -1893,6 +1974,10 @@ void seq_poll(void)
             s_fx_dirty[t] = false;
             send_track_fx(t);
         }
+        if (s_vol_dirty[t] && (now - s_vol_us[t]) > 80000) {
+            s_vol_dirty[t] = false;
+            send_track_volume(t);
+        }
     }
     if (s_bpm_dirty) {
         s_bpm_dirty = false;
@@ -1967,6 +2052,11 @@ int8_t seq_get_track_octave(uint8_t track)
 uint16_t seq_get_track_patch(uint8_t track)
 {
     return (track < SEQ_TRACKS) ? s_tracks[track].patch : 0;
+}
+
+uint8_t seq_get_track_volume(uint8_t track)
+{
+    return (track < SEQ_TRACKS) ? s_tracks[track].volume : 0;
 }
 
 /** How many keys of a SAMPLER track carry a sound (0..SEQ_KEYS). */
@@ -2180,12 +2270,13 @@ void seq_debug_dump_tracks(void)
     for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
         if (s_tracks[t].type == SEQ_TRACK_NOTES) {
             ESP_LOGI(TAG, "TRK T%u NOTES bars=%u loop=%u patch=%u oct=%d "
-                          "fx=%u/%u/%u/%u/%u/%u head=%u",
+                          "fx=%u/%u/%u/%u/%u/%u vol=%u head=%u",
                      (unsigned)(t + 1), (unsigned)s_tracks[t].bars,
                      (unsigned)track_loop(t), (unsigned)s_tracks[t].patch,
                      (int)s_tracks[t].octave,
                      s_tracks[t].fx[0], s_tracks[t].fx[1], s_tracks[t].fx[2],
                      s_tracks[t].fx[3], s_tracks[t].fx[4], s_tracks[t].fx[5],
+                     (unsigned)s_tracks[t].volume,
                      (unsigned)s_tracks[t].head);
         } else {
             uint8_t assigned = 0;
@@ -2202,10 +2293,25 @@ void seq_debug_dump_tracks(void)
                                  (unsigned)s_tracks[t].kit[k].bank);
                 if (w > 0) used += (size_t)w;
             }
-            ESP_LOGI(TAG, "TRK T%u SAMPLER bars=%u loop=%u keys=%u [%s] head=%u",
+            ESP_LOGI(TAG, "TRK T%u SAMPLER bars=%u loop=%u keys=%u vol=%u [%s] head=%u",
                      (unsigned)(t + 1), (unsigned)s_tracks[t].bars,
-                     (unsigned)track_loop(t), (unsigned)assigned, buf,
+                     (unsigned)track_loop(t), (unsigned)assigned,
+                     (unsigned)s_tracks[t].volume, buf,
                      (unsigned)s_tracks[t].head);
+            /* The names the settings popup shows next to those numbers. */
+            used = 0;
+            buf[0] = '\0';
+            for (uint8_t k = 0; k < SEQ_KEYS; k++) {
+                char desc[48];
+                if (s_tracks[t].kit[k].kind == SEQ_KIT_NONE) continue;
+                seq_get_key_sound_desc(t, k, desc, sizeof(desc));
+                int w = snprintf(buf + used, sizeof(buf) - used, "%s%s",
+                                 used ? " | " : "", desc);
+                if (w > 0) used += (size_t)w;
+                if (used + 16 >= sizeof(buf)) break;
+            }
+            ESP_LOGI(TAG, "TRK T%u SOUND DESCRIPTIONS [%s]", (unsigned)(t + 1),
+                     buf);
         }
     }
 }

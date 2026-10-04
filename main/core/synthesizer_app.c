@@ -393,7 +393,73 @@ static void screen_capture_cmd_task(void *arg)
             }
             else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? transport=%d track=%u head=%u/%u bars=%u bpm=%u popup=%d", (int)seq_get_transport(), (unsigned)seq_get_selected_track(), (unsigned)seq_get_track_head(seq_get_selected_track()), (unsigned)seq_get_track_loop_steps(seq_get_selected_track()), (unsigned)seq_get_track_bars(seq_get_selected_track()), (unsigned)seq_get_bpm(), (int)seq_get_popup()); }
             else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop bars"); seq_debug_cycle_bars(); }
+            else if (strcmp(line, "sc") == 0) { ESP_LOGI(TAG, "SIM: clear all tracks"); seq_debug_clear_all(); }
+            else if (strcmp(line, "rf") == 0) {
+                uint32_t c, d, g, b, sec[5];
+                seq_ui_section_stats(&sec);      /* read before the reset */
+                seq_ui_stats(&c, &d, &g, &b, true);
+                ESP_LOGI(TAG, "RF ui=%u defer=%u maxgap=%ums busy=%ums"
+                              " | hdr=%u rows=%u str=%u read=%u pop=%u (us)"
+                              " | m1cmd=%u m1mode=%u",
+                         (unsigned)c, (unsigned)d, (unsigned)g, (unsigned)b,
+                         (unsigned)sec[0], (unsigned)sec[1], (unsigned)sec[2],
+                         (unsigned)sec[3], (unsigned)sec[4],
+                         (unsigned)motor_comm_m1_cmds(),
+                         (unsigned)motor_comm_m1_mode_cmds());
+            }
+            else if (strcmp(line, "mem") == 0) { lv_mem_monitor_t mon; lv_mem_monitor(&mon); ESP_LOGI(TAG, "LVGL pool: %u%% used, %u bytes free", (unsigned)mon.used_pct, (unsigned)mon.free_size); }
+            else if (strcmp(line, "sl") == 0) {
+                for (uint16_t sl = 258; sl < 360; sl++) {
+                    const char *nm = beat_sampler_slot_name_ro(sl);
+                    if (nm && nm[0]) ESP_LOGI(TAG, "SLOT %u = %s", (unsigned)sl, nm);
+                }
+                ESP_LOGI(TAG, "SLOT list done");
+            }
             else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
+            else if (strcmp(line, "mw") == 0) {
+                /* Bench probe: sample both motors at Board B's ~20 ms status
+                 * cadence for 4 s and report the peak-to-peak sway and how
+                 * often the direction flips — a ringing detent shows up as a
+                 * large pp with many reversals. */
+                uint32_t gen = motor_comm_get_status_generation();
+                float mn[2] = { 1e9f, 1e9f }, mx[2] = { -1e9f, -1e9f };
+                float first[2] = { 0.0f, 0.0f }, last[2] = { 0.0f, 0.0f };
+                bool  seeded[2] = { false, false };
+                int   n = 0, rev[2] = { 0, 0 }, dir[2] = { 0, 0 };
+                int64_t t0 = esp_timer_get_time();
+                while ((esp_timer_get_time() - t0) < 4000000) {
+                    uint32_t g = motor_comm_get_status_generation();
+                    if (g != gen) {
+                        gen = g;
+                        n++;
+                        for (uint8_t m = 0; m < 2; m++) {
+                            float a;
+                            if (motor_comm_get_angle_f(m, &a) != ESP_OK) continue;
+                            if (!seeded[m]) {
+                                seeded[m] = true;
+                                first[m]  = last[m] = a;
+                            }
+                            float rel = a - first[m];
+                            while (rel > 180.0f) rel -= 360.0f;
+                            while (rel < -180.0f) rel += 360.0f;
+                            if (rel < mn[m]) mn[m] = rel;
+                            if (rel > mx[m]) mx[m] = rel;
+                            float d = rel - last[m];
+                            if (d > 0.15f || d < -0.15f) {
+                                int nd = (d > 0.0f) ? 1 : -1;
+                                if (dir[m] && nd != dir[m]) rev[m]++;
+                                dir[m] = nd;
+                                last[m] = rel;
+                            }
+                        }
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(1));
+                }
+                ESP_LOGI(TAG, "MW n=%d M0 pp=%.2f rev=%d (~%.1fHz) | "
+                              "M1 pp=%.2f rev=%d (~%.1fHz)",
+                         n, mx[0] - mn[0], rev[0], rev[0] / 8.0f,
+                         mx[1] - mn[1], rev[1], rev[1] / 8.0f);
+            }
             else if (line[0] == 'b' && line[1] >= '0' && line[1] <= '9') {
                 ESP_LOGI(TAG, "SIM: set loop bars -> %d", atoi(&line[1]));
                 seq_debug_set_bars(atoi(&line[1]));

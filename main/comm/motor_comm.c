@@ -305,6 +305,14 @@ esp_err_t motor_comm_set_torque(uint8_t motor_idx, int8_t torque_signed)
     return motor_comm_send_frame(CMD_SET_MOTOR_TORQUE, data, sizeof(data));
 }
 
+/* Diagnostics: every command aimed at the M1 disc.  A popup leaves the disc
+ * in free-detent mode, so anything counted here is the firmware talking. */
+static volatile uint32_t s_m1_cmds;
+static volatile uint32_t s_m1_mode_cmds;
+
+uint32_t motor_comm_m1_cmds(void)      { return s_m1_cmds; }
+uint32_t motor_comm_m1_mode_cmds(void) { return s_m1_mode_cmds; }
+
 esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t centideg)
 {
     uint8_t data[3] = {
@@ -312,6 +320,7 @@ esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t centideg)
         (uint8_t)(centideg >> 8),
         (uint8_t)(centideg & 0xFF)
     };
+    if (motor_idx == 1) s_m1_cmds++;
     return motor_comm_send_frame(CMD_SET_MOTOR_ANGLE, data, sizeof(data));
 }
 
@@ -348,6 +357,7 @@ esp_err_t motor_comm_set_dj_spin(uint8_t deck, bool on)
 esp_err_t motor_comm_set_mode(uint8_t motor_idx, motor_mode_t mode)
 {
     uint8_t data[2] = { motor_idx, (uint8_t)mode };
+    if (motor_idx == 1) s_m1_mode_cmds++;
     return motor_comm_send_frame(CMD_SET_MOTOR_MODE, data, sizeof(data));
 }
 

@@ -177,7 +177,8 @@ typedef enum {
     SEQ_TRK_PARAM_HPF = 2,     /* high-pass cutoff 0..127 */
     SEQ_TRK_PARAM_PITCH = 3,   /* reserved (Board A transposes NOTES tracks) */
     SEQ_TRK_PARAM_REL = 4,     /* ADSR release 0..127 */
-    SEQ_TRK_PARAM_PAN = 5      /* pan 0..127, 64 = centre */
+    SEQ_TRK_PARAM_PAN = 5,     /* pan 0..127, 64 = centre */
+    SEQ_TRK_PARAM_VOL = 6      /* track volume 0..127, 127 = full */
 } seq_trk_param_t;
 
 /* ── Enums ──────────────────────────────────────── */
