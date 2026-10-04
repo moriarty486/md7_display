@@ -391,7 +391,7 @@ static void screen_capture_cmd_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(120));
                 seq_key_event((uint8_t)(60 + key), 100, false);
             }
-            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? transport=%d track=%u head=%u/%u bars=%u bpm=%u popup=%d", (int)seq_get_transport(), (unsigned)seq_get_selected_track(), (unsigned)seq_get_track_head(seq_get_selected_track()), (unsigned)seq_get_track_loop_steps(seq_get_selected_track()), (unsigned)seq_get_track_bars(seq_get_selected_track()), (unsigned)seq_get_bpm(), (int)seq_get_popup()); }
+            else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? transport=%d armed=%d track=%u head=%u/%u bars=%u bpm=%u popup=%d", (int)seq_get_transport(), seq_rec_is_armed() ? 1 : 0, (unsigned)seq_get_selected_track(), (unsigned)seq_get_track_head(seq_get_selected_track()), (unsigned)seq_get_track_loop_steps(seq_get_selected_track()), (unsigned)seq_get_track_bars(seq_get_selected_track()), (unsigned)seq_get_bpm(), (int)seq_get_popup()); }
             else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop bars"); seq_debug_cycle_bars(); }
             else if (strcmp(line, "sc") == 0) { ESP_LOGI(TAG, "SIM: clear all tracks"); seq_debug_clear_all(); }
             else if (strcmp(line, "rf") == 0) {
@@ -425,8 +425,10 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
             else if (strcmp(line, "lx") == 0) {
                 ESP_LOGI(TAG, "SIM: LED dump");
-                ESP_LOGI(TAG, "SIM: seq step keys 0x%03X",
-                         (unsigned)seq_head_key_mask());
+                ESP_LOGI(TAG, "SIM: seq step keys sel=0x%03X all=0x%03X tr=%d",
+                         (unsigned)seq_head_key_mask(false),
+                         (unsigned)seq_head_key_mask(true),
+                         (int)seq_get_transport());
                 board_led_debug_dump();
             }
             else if (strcmp(line, "mw") == 0) {
@@ -476,6 +478,12 @@ static void screen_capture_cmd_task(void *arg)
             else if (line[0] == 'b' && line[1] >= '0' && line[1] <= '9') {
                 ESP_LOGI(TAG, "SIM: set loop bars -> %d", atoi(&line[1]));
                 seq_debug_set_bars(atoi(&line[1]));
+            }
+            else if (line[0] == 'v' && line[1] >= '1' && line[1] <= '4' &&
+                     line[2] >= '0' && line[2] <= '9') {
+                ESP_LOGI(TAG, "SIM: T%c volume -> %d", line[1], atoi(&line[2]));
+                seq_debug_set_volume((uint8_t)(line[1] - '1'),
+                                     (uint8_t)atoi(&line[2]));
             }
             else if (line[0] == 'w' && ((line[1] >= '0' && line[1] <= '9') ||
                                        ((line[1] == '-' || line[1] == '+') &&

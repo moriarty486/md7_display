@@ -107,6 +107,8 @@ static bool     s_free_mode;   /* false = quantized, true = free play */
 
 /* ── Transport / selection / popups ──────────── */
 static volatile seq_transport_t s_transport = SEQ_TRANSPORT_STOP;
+/** REC has been pressed but is waiting for the first key to start rolling. */
+static volatile bool s_rec_armed = false;
 static uint8_t  s_sel_track;
 static uint8_t  s_sel_fx;
 static bool     s_m0_fx_zone;
@@ -491,7 +493,9 @@ static void ensure_slot_bank(uint16_t slot)
 {
     if (!slot_is_user(slot)) return;
     int idx = slot_idx(slot);
-    if (s_slot_bank[idx] != 0xFF) return;
+    /* `ok`, not the bank number: these tables start zero-filled, and 0 is a
+     * real bank — testing the bank alone made every slot look loaded. */
+    if (s_slot_bank_ok[idx]) return;
     if (s_slot_fails[idx] >= 3) return;
     if (s_bank_load_pending) return;
     uint8_t bank = bank_find_free();
@@ -1129,16 +1133,16 @@ static void edit_toggle(uint8_t t, uint8_t key, uint8_t vel)
     seq_page_request_refresh();
 }
 
-/** REC capture on note-on. */
+/** REC capture on note-on.  A key that already sits on this step is taken
+ *  back out instead of being stored twice, so a rolling take erases as well
+ *  as writes — press the wrong key and press it again to undo it. */
 static void record_key_on(uint8_t t, uint8_t key, uint8_t vel)
 {
     uint16_t step = s_tracks[t].head;
     uint32_t tps  = ticks_per_step();
     uint8_t  tick = 0;
 
-    if (!s_free_mode) {
-        tick = 0;
-    } else {
+    if (s_free_mode) {
         int64_t base = s_step_us;
         int64_t off  = (esp_timer_get_time() - base + (int64_t)(seq_us_per_tick() / 2))
                        / (int64_t)seq_us_per_tick();
@@ -1147,25 +1151,42 @@ static void record_key_on(uint8_t t, uint8_t key, uint8_t vel)
         tick = (uint8_t)off;
     }
 
-    bool ok = false;
+    bool ok = false, erased = false;
     portENTER_CRITICAL(&s_mux);
-    int slot = evt_find_free(t, step);
-    if (slot >= 0) {
-        seq_evt_t *e = evt_at(t, step, (uint8_t)slot);
-        e->key   = key;
-        e->tick  = tick;
-        e->dur   = (uint16_t)(s_free_mode ? 1 : tps);
-        e->vel   = vel ? vel : 100;
-        e->flags = s_free_mode ? 0 : 1;
-        s_rec_key_active[key] = true;
-        s_rec_key_track[key]  = t;
-        s_rec_key_step[key]   = step;
-        s_rec_key_slot[key]   = (uint8_t)slot;
-        s_rec_key_us[key]     = esp_timer_get_time();
-        ok = true;
+    if (evt_find_key(t, step, key) >= 0) {
+        for (int s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+            seq_evt_t *e = evt_at(t, step, (uint8_t)s);
+            if (e && e->key == key) {
+                e->key   = 0xFF;
+                e->tick  = 0;
+                e->dur   = 0;
+                e->flags = 0;
+            }
+        }
+        s_rec_key_active[key] = false;
+        erased = true;
+    } else {
+        int slot = evt_find_free(t, step);
+        if (slot >= 0) {
+            seq_evt_t *e = evt_at(t, step, (uint8_t)slot);
+            e->key   = key;
+            e->tick  = tick;
+            e->dur   = (uint16_t)(s_free_mode ? 1 : tps);
+            e->vel   = vel ? vel : 100;
+            e->flags = s_free_mode ? 0 : 1;
+            s_rec_key_active[key] = true;
+            s_rec_key_track[key]  = t;
+            s_rec_key_step[key]   = step;
+            s_rec_key_slot[key]   = (uint8_t)slot;
+            s_rec_key_us[key]     = esp_timer_get_time();
+            ok = true;
+        }
     }
     portEXIT_CRITICAL(&s_mux);
-    if (!ok)
+    if (erased)
+        ESP_LOGI(TAG, "T%u S%u: cancel key %u (REC)", (unsigned)(t + 1),
+                 (unsigned)step, (unsigned)key);
+    else if (!ok)
         ESP_LOGW(TAG, "T%u S%u: event slots full (REC)", (unsigned)(t + 1),
                  (unsigned)step);
     seq_page_request_refresh();
@@ -1210,6 +1231,7 @@ static void record_key_off(uint8_t key)
 static void transport_stop(void)
 {
     s_transport = SEQ_TRANSPORT_STOP;
+    s_rec_armed = false;
     s_start_pending = false;
     micro_clear();
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
@@ -1228,6 +1250,7 @@ static void transport_stop(void)
 static void transport_start(seq_transport_t t)
 {
     s_transport = t;
+    s_rec_armed = false;
     s_start_pending = true;
     s_step_us = esp_timer_get_time();
     micro_clear();
@@ -1250,18 +1273,35 @@ static void transport_toggle(void)
     }
 }
 
+/** REC from a standstill does not roll straight away: it waits on the first
+ *  key press, which starts the take on the beat.  The heads are parked at
+ *  step one so that key lands at the top of the pattern. */
+static void rec_arm(void)
+{
+    s_rec_armed = true;
+    s_start_pending = false;
+    micro_clear();
+    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+    heads_rewind();
+    dial_sync_to_head();
+    ESP_LOGI(TAG, "REC ARMED — first key starts the take");
+    seq_page_request_refresh();
+}
+
 static void rec_toggle(void)
 {
     if (s_transport == SEQ_TRANSPORT_REC) {
-        s_transport = SEQ_TRANSPORT_PLAY;    /* end take, keep playing */
-        ESP_LOGI(TAG, "REC OFF — playing");
-        seq_page_request_refresh();
+        transport_stop();                    /* REC again: stop, not play */
     } else if (s_transport == SEQ_TRANSPORT_PLAY) {
-        s_transport = SEQ_TRANSPORT_REC;
+        s_transport = SEQ_TRANSPORT_REC;     /* dub over playback */
         ESP_LOGI(TAG, "REC ON (dub over playback)");
         seq_page_request_refresh();
+    } else if (s_rec_armed) {
+        s_rec_armed = false;                 /* second tap disarms */
+        ESP_LOGI(TAG, "REC OFF — disarmed");
+        seq_page_request_refresh();
     } else {
-        transport_start(SEQ_TRANSPORT_REC);
+        rec_arm();
     }
 }
 
@@ -1605,6 +1645,15 @@ void seq_key_event(uint8_t note, uint8_t velocity, bool on)
 
     uint8_t t = s_sel_track;
     if (on) {
+        /* Armed take: this key starts the clock and is written at the top of
+         * the pattern.  It is not auditioned — the grid fires it on the next
+         * beat, and a second trigger a beat later would sound as a flam.  A
+         * popup owns the keys while it is open, so it holds the trigger. */
+        if (s_rec_armed && s_popup == SEQ_POPUP_NONE) {
+            transport_start(SEQ_TRANSPORT_REC);
+            record_key_on(t, key, velocity);
+            return;
+        }
         track_key_sound(t, true, key, velocity);
         if (s_popup == SEQ_POPUP_NONE) {
             if (s_transport == SEQ_TRANSPORT_REC) {
@@ -1838,11 +1887,33 @@ static void apply_m0(void)
     motor_comm_set_angle(0, (uint16_t)(notch * 36000u / s_m0_detents));
 }
 
+/** Forget every loaded WAV bank.  The banks live in Board C's RAM, so a
+ *  Board C reboot (or a reflash) drops them while our bookkeeping still says
+ *  the slot is loaded — the key would then stay silent with nothing asking
+ *  for a reload.  Called on mode entry; the load path re-requests each
+ *  assigned key's slot. */
+static void slot_banks_forget(void)
+{
+    for (int i = 0; i < SEQ_SLOT_COUNT; i++) {
+        s_slot_bank[i]    = 0xFF;
+        s_slot_bank_ok[i] = false;
+        s_slot_fails[i]   = 0;
+    }
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            if (s_tracks[t].kit[k].kind == SEQ_KIT_WAV)
+                s_tracks[t].kit[k].bank = 0xFF;
+        }
+    }
+}
+
 void seq_mode_enter(void)
 {
     storage_alloc();
+    slot_banks_forget();
 
     s_transport = SEQ_TRANSPORT_STOP;
+    s_rec_armed = false;
     s_start_pending = false;
     heads_rewind();
     micro_init_once();
@@ -1888,6 +1959,7 @@ void seq_mode_enter(void)
 void seq_mode_exit(void)
 {
     s_transport = SEQ_TRANSPORT_STOP;
+    s_rec_armed = false;
     s_start_pending = false;
     micro_clear();
     for (int k = 0; k < SEQ_KEYS; k++) s_rec_key_active[k] = false;
@@ -2000,6 +2072,7 @@ void seq_poll(void)
  * ═══════════════════════════════════════════════ */
 
 seq_transport_t seq_get_transport(void) { return s_transport; }
+bool seq_rec_is_armed(void) { return s_rec_armed; }
 uint16_t seq_get_bpm(void) { return s_bpm; }
 uint8_t  seq_get_ts_index(void) { return s_ts_idx; }
 bool     seq_sampling_is_free(void) { return s_free_mode; }
@@ -2121,16 +2194,22 @@ bool seq_track_step_red(uint8_t track, uint16_t step)
     return step_has_events(track, step);
 }
 
-uint16_t seq_head_key_mask(void)
+/** Keys stored on the step under the wheel.  With `all_tracks` every track's
+ *  own head step is included (they play together), otherwise only the
+ *  selected track's — the key LEDs follow the transport that way. */
+uint16_t seq_head_key_mask(bool all_tracks)
 {
     uint16_t mask = 0;
-    uint16_t step = s_tracks[s_sel_track].head;
 
-    if (step >= s_steps_cap) return 0;
-    for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
-        seq_evt_t *e = evt_at(s_sel_track, step, s);
-        if (!e || e->key == 0xFF || e->key >= 16) continue;
-        mask |= (uint16_t)(1u << e->key);
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        if (!all_tracks && t != s_sel_track) continue;
+        uint16_t step = s_tracks[t].head;
+        if (step >= s_steps_cap) continue;
+        for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+            seq_evt_t *e = evt_at(t, step, s);
+            if (!e || e->key == 0xFF || e->key >= 16) continue;
+            mask |= (uint16_t)(1u << e->key);
+        }
     }
     return mask;
 }
@@ -2249,6 +2328,17 @@ void seq_debug_set_bars(int bars)
     if (s_popup == SEQ_POPUP_NONE) dial_sync_to_head();
     ESP_LOGI(TAG, "T%u loop -> %u bars (%u steps, M1 %u det)", (unsigned)(t + 1),
              (unsigned)bars, (unsigned)track_loop(t), (unsigned)s_m1_detents);
+    seq_page_request_refresh();
+}
+
+/** Set a track's volume from the console — same path as the popup row. */
+void seq_debug_set_volume(uint8_t track, uint8_t volume)
+{
+    if (track >= SEQ_TRACKS) return;
+    if (volume > 127) volume = 127;
+    s_tracks[track].volume = volume;
+    mark_vol_dirty(track);
+    ESP_LOGI(TAG, "T%u volume -> %u", (unsigned)(track + 1), (unsigned)volume);
     seq_page_request_refresh();
 }
 

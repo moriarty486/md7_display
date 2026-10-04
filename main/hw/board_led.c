@@ -236,10 +236,13 @@ void led_refresh(void)
         return;
     }
 
-    /* ── Sequencer: the selected track's keys on the step under the wheel
-     *    light red; every other key is dark ── */
+    /* ── Sequencer: key LEDs follow the step under the head.  PLAY shows what
+     *    all four tracks are sounding; STOP and REC show only the selected
+     *    track, so a red key is always one the edit/erase gesture can reach
+     *    (a key lit for another track's note would just be re-recorded). ── */
     if (s_current_mode == 4 /* SYNTH_MODE_SEQUENCER */) {
-        uint16_t mask = seq_head_key_mask();
+        uint16_t mask = seq_head_key_mask(seq_get_transport() ==
+                                          SEQ_TRANSPORT_PLAY);
         for (int k = 0; k < NUM_KEYS; k++) {
             uint8_t led = (uint8_t)s_key_led_index[k];
             if (mask & (uint16_t)(1u << k)) led_set_scaled(led, 255, 40, 70);

@@ -76,6 +76,8 @@ void seq_request_motor_resync(void);
 
 /* ── UI getters: transport / master ── */
 seq_transport_t seq_get_transport(void);
+/** REC pressed, waiting for the first key press to start the take. */
+bool     seq_rec_is_armed(void);
 uint16_t seq_get_bpm(void);
 uint8_t  seq_get_ts_index(void);
 void     seq_get_ts_str(char *buf, size_t n);
@@ -115,9 +117,10 @@ uint8_t  seq_track_step_activity(uint8_t track, uint16_t step);
 bool     seq_track_step_red(uint8_t track, uint16_t step);
 /** Format the events at the selected track's head, e.g. "E4 G4" / "KICK". */
 void     seq_format_step_info(char *buf, size_t n);
-/** Keys stored on the step under the wheel of the selected track, as
- *  bit k = key k (0..12).  Drives the key LEDs. */
-uint16_t seq_head_key_mask(void);
+/** Keys stored on the step under the wheel, as bit k = key k (0..12).
+ *  `all_tracks` unions every track's head step (they play together); false
+ *  returns the selected track's keys only.  Drives the key LEDs. */
+uint16_t seq_head_key_mask(bool all_tracks);
 
 /* ── Debug helpers (USB console) ── */
 void seq_debug_dump_pattern(void);
@@ -130,6 +133,7 @@ void seq_debug_notch(int value, bool relative);
 void seq_debug_m0_notch(int value, bool relative);
 void seq_debug_cycle_bars(void);
 void seq_debug_set_bars(int bars);
+void seq_debug_set_volume(uint8_t track, uint8_t volume);
 void seq_debug_dump_tracks(void);
 void seq_debug_clear_all(void);
 void seq_debug_set_key(uint8_t key_idx);

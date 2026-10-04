@@ -107,6 +107,7 @@ void seq_ui_section_stats(uint32_t (*sec_us)[5])
 #define C_CHIP_BG     0x111A2C
 #define C_PLAY        0x54FF8A
 #define C_REC         0xFF4A66
+#define C_ARM         0xFFB43D
 #define C_GRAY        0x93A0B8   /* secondary text — readable, not dim    */
 #define C_DIM         0x5A6A88
 #define C_WHITE       0xF6FAFF
@@ -647,9 +648,12 @@ void seq_page_refresh_locked(void)
     uint8_t sel = seq_get_selected_track();
 
     /* ── Transport chip ── */
-    const char *ptxt = (tr == SEQ_TRANSPORT_REC) ? "REC" :
+    bool armed = seq_rec_is_armed();
+    const char *ptxt = armed ? "ARMED" :
+                       (tr == SEQ_TRANSPORT_REC) ? "REC" :
                        (tr == SEQ_TRANSPORT_PLAY) ? "PLAY" : "STOP";
-    uint32_t pcol = (tr == SEQ_TRANSPORT_REC) ? C_REC :
+    uint32_t pcol = armed ? C_ARM :
+                    (tr == SEQ_TRANSPORT_REC) ? C_REC :
                     (tr == SEQ_TRANSPORT_PLAY) ? C_PLAY : C_GRAY;
     label_set(s_play_lbl, s_t_play, sizeof(s_t_play), ptxt);
     if (pcol != s_c_play) {
@@ -791,7 +795,9 @@ void seq_page_refresh_locked(void)
         /* What is stored on the step under the wheel. */
         char stbuf[48], info[32];
         seq_format_step_info(info, sizeof(info));
-        if (tr == SEQ_TRANSPORT_REC)
+        if (armed)
+            snprintf(stbuf, sizeof(stbuf), "ARMED - KEY STARTS REC");
+        else if (tr == SEQ_TRANSPORT_REC)
             snprintf(stbuf, sizeof(stbuf), "REC");
         else if (info[0] == '\0' || info[0] == '-')
             snprintf(stbuf, sizeof(stbuf), "empty");
@@ -799,7 +805,7 @@ void seq_page_refresh_locked(void)
             snprintf(stbuf, sizeof(stbuf), "%s", info);
         label_set(s_status, s_t_status, sizeof(s_t_status), stbuf);
         label_colour(s_status, &s_status_col,
-                     tr == SEQ_TRANSPORT_REC ? C_REC : tcol);
+                     armed ? C_ARM : tr == SEQ_TRANSPORT_REC ? C_REC : tcol);
     }
 
     int64_t t_read = esp_timer_get_time();
