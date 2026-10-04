@@ -115,6 +115,9 @@ uint8_t  seq_track_step_activity(uint8_t track, uint16_t step);
 bool     seq_track_step_red(uint8_t track, uint16_t step);
 /** Format the events at the selected track's head, e.g. "E4 G4" / "KICK". */
 void     seq_format_step_info(char *buf, size_t n);
+/** Keys stored on the step under the wheel of the selected track, as
+ *  bit k = key k (0..12).  Drives the key LEDs. */
+uint16_t seq_head_key_mask(void);
 
 /* ── Debug helpers (USB console) ── */
 void seq_debug_dump_pattern(void);

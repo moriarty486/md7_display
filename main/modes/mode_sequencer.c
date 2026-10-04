@@ -58,7 +58,10 @@ static const char *TAG = "SEQ";
 /* ── Model constants ─────────────────────────── */
 #define SEQ_STEPS_PER_BAR_MAX 9               /* 9/8 = 9 beats          */
 #define SEQ_STEPS_MAX  (SEQ_BARS_MAX * SEQ_STEPS_PER_BAR_MAX)  /* 891   */
-#define SEQ_EVTS_PER_STEP     6
+/* One slot per sequencer key: a step must be able to hold a full 13-key
+ * chord.  Memory is the only cost — 891 steps x 13 slots x 6 B ~ 70 KB per
+ * track, from PSRAM. */
+#define SEQ_EVTS_PER_STEP     SEQ_KEYS
 #define SEQ_TICKS_PER_QUARTER 48              /* PPQ 48                 */
 
 typedef struct __attribute__((packed)) {
@@ -2116,6 +2119,20 @@ bool seq_track_step_red(uint8_t track, uint16_t step)
     if (track >= SEQ_TRACKS || track != s_sel_track) return false;
     if (s_transport != SEQ_TRANSPORT_REC) return false;
     return step_has_events(track, step);
+}
+
+uint16_t seq_head_key_mask(void)
+{
+    uint16_t mask = 0;
+    uint16_t step = s_tracks[s_sel_track].head;
+
+    if (step >= s_steps_cap) return 0;
+    for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
+        seq_evt_t *e = evt_at(s_sel_track, step, s);
+        if (!e || e->key == 0xFF || e->key >= 16) continue;
+        mask |= (uint16_t)(1u << e->key);
+    }
+    return mask;
 }
 
 void seq_format_step_info(char *buf, size_t n)

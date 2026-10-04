@@ -407,7 +407,14 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned)motor_comm_m1_cmds(),
                          (unsigned)motor_comm_m1_mode_cmds());
             }
-            else if (strcmp(line, "mem") == 0) { lv_mem_monitor_t mon; lv_mem_monitor(&mon); ESP_LOGI(TAG, "LVGL pool: %u%% used, %u bytes free", (unsigned)mon.used_pct, (unsigned)mon.free_size); }
+            else if (strcmp(line, "mem") == 0) {
+                lv_mem_monitor_t mon; lv_mem_monitor(&mon);
+                ESP_LOGI(TAG, "LVGL pool: %u%% used, %u bytes free",
+                         (unsigned)mon.used_pct, (unsigned)mon.free_size);
+                ESP_LOGI(TAG, "PSRAM: %u KB free of %u KB",
+                         (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                         (unsigned)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
+            }
             else if (strcmp(line, "sl") == 0) {
                 for (uint16_t sl = 258; sl < 360; sl++) {
                     const char *nm = beat_sampler_slot_name_ro(sl);
@@ -416,6 +423,12 @@ static void screen_capture_cmd_task(void *arg)
                 ESP_LOGI(TAG, "SLOT list done");
             }
             else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
+            else if (strcmp(line, "lx") == 0) {
+                ESP_LOGI(TAG, "SIM: LED dump");
+                ESP_LOGI(TAG, "SIM: seq step keys 0x%03X",
+                         (unsigned)seq_head_key_mask());
+                board_led_debug_dump();
+            }
             else if (strcmp(line, "mw") == 0) {
                 /* Bench probe: sample both motors at Board B's ~20 ms status
                  * cadence for 4 s and report the peak-to-peak sway and how

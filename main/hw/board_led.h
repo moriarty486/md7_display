@@ -38,6 +38,10 @@ uint8_t led_strip_get_brightness(void);
 /** Turn all LEDs off immediately (thread-safe). */
 void led_strip_all_off(void);
 
+/** Log the last colours pushed to each LED (bench check; the strip itself
+ *  cannot be read back). */
+void board_led_debug_dump(void);
+
 #ifdef __cplusplus
 }
 #endif

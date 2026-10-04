@@ -6,6 +6,7 @@
 #include "core/pin_config_a.h"
 #include "state/synth_state.h"
 #include "modes/mode_drum_looper.h"
+#include "modes/mode_sequencer.h"
 #include "esp_log.h"
 #include "led_strip.h"
 #include "led_strip_spi.h"
@@ -66,11 +67,31 @@ static const int s_key_led_index[NUM_KEYS] = {
 /* First of the 4 extra LEDs appended to the strip (physical 14-17) */
 #define LED_EXTRA_FIRST  14
 
+/* Last colours handed to the strip through led_set_scaled() — see
+ * board_led_debug_dump() below. */
+static uint8_t s_dbg_px[LED_STRIP_NUM_LEDS][3];
+
 static inline void led_set_scaled(uint8_t idx, uint8_t r, uint8_t g, uint8_t b) {
     led_strip_set_pixel(s_led_strip, idx,
         (uint8_t)((uint16_t)r * s_brightness / 100),
         (uint8_t)((uint16_t)g * s_brightness / 100),
         (uint8_t)((uint16_t)b * s_brightness / 100));
+    if (idx < LED_STRIP_NUM_LEDS) {
+        s_dbg_px[idx][0] = (uint8_t)((uint16_t)r * s_brightness / 100);
+        s_dbg_px[idx][1] = (uint8_t)((uint16_t)g * s_brightness / 100);
+        s_dbg_px[idx][2] = (uint8_t)((uint16_t)b * s_brightness / 100);
+    }
+}
+
+/* Last colours handed to the strip through led_set_scaled().  The WS2812s are
+ * write-only, so the console needs this copy to verify a pattern on the bench.
+ * Branches that write pixels directly are not tracked here. */
+void board_led_debug_dump(void)
+{
+    for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+        ESP_LOGI(TAG, "LED %2d = %3u,%3u,%3u", i,
+                 (unsigned)s_dbg_px[i][0], (unsigned)s_dbg_px[i][1],
+                 (unsigned)s_dbg_px[i][2]);
 }
 
 /* TEMP (2026-09-16): the four new extra LEDs are held white so their
@@ -208,6 +229,28 @@ void led_refresh(void)
                 i == LED_BTN_FN || i == LED_BTN_C_HIGH) continue;
             led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
         }
+        led_set_extras_white();   /* TEMP test */
+        led_strip_refresh(s_led_strip);
+        ets_delay_us(300);
+        if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+        return;
+    }
+
+    /* ── Sequencer: the selected track's keys on the step under the wheel
+     *    light red; every other key is dark ── */
+    if (s_current_mode == 4 /* SYNTH_MODE_SEQUENCER */) {
+        uint16_t mask = seq_head_key_mask();
+        for (int k = 0; k < NUM_KEYS; k++) {
+            uint8_t led = (uint8_t)s_key_led_index[k];
+            if (mask & (uint16_t)(1u << k)) led_set_scaled(led, 255, 40, 70);
+            else                            led_set_scaled(led, 0, 0, 0);
+        }
+        /* C_HIGH is the sequencer's 13th key (C5), not an octave button */
+        if (mask & (uint16_t)(1u << NUM_KEYS))
+            led_set_scaled(LED_BTN_C_HIGH, 255, 40, 70);
+        else
+            led_set_scaled(LED_BTN_C_HIGH, 0, 0, 0);
+        led_set_scaled(LED_BTN_FN, 30, 5, 0);
         led_set_extras_white();   /* TEMP test */
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);

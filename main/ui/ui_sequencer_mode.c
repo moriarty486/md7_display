@@ -450,6 +450,10 @@ void sequencer_mode_page_create(lv_obj_t *parent)
                                 &lv_font_montserrat_12, "");
     lv_obj_set_width(s_status, 170);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_RIGHT, 0);
+    /* A step can hold all 13 keys, so the key list must not wrap out of the
+     * panel: one fixed line, ellipsised like the popup values. */
+    lv_obj_set_height(s_status, 15);          /* one montserrat_12 line */
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
 
     /* ── Popup (created last → on top) ── */
     lv_obj_t *p = lv_obj_create(parent);
