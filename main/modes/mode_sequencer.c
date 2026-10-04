@@ -7,8 +7,12 @@
  *               eighth, 2/2 → half).  A bar is `numerator` steps.
  *   loop      = per-track length in bars (1..99); steps wrap at
  *               bars × numerator.
- *   M1 dial   = 60 detents/rev, 6° per step.  The dial shows the
- *               selected track's head and wraps at that track's loop.
+ *   M1 dial   = one detent per step of the selected track, so the detent
+ *               number IS the step number and one revolution walks the
+ *               whole loop.  Loops longer than SEQ_M1_DETENT_MAX (255
+ *               steps, the byte-wide notch range) spread over that many
+ *               detents.  The dial shows that track's head and wraps at
+ *               its loop; inside a popup it becomes a value knob.
  *   grid      = each step holds up to SEQ_EVTS_PER_STEP key events with
  *               sub-step timing (PPQ 48 ticks).  Quantized capture snaps
  *               to the step; Free capture keeps the exact press offset
@@ -107,14 +111,25 @@ static int64_t  s_last_resync_us;
 static uint8_t  s_resync_attempts;
 
 /* ── M1 dial (track head) ────────────────────── */
-#define SEQ_M1_DETENTS       60
-#define SEQ_M1_JUMP_SETTLE_US 700000    /* guard after a multi-step jump */
+/* M1 is geared to the selected track: one detent = one step, so the detent
+ * number IS the step number and one revolution walks exactly one loop.
+ * Board B reports the notch in a single byte, so 255 detents is the hard
+ * ceiling; counts at or above 80 use its fine-spacing haptics (soft spring +
+ * hysteresis), which is what keeps the disc from hunting at these
+ * resolutions.  Longer loops spread over the ceiling instead of stretching.
+ * While a popup owns the dial it becomes a value knob and wants a finer,
+ * fixed resolution, so it is given SEQ_M1_KNOB_DETENTS instead. */
+#define SEQ_M1_DETENT_MAX     255
+#define SEQ_M1_KNOB_DETENTS   60
+#define SEQ_M1_JUMP_SETTLE_US 700000    /* guard after a wide move       */
+#define SEQ_M1_SETTLE_US      300000    /* guard after a small move      */
+static uint16_t s_m1_detents = SEQ_M1_KNOB_DETENTS;
 static int32_t  s_dial_pos;             /* continuous position, steps  */
 static uint8_t  s_dial_notch = 0xFF;    /* last reported notch         */
 static uint8_t  s_drive_notch = 0xFF;   /* notch of the last drive     */
 static int64_t  s_drive_us;
 static bool     s_drive_active;
-static int64_t  s_drive_settle_us = 200000;
+static int64_t  s_drive_settle_us = SEQ_M1_SETTLE_US;
 static bool     s_m1_hold;              /* B is spring-holding M1      */
 
 /* ── M0 (track / FX selector) ────────────────── */
@@ -620,24 +635,103 @@ static void fire_step(uint8_t t, uint16_t step)
  *  M1 dial / track head
  * ═══════════════════════════════════════════════ */
 
+/** Track loop length mapped onto M1's detent circle.  One detent per step
+ *  unless the loop is longer than the stable detent ceiling, in which case
+ *  the loop is spread over SEQ_M1_DETENT_MAX detents. */
+static uint16_t m1_detents_for(uint8_t t, bool knob)
+{
+    if (knob) return SEQ_M1_KNOB_DETENTS;
+    uint16_t loop = track_loop(t);
+    if (loop < 1) loop = 1;
+    return (loop > SEQ_M1_DETENT_MAX) ? SEQ_M1_DETENT_MAX : loop;
+}
+
+/** (Re)program M1's detent count.  Changing the count renumbers every
+ *  notch, so the old position is dropped — the next frame re-learns the
+ *  dial instead of being read as a big hand turn.  `force` re-sends an
+ *  unchanged count, needed after another screen took M1 over. */
+static void m1_detents_apply(bool knob, bool force)
+{
+    uint16_t want = m1_detents_for(s_sel_track, knob);
+    if (want == s_m1_detents && !force) return;
+    s_m1_detents = want;
+    s_dial_notch = 0xFF;
+    if (force) {
+        /* Another screen may have taken M1 over with its own role. */
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+    }
+    motor_comm_set_detents(1, want);
+    if (!knob) s_m1_hold = false;   /* detent feel, no spring-hold left */
+    ESP_LOGI(TAG, "M1 detents -> %u (T%u %u-step loop%s)", (unsigned)want,
+             (unsigned)(s_sel_track + 1), (unsigned)track_loop(s_sel_track),
+             knob ? ", knob" : "");
+}
+
+/** Step index -> dial detent (the identity while detents == loop steps). */
+static uint16_t m1_step_to_detent(uint16_t step)
+{
+    uint16_t loop = track_loop(s_sel_track);
+    if (loop < 1) loop = 1;
+    uint16_t det = s_m1_detents ? s_m1_detents : 1;
+    if (step >= loop) step %= loop;
+    return (uint16_t)(((uint32_t)step * det) / loop);
+}
+
+/** Detents turned by hand -> steps moved.  A turn never rounds away: on a
+ *  scaled (very long) loop it advances at least one step per detent. */
+static int m1_detents_to_steps(int detents)
+{
+    uint16_t loop = track_loop(s_sel_track);
+    if (loop < 1) loop = 1;
+    uint16_t det = s_m1_detents ? s_m1_detents : 1;
+    int32_t steps = ((int32_t)detents * loop) / det;
+    if (steps == 0 && detents != 0) steps = (detents > 0) ? 1 : -1;
+    return (int)steps;
+}
+
+/** Shortest signed distance between two detent positions, wrap aware. */
+static int m1_notch_delta(int from_det, int to_det, uint16_t det)
+{
+    if (det < 1) det = 1;
+    if (from_det == (int)det - 1 && to_det == 0) return 1;
+    if (from_det == 0 && to_det == (int)det - 1) return -1;
+    int d = to_det - from_det;
+    if (d >  (int)det / 2) d -= det;
+    if (d < -(int)det / 2) d += det;
+    return d;
+}
+
 static void dial_drive_to_head(void)
 {
-    uint16_t head = s_tracks[s_sel_track].head % SEQ_M1_DETENTS;
+    uint16_t det = m1_step_to_detent(s_tracks[s_sel_track].head);
     s_dial_pos     = s_tracks[s_sel_track].head;
-    s_drive_notch  = (uint8_t)head;
+    s_drive_notch  = (uint8_t)det;
     s_drive_us     = esp_timer_get_time();
     s_drive_active = true;
-    /* Single-detent moves (playhead steps) settle in ~65 ms; longer jumps
-     * make Board B's motor overshoot and ring, so they need a wider guard. */
-    int dist = 0;
+    int travel = 0;                      /* detents to cross */
     if (s_dial_notch != 0xFF) {
-        dist = (int)head - (int)s_dial_notch;
-        if (dist >  SEQ_M1_DETENTS / 2) dist -= SEQ_M1_DETENTS;
-        if (dist < -SEQ_M1_DETENTS / 2) dist += SEQ_M1_DETENTS;
+        travel = m1_notch_delta((int)s_dial_notch, (int)det, s_m1_detents);
+    } else {
+        uint16_t cur_cd = 0;
+        uint16_t det_cd = (uint16_t)((uint32_t)det * 36000u /
+                                     (s_m1_detents ? s_m1_detents : 1));
+        if (motor_comm_get_angle(1, &cur_cd) == ESP_OK) {
+            int diff = (int)det_cd - (int)cur_cd;
+            if (diff >  18000) diff -= 36000;
+            if (diff < -18000) diff += 36000;
+            travel = (diff < 0 ? -diff : diff) *
+                     (s_m1_detents ? s_m1_detents : 1) / 36000;
+        }
     }
-    s_drive_settle_us = (dist <= 1 && dist >= -1) ? 200000 : SEQ_M1_JUMP_SETTLE_US;
+    if (travel < 0) travel = -travel;
+    /* A hop of one or two detents — a playhead step, at any spacing — is
+     * reported back within ~110 ms.  Only a long jump (track switch, popup
+     * close) makes the disc ring, so it gets the wide guard.  A short guard
+     * leaves more of the beat free for hand nudges. */
+    s_drive_settle_us = (travel <= 2) ? SEQ_M1_SETTLE_US : SEQ_M1_JUMP_SETTLE_US;
     s_m1_hold = true;
-    motor_comm_set_angle(1, (uint16_t)(head * (36000 / SEQ_M1_DETENTS)));
+    motor_comm_set_angle(1, (uint16_t)((uint32_t)det * 36000u /
+                                       (s_m1_detents ? s_m1_detents : 1)));
 }
 
 /** Board B holds M1 under a spring at the last commanded angle (its position
@@ -705,7 +799,10 @@ static void popup_set(seq_popup_t p)
     s_popup_item = (p == SEQ_POPUP_FX) ? s_sel_fx : 0;
     s_assign_key = -1;
     if (p == SEQ_POPUP_NONE) {
+        m1_detents_apply(false, false);   /* back to one detent per step */
         dial_sync_to_head();    /* M1 is the head again: snap the disc to it */
+    } else {
+        m1_detents_apply(true, false);    /* M1 is now a value knob */
     }
     ESP_LOGI(TAG, "popup -> %d", (int)s_popup);
     seq_page_request_refresh();
@@ -894,13 +991,13 @@ static void edit_toggle(uint8_t t, uint8_t key, uint8_t vel)
 
     /* Logging must stay outside the critical section (it takes locks). */
     if (outcome == 0)
-        ESP_LOGI(TAG, "T%u S%u: remove key %u", (unsigned)t,
+        ESP_LOGI(TAG, "T%u S%u: remove key %u", (unsigned)(t + 1),
                  (unsigned)step, (unsigned)key);
     else if (outcome == 1)
-        ESP_LOGI(TAG, "T%u S%u: add key %u", (unsigned)t,
+        ESP_LOGI(TAG, "T%u S%u: add key %u", (unsigned)(t + 1),
                  (unsigned)step, (unsigned)key);
     else
-        ESP_LOGW(TAG, "T%u S%u: event slots full", (unsigned)t,
+        ESP_LOGW(TAG, "T%u S%u: event slots full", (unsigned)(t + 1),
                  (unsigned)step);
     seq_page_request_refresh();
 }
@@ -942,7 +1039,7 @@ static void record_key_on(uint8_t t, uint8_t key, uint8_t vel)
     }
     portEXIT_CRITICAL(&s_mux);
     if (!ok)
-        ESP_LOGW(TAG, "T%u S%u: event slots full (REC)", (unsigned)t,
+        ESP_LOGW(TAG, "T%u S%u: event slots full (REC)", (unsigned)(t + 1),
                  (unsigned)step);
     seq_page_request_refresh();
 }
@@ -994,7 +1091,7 @@ static void transport_stop(void)
     }
     s_dial_pos = s_tracks[s_sel_track].head;
     seq_page_request_refresh();
-    ESP_LOGI(TAG, "STOP @ T%u S%u", (unsigned)s_sel_track,
+    ESP_LOGI(TAG, "STOP @ T%u S%u", (unsigned)(s_sel_track + 1),
              (unsigned)s_tracks[s_sel_track].head);
 }
 
@@ -1147,10 +1244,11 @@ static void m0_notch_update(uint8_t notch)
         if (trk != s_sel_track) {
             s_sel_track = trk;
             s_dial_pos  = s_tracks[trk].head;
+            m1_detents_apply(false, false);   /* new track, new loop length */
             dial_sync_to_head();
-            ESP_LOGI(TAG, "Track select -> T%u (%u bars, %u steps)",
+            ESP_LOGI(TAG, "Track select -> T%u (%u bars, %u steps, M1 %u det)",
                      (unsigned)(trk + 1), (unsigned)s_tracks[trk].bars,
-                     (unsigned)track_loop(trk));
+                     (unsigned)track_loop(trk), (unsigned)s_m1_detents);
         }
     } else {
         s_m0_fx_zone = true;
@@ -1161,7 +1259,8 @@ static void m0_notch_update(uint8_t notch)
 
 static void m1_notch_update(uint8_t notch)
 {
-    if (notch >= SEQ_M1_DETENTS) notch %= SEQ_M1_DETENTS;
+    uint16_t det = s_m1_detents ? s_m1_detents : 1;
+    if (notch >= det) notch %= det;
 
     if (s_notch_log_left > 0) {
         s_notch_log_left--;
@@ -1171,26 +1270,27 @@ static void m1_notch_update(uint8_t notch)
                  (long long)((esp_timer_get_time() - s_drive_us) / 1000));
     }
 
+    if (s_drive_active) {
+        if ((esp_timer_get_time() - s_drive_us) < s_drive_settle_us) {
+            s_dial_notch = notch;    /* still moving: track, never interpret */
+            return;
+        }
+        /* Settled: adopt where the disc came to rest and read no turn out of
+         * it.  Status frames skipped during the move, motor ringing, and the
+         * soft fine-spacing spring all leave the disc a fraction of a detent
+         * off the commanded spot, so a delta here would drag the head along
+         * with our own motion.  A hand on the disc shows up in the frames
+         * that follow. */
+        s_drive_active = false;
+        s_dial_notch = notch;
+        return;
+    }
+
     int delta = 0;
     if (s_dial_notch != 0xFF && notch != s_dial_notch) {
-        int d = (int)notch - (int)s_dial_notch;
-        if (s_dial_notch == SEQ_M1_DETENTS - 1 && notch == 0)      d = 1;
-        else if (s_dial_notch == 0 && notch == SEQ_M1_DETENTS - 1) d = -1;
-        else if (d > 40)  d -= SEQ_M1_DETENTS;
-        else if (d < -40) d += SEQ_M1_DETENTS;
-        delta = d;
+        delta = m1_notch_delta((int)s_dial_notch, (int)notch, det);
     }
     s_dial_notch = notch;
-
-    /* Frames from our own drive (playhead steps, track-switch jumps) must
-     * never move the head or a popup value.  The guard is time based: Board
-     * B's motor overshoots and rings after a big jump, so anything it sends
-     * inside the window is an echo, not a hand turn. */
-    if (s_drive_active) {
-        if ((esp_timer_get_time() - s_drive_us) < s_drive_settle_us) return;
-        s_drive_active = false;
-        /* Fall through: the disc is settled, this frame is the truth. */
-    }
 
     if (delta == 0) return;
 
@@ -1199,7 +1299,7 @@ static void m1_notch_update(uint8_t notch)
         return;
     }
 
-    dial_apply_delta(delta);
+    dial_apply_delta(m1_detents_to_steps(delta));
 }
 
 void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch)
@@ -1305,15 +1405,22 @@ static void aux_press(uint8_t i)
 
 static void aux_action_single(uint8_t i)
 {
+    /* A popup owns the panel until it is dismissed, so a single tap of any
+     * AUX button closes it — no double-tap needed for that.  Double-tapping
+     * a different button still switches straight to that popup. */
+    if (s_popup != SEQ_POPUP_NONE) {
+        popup_set(SEQ_POPUP_NONE);
+        return;
+    }
     switch (i) {
     case 0:
         /* AUX1 tap: nothing (double-tap opens the FX popup). */
         break;
     case 1:
-        if (s_popup == SEQ_POPUP_NONE) transport_toggle();
+        transport_toggle();
         break;
     case 2:
-        if (s_popup == SEQ_POPUP_NONE) rec_toggle();
+        rec_toggle();
         break;
     default: break;
     }
@@ -1487,6 +1594,7 @@ void seq_mode_enter(void)
     sound_comm_sequencer_clear();
 
     s_dial_pos = s_tracks[s_sel_track].head;
+    m1_detents_apply(s_popup != SEQ_POPUP_NONE, true);   /* M1 = one detent per step */
     dial_sync_to_head();
     apply_m0();
 
@@ -1548,10 +1656,15 @@ void seq_poll(void)
         s_last_pulse_us = now;
     }
 
-    /* Re-apply M0 once after the mode's motor table took over. */
+    /* Re-apply M0 once after the mode's motor table took over.  M1's detent
+     * count is re-sent too: nav/settings/sfx take the disc over with their
+     * own count, so the sequencer has to claim it back with one detent per
+     * step even when that number did not change. */
     if (!s_m0_applied) {
         s_m0_applied = true;
         apply_m0();
+        m1_detents_apply(s_popup != SEQ_POPUP_NONE, true);
+        dial_sync_to_head();
     }
 
     /* ── AUX buttons ── */
@@ -1757,8 +1870,8 @@ void seq_debug_log_notches(uint8_t count) { s_notch_log_left = count; }
 void seq_debug_inject_m1(int m1_notch)
 {
     int base = (s_dial_notch == 0xFF) ? 0 : (int)s_dial_notch;
-    int n = (m1_notch >= 0) ? m1_notch : base + m1_notch + SEQ_M1_DETENTS;
-    n %= SEQ_M1_DETENTS;
+    int n = (m1_notch >= 0) ? m1_notch : base + m1_notch + s_m1_detents;
+    n %= s_m1_detents;
     m1_notch_update((uint8_t)n);
 }
 
@@ -1777,8 +1890,8 @@ void seq_debug_notch(int value, bool relative)
 {
     int base = (s_dial_notch == 0xFF) ? 0 : (int)s_dial_notch;
     int n = relative ? base + value : value;
-    n %= SEQ_M1_DETENTS;
-    if (n < 0) n += SEQ_M1_DETENTS;
+    n %= s_m1_detents;
+    if (n < 0) n += s_m1_detents;
     s_drive_active = false;              /* simulate a real user turn */
     m1_notch_update((uint8_t)n);
     /* Move the physical disc too (echo frames of that move are ignored). */
@@ -1787,7 +1900,7 @@ void seq_debug_notch(int value, bool relative)
     s_drive_us        = esp_timer_get_time();
     s_drive_settle_us = SEQ_M1_JUMP_SETTLE_US;
     s_m1_hold         = true;
-    motor_comm_set_angle(1, (uint16_t)(n * 600));
+    motor_comm_set_angle(1, (uint16_t)((uint32_t)n * 36000u / s_m1_detents));
 }
 
 void seq_debug_m0_notch(int value, bool relative)
@@ -1814,8 +1927,10 @@ void seq_debug_set_bars(int bars)
     s_tracks[t].bars = (uint8_t)bars;
     head_set(t, s_tracks[t].head);
     s_dial_pos = s_tracks[t].head;
-    ESP_LOGI(TAG, "T%u loop -> %u bars (%u steps)", (unsigned)(t + 1),
-             (unsigned)bars, (unsigned)track_loop(t));
+    m1_detents_apply(s_popup != SEQ_POPUP_NONE, false);
+    if (s_popup == SEQ_POPUP_NONE) dial_sync_to_head();
+    ESP_LOGI(TAG, "T%u loop -> %u bars (%u steps, M1 %u det)", (unsigned)(t + 1),
+             (unsigned)bars, (unsigned)track_loop(t), (unsigned)s_m1_detents);
     seq_page_request_refresh();
 }
 
@@ -1828,8 +1943,10 @@ void seq_debug_cycle_bars(void)
     s_tracks[t].bars = bars;
     head_set(t, s_tracks[t].head);
     s_dial_pos = s_tracks[t].head;
-    ESP_LOGI(TAG, "T%u loop -> %u bars (%u steps)", (unsigned)(t + 1),
-             (unsigned)bars, (unsigned)track_loop(t));
+    m1_detents_apply(s_popup != SEQ_POPUP_NONE, false);
+    if (s_popup == SEQ_POPUP_NONE) dial_sync_to_head();
+    ESP_LOGI(TAG, "T%u loop -> %u bars (%u steps, M1 %u det)", (unsigned)(t + 1),
+             (unsigned)bars, (unsigned)track_loop(t), (unsigned)s_m1_detents);
     seq_page_request_refresh();
 }
 
@@ -1841,9 +1958,10 @@ void seq_debug_set_key(uint8_t key_idx)
 /** One-line-per-track state dump (type, loop, pitch/kit, FX values). */
 void seq_debug_dump_tracks(void)
 {
-    ESP_LOGI(TAG, "TRK bpm=%u ts=%u/%u free=%d sel=%u popup=%d item=%u",
+    ESP_LOGI(TAG, "TRK bpm=%u ts=%u/%u free=%d sel=%u popup=%d item=%u m1det=%u",
              (unsigned)s_bpm, ts_num(), ts_den(), (int)s_free_mode,
-             (unsigned)(s_sel_track + 1), (int)s_popup, (unsigned)s_popup_item);
+             (unsigned)(s_sel_track + 1), (int)s_popup, (unsigned)s_popup_item,
+             (unsigned)s_m1_detents);
     for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
         if (s_tracks[t].type == SEQ_TRACK_NOTES) {
             ESP_LOGI(TAG, "TRK T%u NOTES bars=%u loop=%u patch=%u oct=%d "

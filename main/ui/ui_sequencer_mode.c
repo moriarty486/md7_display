@@ -3,23 +3,27 @@
  *
  * Layout:
  *   y 0-17   header — SEQUENCER, transport chip, M0 chip, BPM/TS/mode
- *   y 20-84  four track rows, text only (no grids):
- *              [T#] [type · patch/octave or key count]  [loop length]
- *   y 86-126 M1 panel for the selected track:
- *              big STEP n/total, bar position, track summary and a step
- *              strip with exactly one cell per step of that track's loop
- *              (scaled with a xN marker beyond 60 steps)
+ *   y 18-101 four track rows, always visible at once:
+ *              [T#] [type · patch/octave or key count]  [N BARS · M STEPS]
+ *              and, right under the text, that track's own step strip
+ *   y 104-126 readout for the track the M1 wheel is on: big STEP n / total,
+ *              bar position and track summary
  *   y 128    status line — events at the cursor + key hints
  *
- * The strip is what the M1 wheel moves through: one cell = one detent =
- * one step, so a 1-bar 4/4 track shows four cells, never sixteen.  Cells
- * light with the track's colour when the step holds events and turn RED
- * while that step is being recorded; the cursor sits under a white
- * (rolling) / ice (stopped) border.
+ * Each strip is what the M1 wheel moves through for that track: one cell =
+ * one step, so a 1-bar 4/4 track shows four cells, never sixteen.  Loops
+ * longer than BAR_MAX steps are drawn with BAR_MAX cells (the row text then
+ * carries a xN marker showing how many steps a cell covers).  Cells light
+ * with the track's colour when the step holds events and turn RED while
+ * that step is being recorded; the head is drawn as a white (rolling) or
+ * ice (stopped) frame so the step's own colour stays readable underneath.
+ * Every track has its own head, so the four cursors move independently and
+ * a track switch simply moves the wheel to that track's position.
  *
  * One popup panel is reused by all three popups (2x AUX1 = FX,
  * 2x AUX2 = track settings, 2x AUX3 = master settings): M0 picks the
- * item, M1 changes the value.
+ * item, M1 changes the value, and a single AUX tap closes the popup
+ * again (double-tapping another AUX switches straight to that popup).
  */
 #include "ui_sequencer_mode.h"
 #include "modes/mode_sequencer.h"
@@ -57,9 +61,7 @@ void seq_page_process_deferred(void)
 #define C_WHITE       0xF2F5F7
 #define C_NOTE_COL    0x00FFCC
 #define C_SMPL_COL    0xFFAA00
-#define C_SMPL_DIM    0x7A5600
 #define C_CELL_EMPTY  0x1B2534   /* visible slot against the panel */
-#define C_CELL_BORDER 0x223040
 #define C_CELL_L1     0x0B5A4A
 #define C_CELL_L2     0x0AA07F
 #define C_SEL_BORDER  0xFFFFFF
@@ -69,15 +71,13 @@ void seq_page_process_deferred(void)
 
 /* ── Geometry ── */
 #define ROW_Y0      18
-#define ROW_H       16
-#define PANEL_X     4
-#define PANEL_Y     84
-#define PANEL_W     420
-#define PANEL_H     42
-#define BAR_MAX     32          /* one cell per step, cap for long loops */
-#define BAR_W       412
-#define BAR_Y       (PANEL_Y + 26)   /* clear of the step readout      */
-#define BAR_H       13
+#define ROW_PITCH   21
+#define STRIP_X     30
+#define STRIP_W     394          /* all four strips share this track  */
+#define STRIP_DY    12
+#define STRIP_H     9
+#define BAR_MAX     32           /* cells per strip (scaled beyond)   */
+#define READOUT_Y   104
 
 /* ── Widgets ── */
 static lv_obj_t *s_play_chip;
@@ -89,12 +89,10 @@ static lv_obj_t *s_master_lbl;
 static lv_obj_t *s_row_chip[SEQ_TRACKS];
 static lv_obj_t *s_row_what[SEQ_TRACKS];
 static lv_obj_t *s_row_loop[SEQ_TRACKS];
+static lv_obj_t *s_strip[SEQ_TRACKS];    /* custom-drawn step strips    */
 
-static lv_obj_t *s_panel;
 static lv_obj_t *s_head_step;      /* big STEP n                    */
 static lv_obj_t *s_head_total;     /* / total + bar + track summary  */
-static lv_obj_t *s_bar_scale;      /* "x7" when the strip is scaled  */
-static lv_obj_t *s_bar_cell[BAR_MAX];
 static lv_obj_t *s_status;
 static lv_obj_t *s_hint;
 
@@ -114,21 +112,16 @@ static char s_t_what[SEQ_TRACKS][40] = {""};
 static char s_t_loop[SEQ_TRACKS][24] = {""};
 static char s_t_step[8]     = "";
 static char s_t_total[56]   = "";
-static char s_t_scale[8]    = "";
 static char s_t_status[48]  = "";
 static char s_t_hint[48]    = "";
 static char s_t_pop_title[32] = "";
 static char s_t_pop_name[6][16] = {""};
 static char s_t_pop_value[6][40] = {""};
 static char s_t_pop_hint[48] = "";
-static uint32_t s_cell_cache[BAR_MAX];
 static uint8_t s_c_play = 0xFF;
 static uint8_t s_c_m0 = 0xFF;
 static uint8_t s_sel_row_cache[SEQ_TRACKS] = {0xFF, 0xFF, 0xFF, 0xFF};
 static uint8_t s_sel_popup_cache = 0;
-static uint8_t s_bar_cache_n = 0xFF;    /* cells laid out for this loop  */
-static uint16_t s_bar_cache_loop = 0xFFFF;
-static uint16_t s_bar_span = 1;         /* steps per cell                */
 
 /* ── Helpers ── */
 
@@ -168,6 +161,104 @@ static lv_obj_t *make_label(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
 }
 
 /* ═══════════════════════════════════════════════
+ *  Step strip painting
+ * ═══════════════════════════════════════════════ */
+
+/** Cell layout for a loop: one cell per step, capped at BAR_MAX cells
+ *  (a cell then covers `span` steps and the row text shows xN). */
+static void strip_layout(uint16_t loop, lv_coord_t strip_w,
+                         int *cells, int *span, int *cw)
+{
+    if (loop == 0) loop = 1;
+    int n = (loop <= BAR_MAX) ? (int)loop : BAR_MAX;
+    int sp = (int)((loop + n - 1) / n);
+    int gap = (n > 20) ? 2 : 4;
+    int w = (strip_w - gap * (n - 1)) / n;
+    if (w > 30) w = 30;
+    if (w < 3)  w = 3;
+    *cells = n;
+    *span  = sp;
+    *cw    = w;
+}
+
+static int strip_gap(int cells) { return (cells > 20) ? 2 : 4; }
+
+/** Paint one track's strip straight from the live sequencer state. */
+static void strip_draw_event(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_target(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    uint8_t t = (uint8_t)(uintptr_t)lv_obj_get_user_data(obj);
+    if (t >= SEQ_TRACKS) return;
+
+    uint16_t loop = seq_get_track_loop_steps(t);
+    lv_area_t coords;
+    lv_obj_get_coords(obj, &coords);         /* draw coords are absolute */
+    lv_coord_t strip_w = lv_area_get_width(&coords);
+
+    int n, span, cw;
+    strip_layout(loop, strip_w, &n, &span, &cw);
+    if (n <= 0) return;
+
+    uint16_t head = seq_get_track_head(t);
+    if (head >= loop) head = (uint16_t)(loop - 1);
+    int cursor = (int)(head / span);
+    bool rolling = (seq_get_transport() != SEQ_TRANSPORT_STOP);
+
+    int gap = strip_gap(n);
+    int total = n * cw + gap * (n - 1);
+    if (total > strip_w) total = strip_w;
+    int x0 = coords.x1 + (strip_w - total) / 2;   /* centred in the row */
+
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_opa       = LV_OPA_COVER;
+    dsc.border_width = 0;
+    dsc.radius       = 0;
+
+    for (int c = 0; c < n; c++) {
+        uint16_t s0 = (uint16_t)(c * span);
+        uint16_t s1 = (uint16_t)(s0 + span);
+        if (s1 > loop) s1 = loop;
+        uint8_t act = 0;
+        bool red = false;
+        for (uint16_t st = s0; st < s1; st++) {
+            uint8_t a = seq_track_step_activity(t, st);
+            if (a > act) act = a;
+            if (seq_track_step_red(t, st)) red = true;
+        }
+
+        uint32_t col;
+        if (red)           col = C_REC;
+        else if (act == 0) col = C_CELL_EMPTY;
+        else if (act == 1) col = C_CELL_L1;
+        else               col = C_CELL_L2;
+
+        bool cursor_here = (c == cursor);
+        if (cursor_here) col = rolling ? C_SEL_BORDER : C_ICE;
+        dsc.bg_color = lv_color_hex(col);
+
+        lv_area_t a;
+        a.x1 = (lv_coord_t)(x0 + c * (cw + gap));
+        a.x2 = a.x1 + cw - 1;
+        a.y1 = coords.y1;
+        a.y2 = coords.y2;
+        lv_draw_rect(layer, &dsc, &a);
+
+        /* Cursor is drawn as a frame: the step's own colour stays readable
+         * in the middle, so editing does not hide an existing note. */
+        if (cursor_here && (red || act > 0)) {
+            dsc.bg_color = lv_color_hex(red ? C_REC
+                                            : (act == 1 ? C_CELL_L1 : C_CELL_L2));
+            lv_area_t inner = a;
+            inner.y1 = a.y1 + 3;
+            inner.y2 = a.y2 - 3;
+            lv_draw_rect(layer, &dsc, &inner);
+        }
+    }
+}
+
+/* ═══════════════════════════════════════════════
  *  Page construction
  * ═══════════════════════════════════════════════ */
 
@@ -189,54 +280,43 @@ void sequencer_mode_page_create(lv_obj_t *parent)
 
     s_master_lbl = make_label(parent, 252, 3, C_GRAY, "120 BPM  4/4  QNT");
 
-    /* ── Track rows (text only — the M1 strip below carries the detail) ── */
+    /* ── Track rows: text + the track's own step strip ── */
     for (int t = 0; t < SEQ_TRACKS; t++) {
-        lv_coord_t y = ROW_Y0 + t * ROW_H;
+        lv_coord_t y = ROW_Y0 + t * ROW_PITCH;
 
         s_row_chip[t] = make_chip(parent, 4, y, 22, 15);
         char nbuf[4];
         snprintf(nbuf, sizeof(nbuf), "T%d", t + 1);
         make_label(s_row_chip[t], 4, 1, C_WHITE, nbuf);
 
-        s_row_what[t] = make_label(parent, 30, y + 1, C_GRAY, "");
+        s_row_what[t] = make_label(parent, STRIP_X, y + 1, C_GRAY, "");
         s_row_loop[t] = make_label(parent, 240, y + 1, C_DIM, "");
         lv_obj_set_width(s_row_loop[t], 180);
         lv_obj_set_style_text_align(s_row_loop[t], LV_TEXT_ALIGN_RIGHT, 0);
+
+        s_strip[t] = lv_obj_create(parent);
+        lv_obj_set_size(s_strip[t], STRIP_W, STRIP_H);
+        lv_obj_set_pos(s_strip[t], STRIP_X, y + STRIP_DY);
+        /* A visible bed is required: LVGL skips objects that are fully
+         * transparent, which would also skip the draw event. */
+        lv_obj_set_style_bg_color(s_strip[t], lv_color_hex(C_PANEL_BG), 0);
+        lv_obj_set_style_bg_opa(s_strip[t], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_strip[t], 0, 0);
+        lv_obj_set_style_radius(s_strip[t], 0, 0);
+        lv_obj_set_style_pad_all(s_strip[t], 0, 0);
+        lv_obj_clear_flag(s_strip[t], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(s_strip[t], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_scrollbar_mode(s_strip[t], LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_user_data(s_strip[t], (void *)(uintptr_t)t);
+        lv_obj_add_event_cb(s_strip[t], strip_draw_event,
+                            LV_EVENT_DRAW_MAIN, NULL);
     }
 
-    /* ── M1 panel: the wheel is the instrument, so it gets the space ── */
-    s_panel = lv_obj_create(parent);
-    lv_obj_set_size(s_panel, PANEL_W, PANEL_H);
-    lv_obj_set_pos(s_panel, PANEL_X, PANEL_Y);
-    lv_obj_set_style_bg_color(s_panel, lv_color_hex(C_PANEL_BG), 0);
-    lv_obj_set_style_bg_opa(s_panel, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_panel, 1, 0);
-    lv_obj_set_style_border_color(s_panel, lv_color_hex(C_PANEL_BRD), 0);
-    lv_obj_set_style_radius(s_panel, 0, 0);
-    lv_obj_set_style_pad_all(s_panel, 0, 0);
-    lv_obj_clear_flag(s_panel, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scrollbar_mode(s_panel, LV_SCROLLBAR_MODE_OFF);
-
-    make_label(s_panel, 6, 8, C_DIM, "M1");
-    s_head_step = make_label(s_panel, 26, 3, C_WHITE, "");
+    /* ── Readout for the track the M1 wheel is on ── */
+    make_label(parent, 6, READOUT_Y + 4, C_DIM, "M1");
+    s_head_step = make_label(parent, 26, READOUT_Y, C_WHITE, "");
     lv_obj_set_style_text_font(s_head_step, &lv_font_montserrat_22, 0);
-    s_head_total = make_label(s_panel, 74, 8, C_GRAY, "");
-    s_bar_scale  = make_label(s_panel, 386, 8, C_DIM, "");
-
-    for (int c = 0; c < BAR_MAX; c++) {
-        lv_obj_t *cell = lv_obj_create(s_panel);
-        lv_obj_set_size(cell, 6, BAR_H);
-        lv_obj_set_style_bg_color(cell, lv_color_hex(C_CELL_EMPTY), 0);
-        lv_obj_set_style_bg_opa(cell, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(cell, 0, 0);
-        lv_obj_set_style_radius(cell, 0, 0);
-        lv_obj_set_style_pad_all(cell, 0, 0);
-        lv_obj_clear_flag(cell, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_scrollbar_mode(cell, LV_SCROLLBAR_MODE_OFF);
-        lv_obj_add_flag(cell, LV_OBJ_FLAG_HIDDEN);
-        s_bar_cell[c] = cell;
-        s_cell_cache[c] = 0xFFFFFFFF;
-    }
+    s_head_total = make_label(parent, 74, READOUT_Y + 5, C_GRAY, "");
 
     /* ── Status + hints ── */
     s_status = make_label(parent, 6, 128, C_TITLE, "");
@@ -340,8 +420,8 @@ static void refresh_popups(void)
             popup_row_show(i, seq_fx_name(i), val, i == item);
         }
         label_set(s_pop_hint, s_t_pop_hint, sizeof(s_t_pop_hint),
-                  notes ? "M0: FX type  M1: value  2x AUX1 closes"
-                        : "FX applies to NOTES tracks  2x AUX1 closes");
+                  notes ? "M0: FX type  M1: value  AUX1 tap closes"
+                        : "FX applies to NOTES tracks  AUX1 tap closes");
     } else if (pop == SEQ_POPUP_TRACK) {
         char title[32];
         snprintf(title, sizeof(title), "TRACK %u", t + 1);
@@ -379,7 +459,7 @@ static void refresh_popups(void)
         }
         for (; row < 6; row++) popup_hide_row(row);
         label_set(s_pop_hint, s_t_pop_hint, sizeof(s_t_pop_hint),
-                  notes ? "M0: item  M1: value  2x AUX2 closes"
+                  notes ? "M0: item  M1: value  AUX2 tap closes"
                         : "KEYS: press a key, M1 scrolls sounds");
     } else if (pop == SEQ_POPUP_MASTER) {
         label_set(s_pop_title, s_t_pop_title, sizeof(s_t_pop_title),
@@ -394,7 +474,7 @@ static void refresh_popups(void)
         popup_row_show(2, "SAMPLING", val, item == 2);
         for (int row = 3; row < 6; row++) popup_hide_row(row);
         label_set(s_pop_hint, s_t_pop_hint, sizeof(s_t_pop_hint),
-                  "M0: item  M1: value  2x AUX3 closes");
+                  "M0: item  M1: value  AUX3 tap closes");
     }
 }
 
@@ -466,104 +546,60 @@ void seq_page_refresh_locked(void)
         }
         uint8_t bars = seq_get_track_bars((uint8_t)t);
         uint16_t loop = seq_get_track_loop_steps((uint8_t)t);
-        snprintf(loopbuf, sizeof(loopbuf), "%u BAR%s  ·  %u STEP%s",
-                 (unsigned)bars, (bars == 1) ? "" : "S", (unsigned)loop,
-                 (loop == 1) ? "" : "S");
+        int span = (int)((loop + BAR_MAX - 1) / BAR_MAX);
+        if (loop <= BAR_MAX) span = 1;
+        if (span > 1) {
+            snprintf(loopbuf, sizeof(loopbuf), "%u BAR%s · %u STEP%s  x%u",
+                     (unsigned)bars, (bars == 1) ? "" : "S", (unsigned)loop,
+                     (loop == 1) ? "" : "S", (unsigned)span);
+        } else {
+            snprintf(loopbuf, sizeof(loopbuf), "%u BAR%s · %u STEP%s",
+                     (unsigned)bars, (bars == 1) ? "" : "S", (unsigned)loop,
+                     (loop == 1) ? "" : "S");
+        }
         label_set(s_row_what[t], s_t_what[t], sizeof(s_t_what[t]), what);
         lv_obj_set_style_text_color(s_row_what[t], lv_color_hex(tcol), 0);
         label_set(s_row_loop[t], s_t_loop[t], sizeof(s_t_loop[t]), loopbuf);
     }
 
-    /* ═══ M1 panel: one strip cell per step of the selected track ═══
-     * The wheel (60 detents) is the instrument here, so the strip mirrors
-     * the track's real loop: 1 bar of 4/4 = 4 cells, 12 bars = 48 cells,
-     * longer loops are grouped xN and the scale is printed. */
+    /* ═══ Strips: every track's own head repaints from live state ═══ */
+    for (int t = 0; t < SEQ_TRACKS; t++) lv_obj_invalidate(s_strip[t]);
+
+    /* ═══ Readout for the track the M1 wheel is on ═══ */
     {
         uint16_t loop = seq_get_track_loop_steps(sel);
         if (loop == 0) loop = 1;
-        uint8_t  n    = (loop <= BAR_MAX) ? (uint8_t)loop : BAR_MAX;
-        uint16_t span = (uint16_t)((loop + n - 1) / n);   /* steps/cell */
-        uint8_t  gap  = (n > 32) ? 1 : 2;
-        int cw = (BAR_W - gap * (n - 1)) / n;
-        if (cw > 26) cw = 26;
-        if (cw < 3)  cw = 3;
-        int total = n * cw + gap * (n - 1);
-        int x0 = PANEL_X + (PANEL_W - total) / 2;
-
-        if (n != s_bar_cache_n || loop != s_bar_cache_loop) {
-            s_bar_cache_n = n;
-            s_bar_cache_loop = loop;
-            ESP_LOGI("SEQ_UI", "strip: track T%u loop=%u cells=%u w=%u x0=%d",
-                     (unsigned)(sel + 1), (unsigned)loop, (unsigned)n,
-                     cw, x0);
-            for (int c = 0; c < BAR_MAX; c++) {
-                s_cell_cache[c] = 0xFFFFFFFF;
-                if (c < n) {
-                    lv_obj_remove_flag(s_bar_cell[c], LV_OBJ_FLAG_HIDDEN);
-                    lv_obj_set_size(s_bar_cell[c], cw, BAR_H);
-                    lv_obj_set_pos(s_bar_cell[c], x0 + c * (cw + gap),
-                                   BAR_Y - PANEL_Y);
-                } else {
-                    lv_obj_add_flag(s_bar_cell[c], LV_OBJ_FLAG_HIDDEN);
-                }
-            }
-        }
-        s_bar_span = span;
-
-        char sc[8];
-        if (span > 1) snprintf(sc, sizeof(sc), "x%u", (unsigned)span);
-        else          sc[0] = '\0';
-        label_set(s_bar_scale, s_t_scale, sizeof(s_t_scale), sc);
-
         uint16_t head = seq_get_track_head(sel);
         if (head >= loop) head = (uint16_t)(loop - 1);
-        int head_cell = (int)(head / span);
-        bool rolling = (tr != SEQ_TRANSPORT_STOP);
 
-        for (int c = 0; c < n; c++) {
-            uint16_t s0 = (uint16_t)(c * span);
-            uint16_t s1 = (uint16_t)(s0 + span);
-            if (s1 > loop) s1 = loop;
-            uint8_t act = 0;
-            bool red = false;
-            for (uint16_t s = s0; s < s1; s++) {
-                uint8_t a = seq_track_step_activity((uint8_t)sel, s);
-                if (a > act) act = a;
-                if (seq_track_step_red((uint8_t)sel, s)) red = true;
-            }
-            bool notes = (seq_get_track_type(sel) == 0);
-            uint32_t col;
-            if (red)              col = C_REC;
-            else if (act == 0)    col = C_CELL_EMPTY;
-            else if (notes)       col = (act >= 2) ? C_CELL_L2 : C_CELL_L1;
-            else                  col = (act >= 2) ? C_SMPL_COL : C_SMPL_DIM;
-
-            /* The cursor is an ordinary cell painted bright, so a step costs
-             * at most two colour writes (old + new cursor cell). */
-            if (c == head_cell) col = rolling ? C_SEL_BORDER : C_ICE;
-            if (s_cell_cache[c] != col) {
-                s_cell_cache[c] = col;
-                lv_obj_set_style_bg_color(s_bar_cell[c], lv_color_hex(col), 0);
-            }
-        }
-
-        /* Big step readout + bar / track summary. */
-        char stepbuf[8], totbuf[56];
+        char stepbuf[10], totbuf[64];
         snprintf(stepbuf, sizeof(stepbuf), "%u", (unsigned)(head + 1));
         label_set(s_head_step, s_t_step, sizeof(s_t_step), stepbuf);
+
         uint8_t bars = seq_get_track_bars(sel);
         uint8_t spb  = (uint8_t)(loop / (bars ? bars : 1));
         if (spb < 1) spb = 1;
-        snprintf(totbuf, sizeof(totbuf),
-                 "/ %u STEP%s   BAR %u/%u   T%u %s", (unsigned)loop,
-                 loop == 1 ? "" : "S", (unsigned)(head / spb + 1),
-                 (unsigned)bars, (unsigned)(sel + 1),
-                 seq_get_track_type(sel) == 0 ? "NOTES" : "SAMPLER");
+        int span = (loop > BAR_MAX) ? (int)((loop + BAR_MAX - 1) / BAR_MAX) : 1;
+        if (span > 1) {
+            snprintf(totbuf, sizeof(totbuf),
+                     "/ %u STEP%s   BAR %u/%u   T%u %s   x%u",
+                     (unsigned)loop, loop == 1 ? "" : "S",
+                     (unsigned)(head / spb + 1), (unsigned)bars,
+                     (unsigned)(sel + 1),
+                     seq_get_track_type(sel) == 0 ? "NOTES" : "SAMPLER",
+                     (unsigned)span);
+        } else {
+            snprintf(totbuf, sizeof(totbuf),
+                     "/ %u STEP%s   BAR %u/%u   T%u %s",
+                     (unsigned)loop, loop == 1 ? "" : "S",
+                     (unsigned)(head / spb + 1), (unsigned)bars,
+                     (unsigned)(sel + 1),
+                     seq_get_track_type(sel) == 0 ? "NOTES" : "SAMPLER");
+        }
         label_set(s_head_total, s_t_total, sizeof(s_t_total), totbuf);
         lv_obj_set_style_text_color(s_head_step,
-            lv_color_hex(rolling ? C_WHITE : C_ICE), 0);
+            lv_color_hex(tr == SEQ_TRANSPORT_STOP ? C_ICE : C_WHITE), 0);
 
-        /* Status line: what sits at the cursor + the controls to change it. */
         char stbuf[48];
         if (tr == SEQ_TRANSPORT_REC) {
             snprintf(stbuf, sizeof(stbuf), "REC - press keys");

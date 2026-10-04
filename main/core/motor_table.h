@@ -129,9 +129,11 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
              * each: ATK/LPF/HPF/PITCH/REL/PAN). */
             { .label="Track/FX",  .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=24,        .snap_on_enter=false },
-            /* M1: track head — 60 detents/rev, 6° per step.  Playing: Board A
-             * drives it from the beat grid; the head wraps at each track's
-             * own loop length.  Stopped: notches move the edit cursor. */
+            /* M1: track head — one detent per step of the selected track, so
+             * the detent number is the step number and one revolution walks
+             * the loop.  The sequencer re-programs this count at runtime
+             * (long loops cap at 255; popups use a 60-detent value knob), so
+             * the value here is only what the table hands over. */
             { .label="Track Head", .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=60,        .snap_on_enter=false },
         }
