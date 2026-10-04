@@ -13,6 +13,9 @@
  *               steps, the byte-wide notch range) spread over that many
  *               detents.  The dial shows that track's head and wraps at
  *               its loop; inside a popup it becomes a value knob.
+ *   M0 dial   = two grids split at 180°: the left half clicks once per
+ *               track, the right half twice per FX parameter (unchanged).
+ *               The half the knob stands in selects the detent count.
  *   grid      = each step holds up to SEQ_EVTS_PER_STEP key events with
  *               sub-step timing (PPQ 48 ticks).  Quantized capture snaps
  *               to the step; Free capture keeps the exact press offset
@@ -133,8 +136,23 @@ static int64_t  s_drive_settle_us = SEQ_M1_SETTLE_US;
 static bool     s_m1_hold;              /* B is spring-holding M1      */
 
 /* ── M0 (track / FX selector) ────────────────── */
-#define SEQ_M0_DETENTS       24         /* 12 track + 12 fx zones      */
-#define SEQ_M0_SETTLE_US     500000     /* own-drive transit guard     */
+/* M0 runs two grids, split at 180°.  The left half is the track grid: the
+ * four tracks sit at 0/45/90/135° and one click moves to the next track.
+ * The right half keeps the old FX grid as it was — SEQ_M0_DETENTS clicks
+ * per turn, 15° apart, two per parameter, ATK at 180° … PAN at 345°.  Board
+ * A reprograms Board B's detent count as the knob crosses, so each half
+ * keeps its own click spacing. */
+#define SEQ_M0_DETENTS        24        /* FX half: 15°/click, 2 per param  */
+#define SEQ_M0_TRACK_DETENTS   8        /* track half: 45°/click, 1/track   */
+#define SEQ_M0_TRACK_CLICKS    4        /* = SEQ_TRACKS, notches 0..3       */
+#define SEQ_M0_FX_FIRST       12        /* first FX notch in the FX grid    */
+#define SEQ_M0_HAND_CD     17500        /* track hands the knob over here   */
+#define SEQ_M0_RELEASE_CD  15600        /* FX lets go of the knob here      */
+#define SEQ_M0_EDGE_CD      1000        /* last 10° before 0° read as T1    */
+#define SEQ_M0_SETTLE_US  500000        /* own-drive transit guard          */
+#define SEQ_M0_BASE_MIN_US 200000       /* debounce for grid switches       */
+static uint16_t s_m0_detents = SEQ_M0_DETENTS;   /* grid M0 runs right now */
+static int64_t  s_m0_base_us;
 static uint8_t  s_m0_notch_last = 0xFF;
 static bool     s_m0_applied;
 static uint8_t  s_m0_drive_notch = 0xFF;
@@ -712,10 +730,11 @@ static void dial_drive_to_head(void)
     if (s_dial_notch != 0xFF) {
         travel = m1_notch_delta((int)s_dial_notch, (int)det, s_m1_detents);
     } else {
-        uint16_t cur_cd = 0;
-        uint16_t det_cd = (uint16_t)((uint32_t)det * 36000u /
-                                     (s_m1_detents ? s_m1_detents : 1));
-        if (motor_comm_get_angle(1, &cur_cd) == ESP_OK) {
+        float cur_deg = 0.0f;
+        int32_t det_cd = (int32_t)((uint32_t)det * 36000u /
+                                   (s_m1_detents ? s_m1_detents : 1));
+        if (motor_comm_get_angle_f(1, &cur_deg) == ESP_OK) {
+            int32_t cur_cd = (int32_t)(cur_deg * 100.0f + 0.5f);
             int diff = (int)det_cd - (int)cur_cd;
             if (diff >  18000) diff -= 36000;
             if (diff < -18000) diff += 36000;
@@ -1177,19 +1196,75 @@ static void clear_all(void)
     seq_page_request_refresh();
 }
 
+/** M0's position in centidegrees 0..35999, or -1 when unknown.  The plain
+ *  getter only gives whole degrees, which is too coarse for the thresholds
+ *  below. */
+static int32_t m0_angle_cd(void)
+{
+    float deg = 0.0f;
+    if (motor_comm_get_angle_f(0, &deg) != ESP_OK) return -1;
+    int32_t cd = (int32_t)(deg * 100.0f + 0.5f);
+    return cd % 36000;
+}
+
+/** True when an angle belongs to the track half — the half starts at 0°, but
+ *  a disc resting a fraction short of it (the detent spring does not hold it
+ *  exactly on centre) still points at T1, so the last few degrees before 360°
+ *  count as track too.  The FX grid has no notch there: its last one, PAN, is
+ *  15° further back, so nothing is taken from it. */
+static bool m0_track_angle(int32_t cd)
+{
+    return cd < SEQ_M0_HAND_CD || cd >= (36000 - SEQ_M0_EDGE_CD);
+}
+
+/** True while the knob stands in the track half.  The halves meet at 180°,
+ *  which is a detent on both grids, so the zone is a Schmitt trigger: the
+ *  track half hands the knob over slightly *before* the line, while the disc
+ *  is still on the way into that seam detent — that way one click right from
+ *  T4 lands on the FX grid's first notch (ATK, which sits at 180°) instead of
+ *  on the seam.  The FX half only takes the knob back once it is left of its
+ *  own last free notch, low enough that the 45° track grid snaps it onto T4
+ *  rather than back onto the seam. */
+static bool m0_is_track_zone(void)
+{
+    bool in_track = (s_m0_detents == SEQ_M0_TRACK_DETENTS);
+    int32_t a = m0_angle_cd();
+    if (a < 0) return in_track;                     /* unknown: stay put */
+    if (in_track) return m0_track_angle(a);
+    return (a < SEQ_M0_RELEASE_CD) || (a >= (36000 - SEQ_M0_EDGE_CD));
+}
+
+/** Match M0's detent count to the half the knob is standing in.  Returns true
+ *  when the count changed: every notch is renumbered then, so the caller must
+ *  drop the frame it holds (it still carries the old numbering) and let the
+ *  next one re-establish the position. */
+static bool m0_apply_detents(void)
+{
+    uint16_t want = m0_is_track_zone() ? SEQ_M0_TRACK_DETENTS : SEQ_M0_DETENTS;
+    if (want == s_m0_detents) return false;
+    int64_t now = esp_timer_get_time();
+    if ((now - s_m0_base_us) < SEQ_M0_BASE_MIN_US) return false;   /* debounce */
+    s_m0_base_us    = now;
+    s_m0_detents    = want;
+    s_m0_notch_last = 0xFF;          /* new numbering: re-learn, never delta */
+    motor_comm_set_detents(0, want);
+    ESP_LOGI(TAG, "M0 detents -> %u (%s half) at %d cd", (unsigned)want,
+             want == SEQ_M0_TRACK_DETENTS ? "track" : "fx",
+             (int)m0_angle_cd());
+    return true;
+}
+
 /* ═══════════════════════════════════════════════
  *  Notches
  * ═══════════════════════════════════════════════ */
 
 static void m0_notch_update(uint8_t notch)
 {
-    if (notch >= SEQ_M0_DETENTS) notch %= SEQ_M0_DETENTS;
-
     if (s_notch_log_left > 0) {
         s_notch_log_left--;
-        ESP_LOGI(TAG, "M0 frame %u gate=%d tgt=%u dt=%lldms",
-                 (unsigned)notch, (int)s_m0_drive_active,
-                 (unsigned)s_m0_drive_notch,
+        ESP_LOGI(TAG, "M0 frame %u cd=%d det=%u gate=%d tgt=%u dt=%lldms",
+                 (unsigned)notch, (int)m0_angle_cd(), (unsigned)s_m0_detents,
+                 (int)s_m0_drive_active, (unsigned)s_m0_drive_notch,
                  (long long)((esp_timer_get_time() - s_m0_drive_us) / 1000));
     }
 
@@ -1201,25 +1276,34 @@ static void m0_notch_update(uint8_t notch)
         /* Fall through: disc settled, treat this frame normally. */
     }
 
+    /* The half the knob is in picks the grid; a switch renumbers every notch,
+     * so this frame (old numbering) only drops the old position. */
+    if (m0_apply_detents()) return;
+    if (notch >= s_m0_detents) return;   /* stale frame from the other grid */
+
+    bool track_half = (s_m0_detents == SEQ_M0_TRACK_DETENTS);
     uint8_t prev = s_m0_notch_last;
     s_m0_notch_last = notch;
 
     if (s_popup != SEQ_POPUP_NONE) {
         if (s_popup == SEQ_POPUP_FX) {
-            /* M0 = track (left half) / FX type (right half), like main. */
-            if (notch < 12) {
-                uint8_t trk = (uint8_t)(notch / 3);
-                if (trk != s_sel_track) {
-                    s_sel_track  = trk;
-                    s_m0_fx_zone = false;
-                    s_assign_key = -1;
-                    s_dial_pos   = s_tracks[trk].head;
-                    dial_sync_to_head();
+            /* M0 = track (left half) / FX type (right half), like the main
+             * page: one click per track, two per FX parameter. */
+            if (track_half) {
+                if (notch < SEQ_M0_TRACK_CLICKS) {
+                    uint8_t trk = notch;
+                    if (trk != s_sel_track) {
+                        s_sel_track  = trk;
+                        s_m0_fx_zone = false;
+                        s_assign_key = -1;
+                        s_dial_pos   = s_tracks[trk].head;
+                        dial_sync_to_head();
+                    }
                 }
-            } else {
-                uint8_t fx = (uint8_t)((notch - 12) / 2);
+            } else if (notch >= SEQ_M0_FX_FIRST) {
+                uint8_t fx = (uint8_t)((notch - SEQ_M0_FX_FIRST) / 2);
                 s_m0_fx_zone = true;
-                s_sel_fx = fx;
+                s_sel_fx     = fx;
                 s_popup_item = fx;
             }
         } else {
@@ -1227,10 +1311,10 @@ static void m0_notch_update(uint8_t notch)
             int d = 0;
             if (prev != 0xFF && notch != prev) {
                 d = (int)notch - (int)prev;
-                if (prev == SEQ_M0_DETENTS - 1 && notch == 0)      d = 1;
-                else if (prev == 0 && notch == SEQ_M0_DETENTS - 1) d = -1;
-                else if (d > 12)  d -= SEQ_M0_DETENTS;
-                else if (d < -12) d += SEQ_M0_DETENTS;
+                if (prev == s_m0_detents - 1 && notch == 0)      d = 1;
+                else if (prev == 0 && notch == s_m0_detents - 1) d = -1;
+                else if (d >  (int)s_m0_detents / 2) d -= s_m0_detents;
+                else if (d < -(int)s_m0_detents / 2) d += s_m0_detents;
             }
             if (d != 0) popup_item_move(d);
         }
@@ -1238,21 +1322,25 @@ static void m0_notch_update(uint8_t notch)
         return;
     }
 
-    if (notch < 12) {
-        uint8_t trk = (uint8_t)(notch / 3);
-        s_m0_fx_zone = false;
-        if (trk != s_sel_track) {
-            s_sel_track = trk;
-            s_dial_pos  = s_tracks[trk].head;
-            m1_detents_apply(false, false);   /* new track, new loop length */
-            dial_sync_to_head();
-            ESP_LOGI(TAG, "Track select -> T%u (%u bars, %u steps, M1 %u det)",
-                     (unsigned)(trk + 1), (unsigned)s_tracks[trk].bars,
-                     (unsigned)track_loop(trk), (unsigned)s_m1_detents);
+    if (track_half) {
+        if (notch < SEQ_M0_TRACK_CLICKS) {
+            uint8_t trk = notch;
+            s_m0_fx_zone = false;
+            if (trk != s_sel_track) {
+                s_sel_track = trk;
+                s_dial_pos  = s_tracks[trk].head;
+                m1_detents_apply(false, false);  /* new track, new loop length */
+                dial_sync_to_head();
+                ESP_LOGI(TAG, "Track select -> T%u (%u bars, %u steps, M1 %u det)",
+                         (unsigned)(trk + 1), (unsigned)s_tracks[trk].bars,
+                         (unsigned)track_loop(trk), (unsigned)s_m1_detents);
+            }
         }
-    } else {
+    } else if (notch >= SEQ_M0_FX_FIRST) {
+        uint8_t fx = (uint8_t)((notch - SEQ_M0_FX_FIRST) / 2);
         s_m0_fx_zone = true;
-        s_sel_fx = (uint8_t)((notch - 12) / 2);
+        if (fx != s_sel_fx) ESP_LOGI(TAG, "FX select -> %s", seq_fx_name(fx));
+        s_sel_fx = fx;
     }
     seq_page_request_refresh();
 }
@@ -1547,16 +1635,61 @@ static void storage_alloc(void)
     }
 }
 
+/** Pin M0 to one of the two grids without consulting the angle: used by mode
+ *  entry (which snaps the knob itself) and by the console hooks.  The count is
+ *  always pushed to Board B, even when it did not change: the mode's motor
+ *  table carries a placeholder count and re-applies it on boot, on a nav round
+ *  trip and on an SFX exit, so this is what puts the sequencer's grid back. */
+static void m0_set_grid(bool track_half)
+{
+    uint16_t want = track_half ? SEQ_M0_TRACK_DETENTS : SEQ_M0_DETENTS;
+    if (want == s_m0_detents) {
+        motor_comm_set_detents(0, want);
+        return;
+    }
+    s_m0_base_us    = esp_timer_get_time();
+    s_m0_detents    = want;
+    s_m0_notch_last = 0xFF;
+    motor_comm_set_detents(0, want);
+}
+
 static void apply_m0(void)
 {
+    int32_t cd = m0_angle_cd();
+    bool have = (cd >= 0);
+
     motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-    motor_comm_set_detents(0, SEQ_M0_DETENTS);
-    uint8_t notch = s_m0_notch_last;
-    if (notch == 0xFF) notch = (uint8_t)(s_sel_track * 3);
-    s_m0_drive_notch  = notch;
+    /* Keep the knob where it is and snap it onto the grid of its own half —
+     * never teleport it across the dial.  The zone test is the same one the
+     * notch path uses, so a knob parked just below the line (a resting FX
+     * notch) is not yanked back into the track half.  With no position to go
+     * by, fall back to the selected track's grid. */
+    if (have) {
+        m0_set_grid(m0_track_angle(cd));
+    } else {
+        m0_set_grid(true);
+    }
+    ESP_LOGI(TAG, "M0 %u det (%s half) at %d cd",
+             (unsigned)s_m0_detents,
+             m0_track_angle(cd) ? "track" : "fx", (int)cd);
+
+    uint32_t notch;
+    if (have) {
+        notch = ((uint32_t)cd * s_m0_detents + 18000u) / 36000u;
+    } else {
+        notch = s_sel_track;         /* position unknown: park on the track */
+    }
+    notch %= s_m0_detents;
+    /* Notches in the seam between the two grids stand for nothing; park on
+     * the first real one (ATK) instead of leaving the knob on a dead spot. */
+    if (s_m0_detents == SEQ_M0_DETENTS && notch < SEQ_M0_FX_FIRST) {
+        notch = SEQ_M0_FX_FIRST;
+    }
+    s_m0_notch_last   = 0xFF;
+    s_m0_drive_notch  = (uint8_t)notch;
     s_m0_drive_active = true;
     s_m0_drive_us     = esp_timer_get_time();
-    motor_comm_set_angle(0, (uint16_t)((uint32_t)notch * 36000u / SEQ_M0_DETENTS));
+    motor_comm_set_angle(0, (uint16_t)(notch * 36000u / s_m0_detents));
 }
 
 void seq_mode_enter(void)
@@ -1656,11 +1789,13 @@ void seq_poll(void)
         s_last_pulse_us = now;
     }
 
-    /* Re-apply M0 once after the mode's motor table took over.  M1's detent
-     * count is re-sent too: nav/settings/sfx take the disc over with their
-     * own count, so the sequencer has to claim it back with one detent per
-     * step even when that number did not change. */
-    if (!s_m0_applied) {
+    /* Re-claim the motors after the mode's motor table took over.  M0 needs its
+     * sequencer role back (SAMPLE detents / DRUM free-spin later), and M1 its
+     * one-detent-per-step count: the table only carries a placeholder count, so
+     * boot, a nav round trip and an SFX exit would otherwise leave the disc
+     * with the wrong number of clicks.  Deferred while an overlay which owns
+     * the motors is on top — it would fight their role. */
+    if (!s_m0_applied && !mode_nav_is_active() && !sfx_mode_is_active()) {
         s_m0_applied = true;
         apply_m0();
         m1_detents_apply(s_popup != SEQ_POPUP_NONE, true);
@@ -1877,9 +2012,12 @@ void seq_debug_inject_m1(int m1_notch)
 
 void seq_debug_inject_m0(int m0_notch)
 {
+    /* Absolute notches name a grid (0..3 tracks, 12..23 FX); relative ones
+     * stay in the grid the knob is already on. */
+    if (m0_notch >= 0) m0_set_grid(m0_notch < SEQ_M0_TRACK_CLICKS);
     int base = (s_m0_notch_last == 0xFF) ? 0 : (int)s_m0_notch_last;
-    int n = (m0_notch >= 0) ? m0_notch : base + m0_notch + SEQ_M0_DETENTS;
-    n %= SEQ_M0_DETENTS;
+    int n = (m0_notch >= 0) ? m0_notch : base + m0_notch + s_m0_detents;
+    n %= s_m0_detents;
     m0_notch_update((uint8_t)n);
 }
 
@@ -1905,17 +2043,23 @@ void seq_debug_notch(int value, bool relative)
 
 void seq_debug_m0_notch(int value, bool relative)
 {
+    /* Notch numbers are grid-relative: notches below SEQ_M0_FX_FIRST are the
+     * track half (0..3 tracks, 4..7 the seam), 12..23 the FX parameters. */
+    if (!relative) m0_set_grid(value < SEQ_M0_FX_FIRST);
     int base = (s_m0_notch_last == 0xFF) ? 0 : (int)s_m0_notch_last;
     int n = relative ? base + value : value;
-    n %= SEQ_M0_DETENTS;
-    if (n < 0) n += SEQ_M0_DETENTS;
+    n %= s_m0_detents;
+    if (n < 0) n += s_m0_detents;
+    /* A turn of the hand moves the disc, it does not re-grid it: aim at the
+     * notch in the grid the knob is on before the frame is interpreted. */
+    uint16_t target = (uint16_t)((uint32_t)n * 36000u / s_m0_detents);
     s_m0_drive_active = false;           /* simulate a real user turn */
     m0_notch_update((uint8_t)n);
     /* Move the physical disc too (echo frames of that move are ignored). */
     s_m0_drive_notch  = (uint8_t)n;
     s_m0_drive_active = true;
     s_m0_drive_us     = esp_timer_get_time();
-    motor_comm_set_angle(0, (uint16_t)((uint32_t)n * 36000u / SEQ_M0_DETENTS));
+    motor_comm_set_angle(0, target);
 }
 
 /** Set the selected track's loop length (1..SEQ_BARS_MAX bars). */
@@ -1962,6 +2106,10 @@ void seq_debug_dump_tracks(void)
              (unsigned)s_bpm, ts_num(), ts_den(), (int)s_free_mode,
              (unsigned)(s_sel_track + 1), (int)s_popup, (unsigned)s_popup_item,
              (unsigned)s_m1_detents);
+    ESP_LOGI(TAG, "TRK m0det=%u m0notch=%d zone=%s fx=%s",
+             (unsigned)s_m0_detents,
+             (s_m0_notch_last == 0xFF) ? -1 : (int)s_m0_notch_last,
+             s_m0_fx_zone ? "FX" : "TRK", seq_fx_name(s_sel_fx));
     for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
         if (s_tracks[t].type == SEQ_TRACK_NOTES) {
             ESP_LOGI(TAG, "TRK T%u NOTES bars=%u loop=%u patch=%u oct=%d "

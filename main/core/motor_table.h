@@ -123,10 +123,11 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .on_angles = NULL,
         .on_notches = seq_update_notches,
         .m = {
-            /* M0: 24 detents/rev — 0-180° (notches 0-11) selects one of
-             * four tracks (3 detents = 45° each); 180-360° (notches
-             * 12-23) selects one of six FX parameters (2 detents = 30°
-             * each: ATK/LPF/HPF/PITCH/REL/PAN). */
+            /* M0: track / FX selector.  The sequencer runs it at two
+             * resolutions, split at 180°: the left half has 8 detents/rev
+             * so each click is one of the four tracks, the right half keeps
+             * 24 detents/rev (two clicks per FX parameter).  The count here
+             * is only the placeholder the sequencer replaces at runtime. */
             { .label="Track/FX",  .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=24,        .snap_on_enter=false },
             /* M1: track head — one detent per step of the selected track, so

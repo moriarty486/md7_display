@@ -474,6 +474,18 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "t2") == 0) { ESP_LOGI(TAG, "SIM: TRIM start +2%%"); beat_sampler_debug_trim_nudge(0, 2.0f); }
             else if (strcmp(line, "t3") == 0) { ESP_LOGI(TAG, "SIM: TRIM end -2%%"); beat_sampler_debug_trim_nudge(1, 2.0f); }
             else if (strcmp(line, "n1") == 0) { ESP_LOGI(TAG, "SIM: key C press"); sound_comm_send_keypress_bits(0x0001); vTaskDelay(pdMS_TO_TICKS(200)); sound_comm_send_keypress_bits(0x0000); }
+            else if (strcmp(line, "nf") == 0) {
+                /* Fn tap: opens the mode-nav overlay, releasing jumps to the
+                 * highlighted mode.  Call the edge handler directly — the GPIO
+                 * scan would overwrite the global on the next poll. */
+                ESP_LOGI(TAG, "SIM: Fn tap (nav)");
+                fn_key_state_update(true);
+                vTaskDelay(pdMS_TO_TICKS(300));
+                fn_key_state_update(false);
+                vTaskDelay(pdMS_TO_TICKS(600));
+            }
+            else if (strcmp(line, "nf0") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); fn_key_state_update(true); }
+            else if (strcmp(line, "nf1") == 0) { ESP_LOGI(TAG, "SIM: Fn UP");   fn_key_state_update(false); }
             n = 0;
         } else {
             if (n >= (int)sizeof(line) - 1) {       /* keep last chars */
@@ -1163,6 +1175,15 @@ static const mode_motor_table_t *apply_motor_table(synth_mode_t mode)
         }
         ESP_LOGI(TAG, "Motor %d (%s): role=%d → mode=%d det=%u snap=%d",
                  i, slot->label, (int)slot->role, (int)b_mode, detents, slot->snap_on_enter);
+    }
+
+    /* The Sequencer computes M1's detent count from the selected track's
+     * loop, so the placeholder count above must not stick.  Boot, a nav
+     * round trip, an SFX exit and Board B reconnecting all re-apply the
+     * table while the sequencer is the current mode; asking it for a
+     * resync here makes its poll claim the disc back. */
+    if (mode == SYNTH_MODE_SEQUENCER) {
+        seq_request_motor_resync();
     }
 
     return tbl;
