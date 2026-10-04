@@ -383,6 +383,14 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "sa3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3"); seq_aux3_press(); }
             else if (strcmp(line, "sk") == 0) { ESP_LOGI(TAG, "SIM: SEQ key C4"); seq_key_event(60, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(60, 100, false); }
             else if (strcmp(line, "sh") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH key"); seq_key_event(72, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(72, 100, false); }
+            else if (line[0] == 's' && line[1] == 'n' &&
+                     line[2] >= '0' && line[2] <= '9') {
+                int key = atoi(&line[2]);            /* sn0 = C4 … sn12 = C5 */
+                ESP_LOGI(TAG, "SIM: SEQ key %d", key);
+                seq_key_event((uint8_t)(60 + key), 100, true);
+                vTaskDelay(pdMS_TO_TICKS(120));
+                seq_key_event((uint8_t)(60 + key), 100, false);
+            }
             else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? transport=%d track=%u head=%u/%u bars=%u bpm=%u popup=%d", (int)seq_get_transport(), (unsigned)seq_get_selected_track(), (unsigned)seq_get_track_head(seq_get_selected_track()), (unsigned)seq_get_track_loop_steps(seq_get_selected_track()), (unsigned)seq_get_track_bars(seq_get_selected_track()), (unsigned)seq_get_bpm(), (int)seq_get_popup()); }
             else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop bars"); seq_debug_cycle_bars(); }
             else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
@@ -408,6 +416,7 @@ static void screen_capture_cmd_task(void *arg)
             }
             else if (strcmp(line, "pb") == 0) { ESP_LOGI(TAG, "SIM: log next 20 pulses"); seq_debug_log_pulses(20); }
             else if (strcmp(line, "nb") == 0) { ESP_LOGI(TAG, "SIM: log next 30 notch frames"); seq_debug_log_notches(30); }
+            else if (strcmp(line, "ev") == 0) { ESP_LOGI(TAG, "SIM: log next 40 sequencer events"); seq_debug_log_events(40); }
             else if (line[0] == 'i' && ((line[1] >= '0' && line[1] <= '9') ||
                                         (line[1] == '-' && line[2] >= '0' && line[2] <= '9'))) {
                 ESP_LOGI(TAG, "SIM: inject M1 frame %d", atoi(&line[1]));

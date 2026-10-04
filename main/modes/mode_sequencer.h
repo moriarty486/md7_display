@@ -116,6 +116,7 @@ void     seq_format_step_info(char *buf, size_t n);
 void seq_debug_dump_pattern(void);
 void seq_debug_log_pulses(uint8_t count);
 void seq_debug_log_notches(uint8_t count);
+void seq_debug_log_events(uint8_t count);
 void seq_debug_inject_m1(int m1_notch);
 void seq_debug_inject_m0(int m0_notch);
 void seq_debug_notch(int value, bool relative);

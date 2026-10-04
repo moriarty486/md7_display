@@ -13,6 +13,15 @@
  *               steps, the byte-wide notch range) spread over that many
  *               detents.  The dial shows that track's head and wraps at
  *               its loop; inside a popup it becomes a value knob.
+ *   audition  = while stopped, turning the dial to another step plays that
+ *               step of every track (what the four heads now point at), so a
+ *               pattern can be checked position by position without running.
+ *   heads     = one position for the whole sequencer.  All four rewind to
+ *               step one on play/rec, on stop and on mode entry, advance
+ *               together one step per beat while playing, and a dial nudge
+ *               shifts every track by the same number of steps (each
+ *               wrapping at its own loop), so the loops never drift apart
+ *               in time and never start mid-pattern.
  *   M0 dial   = two grids split at 180°: the left half clicks once per
  *               track, the right half twice per FX parameter (unchanged).
  *               The half the knob stands in selects the detent count.
@@ -109,6 +118,7 @@ static volatile int64_t s_last_pulse_us;
 static volatile int64_t s_step_us;      /* timestamp of last step fire */
 static volatile uint8_t s_pulse_log_left;
 static uint8_t s_notch_log_left;
+static uint8_t s_evt_log_left;          /* "ev" trace: note fires + setups */
 static bool     s_start_pending;        /* fire heads at next boundary */
 static int64_t  s_last_resync_us;
 static uint8_t  s_resync_attempts;
@@ -383,6 +393,11 @@ static void micro_init_once(void)
 static void send_track_setup(uint8_t t)
 {
     sound_comm_seq_track_setup(t, s_tracks[t].type, s_tracks[t].patch);
+    if (s_evt_log_left) {
+        s_evt_log_left--;
+        ESP_LOGI(TAG, "EVT setup T%u type=%u patch=%u", (unsigned)(t + 1),
+                 (unsigned)s_tracks[t].type, (unsigned)s_tracks[t].patch);
+    }
 }
 
 static void send_track_kit(uint8_t t)
@@ -640,6 +655,12 @@ static void fire_step(uint8_t t, uint16_t step)
         if (e->tick == 0) {
             micro_cancel_offs(t, midi);
             sound_comm_seq_track_note(t, true, midi, e->vel ? e->vel : 100);
+            if (s_evt_log_left) {
+                s_evt_log_left--;
+                ESP_LOGI(TAG, "EVT note T%u step %u key %u midi %u vel %u",
+                         (unsigned)(t + 1), (unsigned)step, (unsigned)e->key,
+                         (unsigned)midi, (unsigned)(e->vel ? e->vel : 100));
+            }
         } else {
             micro_push(now + (int64_t)e->tick * tpt, t, midi, 1);
         }
@@ -783,12 +804,37 @@ static void head_set(uint8_t t, uint16_t head)
     s_tracks[t].head = head;
 }
 
+/** Put every track back on its first step.  Each loop keeps its own index, so
+ *  without this the four patterns sit at different places and a start would
+ *  catch some of them mid-pattern — the notes would then be a bar or more
+ *  apart for good.  Called on every transport edge (start and stop) and on
+ *  mode entry, so "stopped" always means "every track on step one". */
+static void heads_rewind(void)
+{
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) s_tracks[t].head = 0;
+    s_dial_pos = 0;
+}
+
+/** Move every track's head by the same step delta.  A step is one beat on
+ *  every track (the loop is always whole bars), so the four heads have to
+ *  move together: shifting only the selected track would leave its notes a
+ *  beat — or more — away from the other three for good.  Each head wraps at
+ *  its own loop, which keeps the bar phase intact. */
+static void heads_shift(int delta)
+{
+    if (delta == 0) return;
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        uint16_t loop = track_loop(t);
+        int32_t p = (int32_t)s_tracks[t].head + delta;
+        while (p < 0) p += loop;
+        while (p >= loop) p -= loop;
+        s_tracks[t].head = (uint16_t)p;
+    }
+}
+
 static void dial_apply_delta(int delta)
 {
-    uint16_t loop = track_loop(s_sel_track);
-    int32_t p = (int32_t)s_tracks[s_sel_track].head + delta;
-    while (p < 0) p += loop;
-    head_set(s_sel_track, (uint16_t)p);
+    heads_shift(delta);
     s_dial_pos = s_tracks[s_sel_track].head;
     seq_page_request_refresh();
 }
@@ -1108,7 +1154,10 @@ static void transport_stop(void)
     for (int k = 0; k < SEQ_KEYS; k++) {
         if (s_rec_key_active[k]) record_key_off((uint8_t)k);
     }
-    s_dial_pos = s_tracks[s_sel_track].head;
+    /* Stopped means rewound: the heads sit on step one again, so the next
+     * start (and the grid the user sees) is aligned. */
+    heads_rewind();
+    dial_sync_to_head();
     seq_page_request_refresh();
     ESP_LOGI(TAG, "STOP @ T%u S%u", (unsigned)(s_sel_track + 1),
              (unsigned)s_tracks[s_sel_track].head);
@@ -1120,6 +1169,12 @@ static void transport_start(seq_transport_t t)
     s_start_pending = true;
     s_step_us = esp_timer_get_time();
     micro_clear();
+    /* A step audition may still be sounding; its note-off lived in the queue
+     * that micro_clear() just dropped, so release it here instead. */
+    sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
+    /* Start all four patterns from their first step, together. */
+    heads_rewind();
+    dial_sync_to_head();
     ESP_LOGI(TAG, "%s — armed for next beat", t == SEQ_TRANSPORT_REC ? "REC" : "PLAY");
     seq_page_request_refresh();
 }
@@ -1162,12 +1217,9 @@ static void clear_track(uint8_t t)
         s_tracks[t].ev[i].dur   = 0;
         s_tracks[t].ev[i].flags = 0;
     }
-    s_tracks[t].head = 0;
     portEXIT_CRITICAL(&s_mux);
-    if (t == s_sel_track) {
-        s_dial_pos = 0;
-        dial_sync_to_head();
-    }
+    /* The head stays where it is: clearing the notes of one track must not
+     * knock that track out of step with the other three. */
     micro_clear();
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
     ESP_LOGI(TAG, "Track %u cleared", (unsigned)(t + 1));
@@ -1185,11 +1237,10 @@ static void clear_all(void)
             s_tracks[t].ev[i].dur   = 0;
             s_tracks[t].ev[i].flags = 0;
         }
-        s_tracks[t].head = 0;
         portEXIT_CRITICAL(&s_mux);
     }
     micro_clear();
-    s_dial_pos = 0;
+    heads_rewind();
     dial_sync_to_head();
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
     ESP_LOGI(TAG, "All tracks cleared");
@@ -1387,7 +1438,19 @@ static void m1_notch_update(uint8_t notch)
         return;
     }
 
+    uint16_t before = s_tracks[s_sel_track].head;
     dial_apply_delta(m1_detents_to_steps(delta));
+
+    /* Stopped: audition the step the dial landed on — every track's notes at
+     * the step its own head now sits on, so the whole position of the
+     * pattern can be heard while editing without starting the transport.
+     * Every event plays, with its own length. */
+    if (s_transport == SEQ_TRANSPORT_STOP &&
+        s_tracks[s_sel_track].head != before) {
+        for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+            fire_step(t, s_tracks[t].head);
+        }
+    }
 }
 
 void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch)
@@ -1698,6 +1761,7 @@ void seq_mode_enter(void)
 
     s_transport = SEQ_TRANSPORT_STOP;
     s_start_pending = false;
+    heads_rewind();
     micro_init_once();
     micro_clear();
     s_popup = SEQ_POPUP_NONE;
@@ -1999,6 +2063,9 @@ void seq_format_step_info(char *buf, size_t n)
 void seq_debug_log_pulses(uint8_t count) { s_pulse_log_left = count; }
 
 void seq_debug_log_notches(uint8_t count) { s_notch_log_left = count; }
+
+/** Trace the next `count` note fires and track setups. */
+void seq_debug_log_events(uint8_t count) { s_evt_log_left = count; }
 
 /** Inject raw Board-B style notch frames (same path as real reports).
  *  Negative values are relative to the last reported position. */
