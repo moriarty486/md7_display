@@ -1954,6 +1954,13 @@ void seq_mode_enter(void)
     sound_comm_set_pattern_len(16);
     sound_comm_sequencer_run(true);
     sound_comm_sequencer_clear();
+    /* Board C's pitch bend is global, so the octave another page's knob left
+     * parked would transpose every track here.  The sequencer has no octave
+     * control of its own — always start from concert pitch. */
+    {
+        int8_t neutral = 0;
+        sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&neutral, 1);
+    }
 
     s_dial_pos = s_tracks[s_sel_track].head;
     m1_detents_apply(s_popup != SEQ_POPUP_NONE, true);   /* M1 = one detent per step */

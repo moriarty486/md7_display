@@ -968,6 +968,9 @@ void beat_sampler_mode_enter(void)
      * whatever was loaded last (DJ decks).  Kit one-shots keep their
      * original pitch (keytrack off). */
     sound_comm_set_sampler_mode(true, 0xFF, false);
+    /* Re-assert this page's octave (exit left the global bend neutral). */
+    sound_comm_send_fast(CMD_SET_OCTAVE,
+                         (const uint8_t *)&s_sampler_octave, 1);
 
     s_bs_ui = BS_UI_KIT;
     s_file_explorer_active = false;
@@ -1033,6 +1036,13 @@ void beat_sampler_mode_exit(void)
     sfx_page_set_view(SFX_VIEW_PATCH, NULL, NULL);
     sfx_page_set_actions(NULL, NULL, NULL);
     sound_comm_set_sampler_mode(false, 0, false);   /* back to AMY patches */
+    /* Hand the global pitch bend back neutral: the octave knob is a page
+     * setting, but Board C applies it globally, so leaving it parked here
+     * transposed every other page (the sequencer's tracks included). */
+    {
+        int8_t neutral = 0;
+        sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&neutral, 1);
+    }
 }
 
 void beat_sampler_handle_aux1(void)

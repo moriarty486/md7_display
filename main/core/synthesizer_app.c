@@ -378,6 +378,14 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
             /* Sequencer remote-test commands (same paths as the buttons) */
             else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
+            /* oc<n> = global octave (-2..+2) — same CMD the Beat & Sampler
+             * page's octave knob sends; oc0 clears a leftover bend. */
+            else if (line[0] == 'o' && line[1] == 'c' &&
+                     ((line[2] >= '0' && line[2] <= '9') || line[2] == '-')) {
+                int8_t oct = (int8_t)atoi(&line[2]);
+                ESP_LOGI(TAG, "SIM: global octave -> %d", (int)oct);
+                sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&oct, 1);
+            }
             else if (strcmp(line, "sa1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1"); seq_aux1_press(); }
             else if (strcmp(line, "sa2") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX2"); seq_aux2_press(); }
             else if (strcmp(line, "sa3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3"); seq_aux3_press(); }
