@@ -239,20 +239,25 @@ void led_refresh(void)
     /* ── Sequencer: key LEDs follow the step under the head.  PLAY shows what
      *    all four tracks are sounding; STOP and REC show only the selected
      *    track, so a red key is always one the edit/erase gesture can reach
-     *    (a key lit for another track's note would just be re-recorded). ── */
+     *    (a key lit for another track's note would just be re-recorded).
+     *    A muted track's keys are greyed: the note is there, the track is
+     *    silent, and red would claim otherwise. ── */
     if (s_current_mode == 4 /* SYNTH_MODE_SEQUENCER */) {
-        uint16_t mask = seq_head_key_mask(seq_get_transport() ==
-                                          SEQ_TRANSPORT_PLAY);
+        uint16_t lit = 0, grey = 0;
+        seq_head_key_masks(seq_get_transport() == SEQ_TRANSPORT_PLAY,
+                           &lit, &grey);
         for (int k = 0; k < NUM_KEYS; k++) {
             uint8_t led = (uint8_t)s_key_led_index[k];
-            if (mask & (uint16_t)(1u << k)) led_set_scaled(led, 255, 40, 70);
-            else                            led_set_scaled(led, 0, 0, 0);
+            uint16_t bit = (uint16_t)(1u << k);
+            if (lit & bit)        led_set_scaled(led, 255, 40, 70);
+            else if (grey & bit)  led_set_scaled(led, 72, 78, 92);
+            else                  led_set_scaled(led, 0, 0, 0);
         }
         /* C_HIGH is the sequencer's 13th key (C5), not an octave button */
-        if (mask & (uint16_t)(1u << NUM_KEYS))
-            led_set_scaled(LED_BTN_C_HIGH, 255, 40, 70);
-        else
-            led_set_scaled(LED_BTN_C_HIGH, 0, 0, 0);
+        uint16_t cbit = (uint16_t)(1u << NUM_KEYS);
+        if (lit & cbit)       led_set_scaled(LED_BTN_C_HIGH, 255, 40, 70);
+        else if (grey & cbit) led_set_scaled(LED_BTN_C_HIGH, 72, 78, 92);
+        else                  led_set_scaled(LED_BTN_C_HIGH, 0, 0, 0);
         led_set_scaled(LED_BTN_FN, 30, 5, 0);
         led_set_extras_white();   /* TEMP test */
         led_strip_refresh(s_led_strip);

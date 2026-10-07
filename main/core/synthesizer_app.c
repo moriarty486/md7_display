@@ -424,11 +424,15 @@ static void screen_capture_cmd_task(void *arg)
             }
             else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
             else if (strcmp(line, "lx") == 0) {
+                uint16_t lit = 0, grey = 0;
                 ESP_LOGI(TAG, "SIM: LED dump");
-                ESP_LOGI(TAG, "SIM: seq step keys sel=0x%03X all=0x%03X tr=%d",
-                         (unsigned)seq_head_key_mask(false),
-                         (unsigned)seq_head_key_mask(true),
+                seq_head_key_masks(false, &lit, &grey);
+                ESP_LOGI(TAG, "SIM: seq step keys sel=0x%03X mute=0x%03X tr=%d",
+                         (unsigned)lit, (unsigned)grey,
                          (int)seq_get_transport());
+                seq_head_key_masks(true, &lit, &grey);
+                ESP_LOGI(TAG, "SIM: seq step keys all=0x%03X mute=0x%03X",
+                         (unsigned)lit, (unsigned)grey);
                 board_led_debug_dump();
             }
             else if (strcmp(line, "mw") == 0) {
@@ -484,6 +488,11 @@ static void screen_capture_cmd_task(void *arg)
                 ESP_LOGI(TAG, "SIM: T%c volume -> %d", line[1], atoi(&line[2]));
                 seq_debug_set_volume((uint8_t)(line[1] - '1'),
                                      (uint8_t)atoi(&line[2]));
+            }
+            else if (line[0] == 'm' && line[1] == 'u' &&
+                     line[2] >= '1' && line[2] <= '4') {
+                ESP_LOGI(TAG, "SIM: T%c mute toggle", line[2]);
+                seq_toggle_track_mute((uint8_t)(line[2] - '1'));
             }
             else if (line[0] == 'w' && ((line[1] >= '0' && line[1] <= '9') ||
                                        ((line[1] == '-' || line[1] == '+') &&

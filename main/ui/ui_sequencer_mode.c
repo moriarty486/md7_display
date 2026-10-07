@@ -18,6 +18,8 @@
  * (rolling) or ice (stopped) so the step's own colour stays readable under
  * it, and a step being recorded is red.  The loop length is never printed
  * twice: the strip *is* the step count, so the row only names the bars.
+ * A muted track (AUX1 tap) drops its hue for grey — chip, row text and
+ * strip cells — and says MUTE next to its bars.
  *
  * One popup panel is reused by all three popups (2x AUX1 = FX,
  * 2x AUX2 = track settings, 2x AUX3 = master settings): M0 picks the
@@ -53,7 +55,7 @@ static uint32_t s_ui_sec_us[5];    /* hdr, rows, strips, readout, popups    */
 #define UI_SEC_READ   3
 #define UI_SEC_POP    4
 static uint16_t s_paint_head[SEQ_TRACKS];   /* what the strips last showed   */
-static uint8_t  s_paint_sig[SEQ_TRACKS];
+static uint16_t s_paint_sig[SEQ_TRACKS];
 static uint32_t s_ui_strip_us;     /* strip invalidation                    */
 static uint32_t s_ui_pop_us;       /* popup labels                          */
 
@@ -114,6 +116,7 @@ void seq_ui_section_stats(uint32_t (*sec_us)[5])
 #define C_SEL_BORDER  0xFFFFFF
 #define C_ICE         0x6FD8FF
 #define C_CELL_BED    0x121C2E   /* empty step against the panel          */
+#define C_MUTE        0x5A6A88   /* muted track: its hue, drained to grey */
 #define C_PANEL_BG    0x0A1120
 #define C_PANEL_BRD   0x2E3F5E
 
@@ -322,6 +325,7 @@ static void strip_draw_event(lv_event_t *e)
     if (head >= loop) head = (uint16_t)(loop - 1);
     int cursor = (int)(head / span);
     bool rolling = (seq_get_transport() != SEQ_TRANSPORT_STOP);
+    bool muted = seq_track_is_muted(t);
 
     int gap = strip_gap(n);
     int total = n * cw + gap * (n - 1);
@@ -347,12 +351,15 @@ static void strip_draw_event(lv_event_t *e)
         }
 
         /* One hue per track (cool = NOTES, warm = SAMPLER); brightness is
-         * the step's event count, so the strip reads like a little meter. */
-        uint32_t base = track_colour(t, seq_get_track_type(t) == 0);
-        uint32_t col;
-        if (red)           col = C_REC;
-        else if (act == 0) col = C_CELL_BED;
-        else               col = col_dim(base, (act == 1) ? 168 : 255);
+         * the step's event count, so the strip reads like a little meter.
+         * A muted track keeps its shape but loses the hue (and the record
+         * red): the row then looks as silent as the track sounds. */
+        if (muted) red = false;
+        uint32_t base = muted ? C_MUTE
+                              : track_colour(t, seq_get_track_type(t) == 0);
+        uint32_t step_col = red ? C_REC
+                                : col_dim(base, (act == 1) ? 168 : 255);
+        uint32_t col = (act == 0 && !red) ? C_CELL_BED : step_col;
 
         bool cursor_here = (c == cursor);
         if (cursor_here) col = rolling ? C_SEL_BORDER : C_ICE;
@@ -368,8 +375,7 @@ static void strip_draw_event(lv_event_t *e)
         /* Cursor is drawn as a frame: the step's own colour stays readable
          * in the middle, so editing does not hide an existing note. */
         if (cursor_here && (red || act > 0)) {
-            dsc.bg_color = lv_color_hex(red ? C_REC
-                                            : col_dim(base, (act == 1) ? 168 : 255));
+            dsc.bg_color = lv_color_hex(step_col);
             lv_area_t inner = a;
             inner.y1 = a.y1 + 3;
             inner.y2 = a.y2 - 3;
@@ -700,23 +706,28 @@ void seq_page_refresh_locked(void)
     /* ── Track rows: type + loop length only ── */
     for (int t = 0; t < SEQ_TRACKS; t++) {
         bool notes = (seq_get_track_type(t) == 0);
+        bool muted = seq_track_is_muted((uint8_t)t);
         uint32_t tcol = track_colour(t, notes);
 
         uint8_t row_sel = (t == sel) ? 1 : 0;
-        if (s_sel_row_cache[t] != row_sel) {
-            s_sel_row_cache[t] = row_sel;
+        uint8_t row_sig = (uint8_t)(row_sel | (muted ? 2 : 0));
+        if (s_sel_row_cache[t] != row_sig) {
+            s_sel_row_cache[t] = row_sig;
             /* The chip carries the track's own hue: filled + white border
-             * while the wheel is on that track, hollow otherwise. */
+             * while the wheel is on that track, hollow otherwise.  Muting
+             * drains the hue so the row reads as silent before any text. */
+            uint32_t chip_col = muted ? C_MUTE : tcol;
             lv_obj_set_style_border_color(s_row_chip[t],
                 lv_color_hex(row_sel ? C_SEL_BORDER
-                                     : col_dim(tcol, 150)), 0);
+                                     : col_dim(chip_col, 150)), 0);
             lv_obj_set_style_border_width(s_row_chip[t], row_sel ? 2 : 1, 0);
             lv_obj_set_style_bg_color(s_row_chip[t],
-                lv_color_hex(col_dim(tcol, row_sel ? 90 : 45)), 0);
-            lv_obj_set_style_text_color(s_row_chip[t], lv_color_hex(tcol), 0);
+                lv_color_hex(col_dim(chip_col, row_sel ? 90 : 45)), 0);
+            lv_obj_set_style_text_color(s_row_chip[t],
+                                        lv_color_hex(chip_col), 0);
         }
 
-        char what[40], loopbuf[24];
+        char what[40], barbuf[24], loopbuf[32];
         if (notes) {
             snprintf(what, sizeof(what), "NOTES #%03u OCT%+d",
                      (unsigned)seq_get_track_patch((uint8_t)t),
@@ -729,16 +740,19 @@ void seq_page_refresh_locked(void)
         uint16_t loop = seq_get_track_loop_steps((uint8_t)t);
         int span = (loop > BAR_MAX) ? (int)((loop + BAR_MAX - 1) / BAR_MAX) : 1;
         if (span > 1) {
-            snprintf(loopbuf, sizeof(loopbuf), "%u BARS x%u",
+            snprintf(barbuf, sizeof(barbuf), "%u BARS x%u",
                      (unsigned)bars, (unsigned)span);
         } else {
-            snprintf(loopbuf, sizeof(loopbuf), "%u BAR%s",
+            snprintf(barbuf, sizeof(barbuf), "%u BAR%s",
                      (unsigned)bars, (bars == 1) ? "" : "S");
         }
+        snprintf(loopbuf, sizeof(loopbuf), "%s%s", barbuf, muted ? "  MUTE" : "");
         label_set(s_row_what[t], s_t_what[t], sizeof(s_t_what[t]), what);
-        label_colour(s_row_what[t], &s_row_what_col[t], tcol);
+        label_colour(s_row_what[t], &s_row_what_col[t],
+                     muted ? C_MUTE : tcol);
         label_set(s_row_loop[t], s_t_loop[t], sizeof(s_t_loop[t]), loopbuf);
-        label_colour(s_row_loop[t], &s_row_loop_col[t], col_dim(tcol, 190));
+        label_colour(s_row_loop[t], &s_row_loop_col[t],
+                     muted ? C_MUTE : col_dim(tcol, 190));
     }
 
     int64_t t_rows = esp_timer_get_time();
@@ -749,9 +763,10 @@ void seq_page_refresh_locked(void)
      * kept the panel (and the SPI bus) busy for no visible reason. ═══ */
     for (int t = 0; t < SEQ_TRACKS; t++) {
         uint16_t head = seq_get_track_head(t);
-        uint8_t sig = (uint8_t)((seq_get_track_type(t) << 6) |
-                                (seq_get_track_bars(t) << 1) |
-                                (t == sel ? 1 : 0));
+        uint16_t sig = (uint16_t)(((uint16_t)seq_get_track_bars(t) << 6) |
+                                  (seq_get_track_type(t) << 5) |
+                                  (seq_track_is_muted((uint8_t)t) ? 16 : 0) |
+                                  (t == sel ? 1 : 0));
         if (head != s_paint_head[t] || sig != s_paint_sig[t] ||
             tr != SEQ_TRANSPORT_STOP) {
             s_paint_head[t] = head;

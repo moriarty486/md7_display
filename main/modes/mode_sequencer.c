@@ -86,6 +86,7 @@ typedef struct {
     uint8_t   fx[SEQ_FX_COUNT];        /* ATK,LPF,HPF,PITCH,REL,PAN  */
     bool      fx_touched[SEQ_FX_COUNT];
     uint8_t   volume;                  /* 0..127, 127 = full         */
+    bool      muted;                   /* track bus held at zero     */
     seq_kit_t kit[SEQ_KEYS];
     volatile uint16_t head;            /* step position within loop  */
     seq_evt_t *ev;                     /* steps × SEQ_EVTS_PER_STEP  */
@@ -129,6 +130,7 @@ static uint8_t s_evt_log_left;          /* "ev" trace: note fires + setups */
 static bool     s_start_pending;        /* fire heads at next boundary */
 static int64_t  s_last_resync_us;
 static uint8_t  s_resync_attempts;
+static bool     s_c_last_alive;           /* Board C heartbeat edge   */
 
 /* ── M1 dial (track head) ────────────────────── */
 /* M1 is geared to the selected track: one detent = one step, so the detent
@@ -454,9 +456,14 @@ static void mark_fx_dirty(uint8_t t)
     s_fx_us[t] = esp_timer_get_time();
 }
 
+/** The track fader as Board C must see it: a muted track's mixer bus is held
+ *  at zero gain.  Doing the mute there (rather than dropping note-ons) also
+ *  cuts a note that is already ringing, and it covers every voice the track
+ *  owns — synth, WAV stabs and, for SAMPLER tracks, its own drum kit. */
 static void send_track_volume(uint8_t t)
 {
-    sound_comm_seq_track_param(t, SEQ_TRK_PARAM_VOL, s_tracks[t].volume);
+    sound_comm_seq_track_param(t, SEQ_TRK_PARAM_VOL,
+                               s_tracks[t].muted ? 0 : s_tracks[t].volume);
 }
 
 static void mark_vol_dirty(uint8_t t)
@@ -1696,7 +1703,9 @@ static void aux_action_single(uint8_t i)
     }
     switch (i) {
     case 0:
-        /* AUX1 tap: nothing (double-tap opens the FX popup). */
+        /* AUX1 tap: mute the track the wheel is on (double-tap opens the FX
+         * popup, hold clears the track). */
+        seq_toggle_track_mute(s_sel_track);
         break;
     case 1:
         transport_toggle();
@@ -1777,6 +1786,7 @@ static void defaults_init(void)
         s_tracks[t].octave = 0;
         s_tracks[t].patch  = 0;
         s_tracks[t].volume = 127;
+        s_tracks[t].muted  = false;
         s_tracks[t].fx[SEQ_FX_ATK]   = 0;
         s_tracks[t].fx[SEQ_FX_LPF]   = 127;
         s_tracks[t].fx[SEQ_FX_HPF]   = 0;
@@ -1985,6 +1995,31 @@ void seq_poll(void)
 {
     int64_t now = esp_timer_get_time();
 
+    /* ── Board C (re)boot watchdog ──
+     * Every track's instrument lives on one of Board C's synths and Board C
+     * only ever learns it from this page, so a reboot — or a long SD/WAV
+     * scan that blocks its command task for seconds and eats the burst sent
+     * at page entry — leaves the page playing the default patch while its
+     * rows still show the stored numbers.  The beat sampler watches the same
+     * flag; here it re-pushes the whole sequencer state once the link is
+     * back.  Not the pattern: that lives on this board. */
+    bool c_alive = sound_comm_is_alive();
+    if (c_alive && !s_c_last_alive) {
+        ESP_LOGW(TAG, "Board C (re)booted — re-sending track state");
+        slot_banks_forget();          /* banks are gone; bank_poll re-loads */
+        for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+            send_track_setup(t);
+            send_track_kit(t);
+            send_track_fx(t);
+            send_track_volume(t);     /* carries the mute state too */
+        }
+        sound_comm_drums_on();
+        sound_comm_set_bpm(s_bpm);
+        sound_comm_set_pattern_len(16);
+        sound_comm_sequencer_run(true);
+    }
+    s_c_last_alive = c_alive;
+
     /* ── Board C clock watchdog while rolling ── */
     if (s_transport != SEQ_TRANSPORT_STOP) {
         if ((now - s_last_pulse_us) > 1500000 &&
@@ -2135,6 +2170,30 @@ uint8_t seq_get_track_volume(uint8_t track)
     return (track < SEQ_TRACKS) ? s_tracks[track].volume : 0;
 }
 
+bool seq_track_is_muted(uint8_t track)
+{
+    return (track < SEQ_TRACKS) ? s_tracks[track].muted : false;
+}
+
+/** Mute/unmute one track — the bus gain carries it, so a note already ringing
+ *  stops with the tap and returns at the stored fader value when unmuted. */
+void seq_track_set_mute(uint8_t track, bool muted)
+{
+    if (track >= SEQ_TRACKS || s_tracks[track].muted == muted) return;
+    s_tracks[track].muted = muted;
+    s_vol_dirty[track] = false;      /* sent now, not on the debounce tick */
+    send_track_volume(track);
+    ESP_LOGI(TAG, "T%u %s", (unsigned)(track + 1),
+             muted ? "muted" : "unmuted");
+    seq_page_request_refresh();
+}
+
+void seq_toggle_track_mute(uint8_t track)
+{
+    if (track >= SEQ_TRACKS) return;
+    seq_track_set_mute(track, !s_tracks[track].muted);
+}
+
 /** How many keys of a SAMPLER track carry a sound (0..SEQ_KEYS). */
 uint8_t seq_get_kit_count(uint8_t track)
 {
@@ -2194,12 +2253,14 @@ bool seq_track_step_red(uint8_t track, uint16_t step)
     return step_has_events(track, step);
 }
 
-/** Keys stored on the step under the wheel.  With `all_tracks` every track's
- *  own head step is included (they play together), otherwise only the
- *  selected track's — the key LEDs follow the transport that way. */
-uint16_t seq_head_key_mask(bool all_tracks)
+/** Keys stored on the step under each track's own head, split by mute state.
+ *  With `all_tracks` every track's head step is included (they play
+ *  together), otherwise only the selected track's — the key LEDs follow the
+ *  transport that way.  Keys of muted tracks land in `muted`: they are not
+ *  sounding, so the strip greys them instead of lighting them. */
+void seq_head_key_masks(bool all_tracks, uint16_t *active, uint16_t *muted)
 {
-    uint16_t mask = 0;
+    uint16_t lit = 0, grey = 0;
 
     for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
         if (!all_tracks && t != s_sel_track) continue;
@@ -2208,10 +2269,12 @@ uint16_t seq_head_key_mask(bool all_tracks)
         for (uint8_t s = 0; s < SEQ_EVTS_PER_STEP; s++) {
             seq_evt_t *e = evt_at(t, step, s);
             if (!e || e->key == 0xFF || e->key >= 16) continue;
-            mask |= (uint16_t)(1u << e->key);
+            if (s_tracks[t].muted) grey |= (uint16_t)(1u << e->key);
+            else                   lit  |= (uint16_t)(1u << e->key);
         }
     }
-    return mask;
+    if (active) *active = lit;
+    if (muted)  *muted  = grey;
 }
 
 void seq_format_step_info(char *buf, size_t n)
@@ -2338,7 +2401,8 @@ void seq_debug_set_volume(uint8_t track, uint8_t volume)
     if (volume > 127) volume = 127;
     s_tracks[track].volume = volume;
     mark_vol_dirty(track);
-    ESP_LOGI(TAG, "T%u volume -> %u", (unsigned)(track + 1), (unsigned)volume);
+    ESP_LOGI(TAG, "T%u volume -> %u%s", (unsigned)(track + 1),
+             (unsigned)volume, s_tracks[track].muted ? " (muted)" : "");
     seq_page_request_refresh();
 }
 
@@ -2377,13 +2441,13 @@ void seq_debug_dump_tracks(void)
     for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
         if (s_tracks[t].type == SEQ_TRACK_NOTES) {
             ESP_LOGI(TAG, "TRK T%u NOTES bars=%u loop=%u patch=%u oct=%d "
-                          "fx=%u/%u/%u/%u/%u/%u vol=%u head=%u",
+                          "fx=%u/%u/%u/%u/%u/%u vol=%u mute=%d head=%u",
                      (unsigned)(t + 1), (unsigned)s_tracks[t].bars,
                      (unsigned)track_loop(t), (unsigned)s_tracks[t].patch,
                      (int)s_tracks[t].octave,
                      s_tracks[t].fx[0], s_tracks[t].fx[1], s_tracks[t].fx[2],
                      s_tracks[t].fx[3], s_tracks[t].fx[4], s_tracks[t].fx[5],
-                     (unsigned)s_tracks[t].volume,
+                     (unsigned)s_tracks[t].volume, (int)s_tracks[t].muted,
                      (unsigned)s_tracks[t].head);
         } else {
             uint8_t assigned = 0;
@@ -2400,10 +2464,10 @@ void seq_debug_dump_tracks(void)
                                  (unsigned)s_tracks[t].kit[k].bank);
                 if (w > 0) used += (size_t)w;
             }
-            ESP_LOGI(TAG, "TRK T%u SAMPLER bars=%u loop=%u keys=%u vol=%u [%s] head=%u",
+            ESP_LOGI(TAG, "TRK T%u SAMPLER bars=%u loop=%u keys=%u vol=%u mute=%d [%s] head=%u",
                      (unsigned)(t + 1), (unsigned)s_tracks[t].bars,
                      (unsigned)track_loop(t), (unsigned)assigned,
-                     (unsigned)s_tracks[t].volume, buf,
+                     (unsigned)s_tracks[t].volume, (int)s_tracks[t].muted, buf,
                      (unsigned)s_tracks[t].head);
             /* The names the settings popup shows next to those numbers. */
             used = 0;

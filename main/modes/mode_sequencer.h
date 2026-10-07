@@ -15,7 +15,8 @@
  *   Keys— play the selected track live; in REC they are recorded into
  *         the selected track's loop; in STOP they toggle events at the
  *         cursor step.
- *   AUX1 double-tap = FX popup · AUX1 hold = clear selected track
+ *   AUX1 tap = mute/unmute selected track · double-tap = FX popup ·
+ *        hold = clear selected track
  *   AUX2 tap  = PLAY/STOP toggle · double-tap = Track Settings popup
  *   AUX3 tap  = REC toggle · double-tap = Master Settings popup ·
  *        hold = clear all tracks
@@ -108,6 +109,11 @@ uint8_t  seq_get_track_bars(uint8_t track);
 int8_t   seq_get_track_octave(uint8_t track);
 uint16_t seq_get_track_patch(uint8_t track);
 uint8_t  seq_get_track_volume(uint8_t track);   /* 0..127 */
+bool     seq_track_is_muted(uint8_t track);
+/** Mute/unmute a track: its Board C mixer bus is forced to zero gain (so a
+ *  ringing note stops at once) and the fader value is kept for unmute. */
+void     seq_track_set_mute(uint8_t track, bool muted);
+void     seq_toggle_track_mute(uint8_t track);
 uint8_t  seq_get_kit_count(uint8_t track);
 uint16_t seq_get_track_head(uint8_t track);      /* current step in loop */
 uint16_t seq_get_track_loop_steps(uint8_t track);
@@ -117,10 +123,11 @@ uint8_t  seq_track_step_activity(uint8_t track, uint16_t step);
 bool     seq_track_step_red(uint8_t track, uint16_t step);
 /** Format the events at the selected track's head, e.g. "E4 G4" / "KICK". */
 void     seq_format_step_info(char *buf, size_t n);
-/** Keys stored on the step under the wheel, as bit k = key k (0..12).
+/** Keys stored on the step under each track's head, as bit k = key k (0..12).
  *  `all_tracks` unions every track's head step (they play together); false
- *  returns the selected track's keys only.  Drives the key LEDs. */
-uint16_t seq_head_key_mask(bool all_tracks);
+ *  returns the selected track's keys only.  Keys of muted tracks come back in
+ *  `muted` instead of `active`.  Drives the key LEDs. */
+void seq_head_key_masks(bool all_tracks, uint16_t *active, uint16_t *muted);
 
 /* ── Debug helpers (USB console) ── */
 void seq_debug_dump_pattern(void);
