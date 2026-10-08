@@ -112,11 +112,32 @@ static bool     s_mic_pending = false;
 static uint8_t s_board_c_cpu_load  = 0;
 static uint8_t s_board_c_underrun  = 0;
 static volatile uint8_t s_board_c_usb_status = 0;
+static volatile uint16_t s_board_c_usb_error = 0;
 static volatile uint8_t s_board_c_dj_playing_mask = 0;
 static volatile uint32_t s_board_c_dj_status_generation = 0;
 static volatile uint32_t s_board_c_dj_current[2] = {0, 0};
 static volatile uint32_t s_board_c_dj_total[2] = {0, 0};
 static volatile uint8_t s_vu_level = 0;   /* real VU level from Board C, 0-100 */
+/* Factory diagnostics (CMD_DIAG_CODEC / CMD_DIAG_TONE) */
+static volatile bool     s_diag_codec_ready = false;
+static volatile bool     s_diag_codec_ok    = false;
+static volatile uint8_t  s_diag_codec_count = 0;
+static uint8_t           s_diag_codec_vals[SOUND_DIAG_CODEC_REGS * 2];
+static volatile bool     s_diag_tone_ready  = false;
+static volatile bool     s_diag_tone_ok     = false;
+static volatile uint16_t s_diag_tone_peak   = 0;
+static volatile uint16_t s_diag_tone_peak_l = 0;
+static volatile uint16_t s_diag_tone_peak_r = 0;
+static volatile bool     s_diag_tone_usb    = false;
+static volatile uint8_t  s_diag_tone_attempts = 0;
+static volatile bool     s_diag_sd_ready    = false;
+static volatile bool     s_diag_sd_mounted  = false;
+static volatile uint8_t  s_diag_sd_ok       = 0;
+static volatile uint8_t  s_diag_sd_verified = 0;
+static volatile uint16_t s_diag_sd_wr_kbps  = 0;
+static volatile uint16_t s_diag_sd_rd_kbps  = 0;
+static volatile uint16_t s_diag_sd_size_kb  = 0;
+static volatile uint16_t s_diag_sd_free_mb  = 0;
 /* Waveform scope frame from Board C (128 signed samples, 50 Hz while on) */
 static uint8_t s_wave_buf[128];
 static volatile uint8_t  s_wave_len = 0;
@@ -354,6 +375,7 @@ static void sound_comm_rx_task(void *pvParameters)
                         uint16_t usb_error = data_idx >= 6
                             ? (uint16_t)buf[4] | ((uint16_t)buf[5] << 8)
                             : 0;
+                        s_board_c_usb_error = usb_error;
                         if (usb_status != last_usb_status ||
                             usb_error != last_usb_error) {
                             static const char *names[] = {
@@ -650,6 +672,41 @@ static void sound_comm_rx_task(void *pvParameters)
                 else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
                     sound_comm_test_ack(seq);
+                }
+                else if (cmd == CMD_DIAG_CODEC && data_idx >= 2) {
+                    uint8_t count = (uint8_t)((data_idx - 2) / 2);
+                    if (count > SOUND_DIAG_CODEC_REGS) count = SOUND_DIAG_CODEC_REGS;
+                    s_diag_codec_ok = (buf[1] != 0);
+                    for (uint8_t i = 0; i < count; i++) {
+                        s_diag_codec_vals[i * 2]     = buf[2 + i * 2];
+                        s_diag_codec_vals[i * 2 + 1] = buf[3 + i * 2];
+                    }
+                    s_diag_codec_count = count;
+                    s_diag_codec_ready = true;
+                }
+                else if (cmd == CMD_DIAG_TONE && data_idx >= 5) {
+                    s_diag_tone_ok   = (buf[1] != 0);
+                    s_diag_tone_peak = (uint16_t)(((uint16_t)buf[2] << 8) | buf[3]);
+                    s_diag_tone_usb  = (buf[4] != 0);
+                    s_diag_tone_attempts = (data_idx >= 6) ? buf[5] : 1;
+                    if (data_idx >= 10) {   /* per-channel peaks */
+                        s_diag_tone_peak_l = (uint16_t)(((uint16_t)buf[6] << 8) | buf[7]);
+                        s_diag_tone_peak_r = (uint16_t)(((uint16_t)buf[8] << 8) | buf[9]);
+                    } else {
+                        s_diag_tone_peak_l = s_diag_tone_peak;
+                        s_diag_tone_peak_r = s_diag_tone_peak;
+                    }
+                    s_diag_tone_ready = true;
+                }
+                else if (cmd == CMD_DIAG_SD && data_idx >= 11) {
+                    s_diag_sd_mounted  = (buf[1] != 0);
+                    s_diag_sd_ok       = buf[2];
+                    s_diag_sd_wr_kbps  = (uint16_t)(((uint16_t)buf[3] << 8) | buf[4]);
+                    s_diag_sd_rd_kbps  = (uint16_t)(((uint16_t)buf[5] << 8) | buf[6]);
+                    s_diag_sd_size_kb  = (uint16_t)(((uint16_t)buf[7] << 8) | buf[8]);
+                    s_diag_sd_verified = buf[9];
+                    s_diag_sd_free_mb  = (uint16_t)(((uint16_t)buf[10] << 8) | buf[11]);
+                    s_diag_sd_ready    = true;
                 }
             } else {
                 s_rx_csum_err++;
@@ -1066,6 +1123,84 @@ esp_err_t sound_comm_set_usb_audio(bool enabled)
     uint8_t data[1] = { enabled ? 1 : 0 };
     ESP_LOGI(TAG, "SET_USB_AUDIO %s", enabled ? "ON" : "OFF");
     return sound_comm_send_frame(CMD_SET_USB_AUDIO, data, sizeof(data));
+}
+
+void sound_comm_get_usb_status(uint8_t *status, uint16_t *error)
+{
+    if (status) *status = s_board_c_usb_status;
+    if (error) *error = s_board_c_usb_error;
+}
+
+/* ── Factory diagnostics (Board C) ─────────────────────────── */
+
+esp_err_t sound_comm_diag_codec(void)
+{
+    ESP_LOGI(TAG, "DIAG_CODEC request");
+    return sound_comm_send_frame(CMD_DIAG_CODEC, NULL, 0);
+}
+
+esp_err_t sound_comm_diag_tone(uint16_t freq_hz, uint16_t duration_ms)
+{
+    uint8_t data[3] = {
+        (uint8_t)(freq_hz & 0xFF),
+        (uint8_t)((freq_hz >> 8) & 0xFF),
+        (uint8_t)(duration_ms / 10)
+    };
+    ESP_LOGI(TAG, "DIAG_TONE %u Hz %u ms", (unsigned)freq_hz,
+             (unsigned)duration_ms);
+    return sound_comm_send_frame(CMD_DIAG_TONE, data, sizeof(data));
+}
+
+bool sound_comm_poll_diag_codec(bool *ok, uint8_t *regs_vals, uint8_t *count)
+{
+    if (!s_diag_codec_ready) return false;
+    s_diag_codec_ready = false;
+    if (ok) *ok = s_diag_codec_ok;
+    if (count) *count = s_diag_codec_count;
+    if (regs_vals) {
+        for (uint8_t i = 0; i < SOUND_DIAG_CODEC_REGS * 2; i++) {
+            regs_vals[i] = s_diag_codec_vals[i];
+        }
+    }
+    return true;
+}
+
+bool sound_comm_poll_diag_tone(bool *ok, uint16_t *peak, bool *usb_streaming,
+                               uint8_t *attempts, uint16_t *peak_left,
+                               uint16_t *peak_right)
+{
+    if (!s_diag_tone_ready) return false;
+    s_diag_tone_ready = false;
+    if (ok) *ok = s_diag_tone_ok;
+    if (peak) *peak = s_diag_tone_peak;
+    if (usb_streaming) *usb_streaming = s_diag_tone_usb;
+    if (attempts) *attempts = s_diag_tone_attempts ? s_diag_tone_attempts : 1;
+    if (peak_left) *peak_left = s_diag_tone_peak_l;
+    if (peak_right) *peak_right = s_diag_tone_peak_r;
+    return true;
+}
+
+esp_err_t sound_comm_diag_sd(uint16_t size_kb)
+{
+    uint8_t data[1] = { (uint8_t)((size_kb + 3) / 4) };   /* 4 KB units */
+    ESP_LOGI(TAG, "DIAG_SD request (%u KB)", (unsigned)(data[0] * 4u));
+    return sound_comm_send_frame(CMD_DIAG_SD, data, sizeof(data));
+}
+
+bool sound_comm_poll_diag_sd(bool *mounted, uint8_t *ok, uint16_t *wr_kbps,
+                             uint16_t *rd_kbps, uint16_t *size_kb,
+                             uint8_t *verified, uint16_t *free_mb)
+{
+    if (!s_diag_sd_ready) return false;
+    s_diag_sd_ready = false;
+    if (mounted) *mounted = s_diag_sd_mounted;
+    if (ok) *ok = s_diag_sd_ok;
+    if (wr_kbps) *wr_kbps = s_diag_sd_wr_kbps;
+    if (rd_kbps) *rd_kbps = s_diag_sd_rd_kbps;
+    if (size_kb) *size_kb = s_diag_sd_size_kb;
+    if (verified) *verified = s_diag_sd_verified;
+    if (free_mb) *free_mb = s_diag_sd_free_mb;
+    return true;
 }
 
 esp_err_t sound_comm_pitch_bend(uint16_t value)

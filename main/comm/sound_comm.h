@@ -121,6 +121,52 @@ bool sound_comm_usb_audio_is_streaming(void);
 /** Persist Board C USB host audio mode and reboot it into the selected role. */
 esp_err_t sound_comm_set_usb_audio(bool enabled);
 
+/** Latest USB-audio host state reported by Board C in its PONG.
+ *  status: 0=disabled, 1=waiting, 2=streaming, 3=unsupported,
+ *  4=init-error, 5=open-error, 6=start-error, 7=transfer-error,
+ *  8=write-error; error is the last USB host error code (0 = none). */
+void sound_comm_get_usb_status(uint8_t *status, uint16_t *error);
+
+/* ── Factory diagnostics (Settings → Diagnostics) ── */
+
+#define SOUND_DIAG_CODEC_REGS  4
+
+/** Ask Board C to read back its ES8388 register set (CMD_DIAG_CODEC).
+ *  The reply arrives asynchronously — poll with sound_comm_poll_diag_codec(). */
+esp_err_t sound_comm_diag_codec(void);
+
+/** Ask Board C to play a factory test tone on the local speaker path
+ *  (CMD_DIAG_TONE).  Acked after the tone finishes with the rendered peak. */
+esp_err_t sound_comm_diag_tone(uint16_t freq_hz, uint16_t duration_ms);
+
+/** Poll for a codec readback reply.  Returns true once; regs_vals receives
+ *  up to SOUND_DIAG_CODEC_REGS {reg, value} pairs (count = pairs stored). */
+bool sound_comm_poll_diag_codec(bool *ok, uint8_t *regs_vals, uint8_t *count);
+
+/** Poll for a test-tone result: ok = both channel phases rendered above
+ *  silence, peak = highest rendered |sample| peak (0..32767),
+ *  usb_streaming = Board C was streaming USB audio (the tone still played
+ *  locally), attempts = how many full left+right sequences ran,
+ *  peak_left/peak_right = the per-channel rendered peaks (the tone plays
+ *  left alone, then right alone). */
+bool sound_comm_poll_diag_tone(bool *ok, uint16_t *peak, bool *usb_streaming,
+                               uint8_t *attempts, uint16_t *peak_left,
+                               uint16_t *peak_right);
+
+/** Ask Board C to run the factory SD speed test (CMD_DIAG_SD): writes a
+ *  pattern file, reads it back verifying it, and deletes it again.
+ *  size_kb is rounded to 4 KB units; 0 requests Board C's default.
+ *  Acked once the test completes (~1-2 s) — poll with
+ *  sound_comm_poll_diag_sd(). */
+esp_err_t sound_comm_diag_sd(uint16_t size_kb);
+
+/** Poll for an SD test result: mounted = card detected, ok bits (1 = write,
+ *  2 = read completed), wr_kbps/rd_kbps = throughput, size_kb = file size
+ *  used, verified = read-back content matched, free_mb = free space. */
+bool sound_comm_poll_diag_sd(bool *mounted, uint8_t *ok, uint16_t *wr_kbps,
+                             uint16_t *rd_kbps, uint16_t *size_kb,
+                             uint8_t *verified, uint16_t *free_mb);
+
 /** Send a 14-bit pitch bend to Board C.
  *  value: 0..16383, centre = 8192 (no bend), ±2 semitones full range. */
 esp_err_t sound_comm_pitch_bend(uint16_t value);

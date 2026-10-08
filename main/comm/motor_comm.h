@@ -210,6 +210,36 @@ bool motor_comm_poll_angles(float *m0_deg, float *m1_deg);
  */
 bool motor_comm_poll_notches(uint8_t *m0_notch, uint8_t *m1_notch);
 
+/* ── Factory diagnostic readback (Settings → Diagnostics) ── */
+
+/** Request Board B's encoder health + motion snapshot for one motor
+ *  (CMD_DIAG_MOTOR).  Reply arrives asynchronously — poll below. */
+esp_err_t motor_comm_diag_motor(uint8_t motor_idx);
+
+/** Poll a CMD_DIAG_MOTOR reply.
+ *  @param motor_idx      [out] 0/1
+ *  @param field_status   [out] MT6701 4-bit status (bit3=field high, bit2=low)
+ *  @param healthy        [out] false after sustained invalid SSI frames
+ *  @param angle_deg      [out] 0..360°, user frame
+ *  @param velocity_deg_s [out] signed velocity, degrees/second
+ *  @return true if a new reply was received */
+bool motor_comm_poll_diag_motor(uint8_t *motor_idx, uint8_t *field_status,
+                                bool *healthy, float *angle_deg,
+                                float *velocity_deg_s);
+
+/** Request Board B's per-phase winding/drive response for one motor
+ *  (CMD_DIAG_MOTOR_DRIVE).  Board B parks both FOC loops and drives each
+ *  phase in turn (~1.2 s), so the reply can take a couple of seconds. */
+esp_err_t motor_comm_diag_motor_drive(uint8_t motor_idx);
+
+/** Poll a CMD_DIAG_MOTOR_DRIVE reply.
+ *  @param motor_idx [out] 0/1
+ *  @param ok_bits   [out] bit k = response k above the liveness floor
+ *  @param resp_mrad [out] 3 × angular displacement in mrad, one per alignment
+ *  @return true if a new reply was received */
+bool motor_comm_poll_diag_motor_drive(uint8_t *motor_idx, uint8_t *ok_bits,
+                                      uint16_t *resp_mrad);
+
 #ifdef __cplusplus
 }
 #endif

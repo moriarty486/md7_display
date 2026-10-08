@@ -8,6 +8,7 @@
 #include "modes/mode_drum_looper.h"
 #include "modes/mode_sequencer.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "led_strip.h"
 #include "led_strip_spi.h"
 #include "freertos/FreeRTOS.h"
@@ -70,6 +71,9 @@ static const int s_key_led_index[NUM_KEYS] = {
 /* Last colours handed to the strip through led_set_scaled() — see
  * board_led_debug_dump() below. */
 static uint8_t s_dbg_px[LED_STRIP_NUM_LEDS][3];
+
+/* Factory test pattern (Settings → Diagnostics), −1 = inactive. */
+static int16_t s_test_pattern = -1;
 
 static inline void led_set_scaled(uint8_t idx, uint8_t r, uint8_t g, uint8_t b) {
     led_strip_set_pixel(s_led_strip, idx,
@@ -148,9 +152,65 @@ void led_strip_all_off(void)
     if (s_led_mutex) xSemaphoreGive(s_led_mutex);
 }
 
+/* ── Factory test patterns (mutex held by caller) ── */
+static void led_test_render_locked(void)
+{
+    switch (s_test_pattern) {
+    case LED_TEST_RED:
+    case LED_TEST_GREEN:
+    case LED_TEST_BLUE:
+    case LED_TEST_WHITE: {
+        uint8_t r = (s_test_pattern == LED_TEST_RED ||
+                     s_test_pattern == LED_TEST_WHITE) ? 255 : 0;
+        uint8_t g = (s_test_pattern == LED_TEST_GREEN ||
+                     s_test_pattern == LED_TEST_WHITE) ? 255 : 0;
+        uint8_t b = (s_test_pattern == LED_TEST_BLUE ||
+                     s_test_pattern == LED_TEST_WHITE) ? 255 : 0;
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+            led_strip_set_pixel(s_led_strip, i, r, g, b);
+        break;
+    }
+    case LED_TEST_CHASE: {
+        uint8_t pos = (uint8_t)((esp_timer_get_time() / 150000) %
+                                LED_STRIP_NUM_LEDS);
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+            led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+        led_strip_set_pixel(s_led_strip, pos, 255, 255, 255);
+        break;
+    }
+    case LED_TEST_OFF:
+    default:
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+            led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+        break;
+    }
+    led_strip_refresh(s_led_strip);
+    ets_delay_us(300);
+}
+
+void led_strip_test_pattern(uint8_t pattern)
+{
+    if (pattern >= LED_TEST_PATTERN_COUNT) return;
+    s_test_pattern = (int16_t)pattern;
+    led_refresh();
+}
+
+void led_strip_test_pattern_off(void)
+{
+    s_test_pattern = -1;
+}
+
 void led_refresh(void)
 {
     if (s_led_strip == NULL) return;
+
+    /* A factory test pattern owns the strip until switched off. */
+    if (s_test_pattern >= 0) {
+        if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+        led_test_render_locked();
+        if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+        return;
+    }
 
     if (!s_boot_done) {
         if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;

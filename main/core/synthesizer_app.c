@@ -21,6 +21,7 @@
 #include "modes/mode_freeplay.h"
 #include "modes/mode_beat_sampler.h"
 #include "modes/mode_settings.h"
+#include "modes/mode_diag.h"
 #include "modes/mode_sfx.h"
 #include "modes/mode_drum_looper.h"
 #include "modes/mode_dj_mixer.h"
@@ -599,6 +600,51 @@ static void screen_capture_cmd_task(void *arg)
             }
             else if (strcmp(line, "nf0") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); fn_key_state_update(true); }
             else if (strcmp(line, "nf1") == 0) { ESP_LOGI(TAG, "SIM: Fn UP");   fn_key_state_update(false); }
+            /* ── Factory diag harness (host-driven self-test) ──
+             * diag  — switch to Settings and open the Diagnostics page
+             * dfake — simulated first self-test (12 keys) + record result
+             * dauto — auto-run ALL steps (injected inputs, patterns,
+             *         links/codec/speaker/motors) + record each result
+             * dgoN  — park the page on step N (0-8) and run that step
+             * dch   — simulate one C-High press (run/rerun current check)
+             * dkeyN — simulate piano key N (0-9 → C..A)
+             * dfn   — simulate one Fn press (cycles to the next check)
+             * dres  — re-print the last recorded results                */
+            else if (strcmp(line, "diag") == 0) {
+                ESP_LOGI(TAG, "DIAG: open requested by harness");
+                diag_harness_open();
+            }
+            else if (strcmp(line, "dfake") == 0) {
+                ESP_LOGI(TAG, "DIAG: fake self-test requested by harness");
+                diag_harness_fake_keys();
+            }
+            else if (strcmp(line, "dauto") == 0) {
+                ESP_LOGI(TAG, "DIAG: full auto self-test requested by harness");
+                diag_harness_auto_all();
+            }
+            else if (strcmp(line, "dch") == 0) {
+                ESP_LOGI(TAG, "DIAG: C-High press requested by harness");
+                diag_harness_chigh();
+            }
+            else if (line[0] == 'd' && line[1] == 'k' && line[2] == 'e' &&
+                     line[3] == 'y' && line[4] >= '0' && line[4] <= '9' &&
+                     line[5] == '\0') {
+                ESP_LOGI(TAG, "DIAG: key %c requested by harness", line[4]);
+                diag_harness_key((uint8_t)(60 + (line[4] - '0')));
+            }
+            else if (strcmp(line, "dfn") == 0) {
+                ESP_LOGI(TAG, "DIAG: Fn press requested by harness");
+                diag_harness_fn();
+            }
+            else if (line[0] == 'd' && line[1] == 'g' && line[2] == 'o' &&
+                     line[3] >= '0' && line[3] <= '9' && line[4] == '\0') {
+                ESP_LOGI(TAG, "DIAG: goto step %c requested by harness",
+                         line[3]);
+                diag_harness_goto((uint8_t)(line[3] - '0'));
+            }
+            else if (strcmp(line, "dres") == 0) {
+                diag_harness_report();
+            }
             n = 0;
         } else {
             if (n >= (int)sizeof(line) - 1) {       /* keep last chars */
@@ -841,6 +887,19 @@ static void create_ui(lv_display_t *disp) {
     mic_page_create(s_page_objs[PAGE_MIC]);
     ESP_LOGI(TAG, "create_ui: beat sampler");
 
+    /* PAGE_DIAGNOSE — factory self-test (Settings → Diagnostics) */
+    s_page_objs[PAGE_DIAGNOSE] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_DIAGNOSE], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_DIAGNOSE], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_DIAGNOSE], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_DIAGNOSE], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_DIAGNOSE], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_DIAGNOSE], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_DIAGNOSE], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_DIAGNOSE], LV_OBJ_FLAG_HIDDEN);
+    diag_page_create(s_page_objs[PAGE_DIAGNOSE]);
+    ESP_LOGI(TAG, "create_ui: factory diag");
+
     /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
     s_page_objs[PAGE_MODE_NAV] = lv_obj_create(scr);
     lv_obj_set_size(s_page_objs[PAGE_MODE_NAV], LCD_H_RES, LCD_V_RES);
@@ -866,7 +925,9 @@ static void create_ui(lv_display_t *disp) {
     /* Screen capture hook: 100 ms poll runs the dump in LVGL context;
      * the task feeds it "cap" commands from the USB console. */
     lv_timer_create(screen_capture_poll_cb, 100, NULL);
-    xTaskCreate(screen_capture_cmd_task, "capture_cmd", 3072, NULL, 2, NULL);
+    /* 5 KB: the harness commands (diag/dfake) can run mode switches and
+     * the diag self-test from this task. */
+    xTaskCreate(screen_capture_cmd_task, "capture_cmd", 5120, NULL, 2, NULL);
 }
 
 /* ================================================================ */
@@ -894,6 +955,14 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
 {
     (void)velocity;
     (void)user_data;
+
+    /* Factory diagnostics owns every key while its page is open (no sound,
+     * no mode actions — the keys are simply part of the self-test). */
+    if (diag_mode_is_active()) {
+        diag_handle_key(note, on);
+        led_refresh();
+        return;
+    }
 
     /* ── C_HIGH virtual key (note 72) ──
      * Scanned with the keyboard so it triggers as promptly as every
@@ -1038,6 +1107,14 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     led_refresh();
 }
 
+/* ── Host harness input injection ───────────────────
+ * Same path a real key press takes (kb_note_handler), so remote tests
+ * exercise the app's routing, not just the target module. */
+void synthesizer_app_simulate_key(uint8_t note, uint8_t velocity, bool on)
+{
+    kb_note_handler(note, velocity, on, NULL);
+}
+
 /* ── Fn key poll: called from octave poll task ──────── */
 
 /* ── Read button GPIOs and update global state ── */
@@ -1063,6 +1140,17 @@ static void btn_gpio_poll(void) {
     bool aux1    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX1)   == 0);
     bool aux2    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX2)   == 0);
     bool aux3    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX3)   == 0);
+
+    /* Factory diagnostics: buttons feed the self-test (and its exit
+     * gesture) instead of the mode actions below. */
+    if (diag_mode_is_active()) {
+        diag_update_buttons(fn, aux1, aux2, aux3);
+        s_btn_fn_pressed     = fn;
+        s_btn_aux1_pressed   = aux1;
+        s_btn_aux2_pressed   = aux2;
+        s_btn_aux3_pressed   = aux3;
+        return;
+    }
 
     /* ── AUX1 press edge (was btn_dispatch_task) ── */
     if (aux1 && !s_btn_aux1_pressed && !mode_nav_is_active()) {
@@ -1326,6 +1414,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
 
     /* Exit cleanup for current mode */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
+        if (diag_mode_is_active()) diag_mode_abort();
         synth_state_save_presets(&s_synth_state);
         synth_state_set_mute(&s_synth_state, false);
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
@@ -1486,6 +1575,10 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
  *  Release → jump to the highlighted mode               */
 static void fn_key_state_update(bool pressed) {
     uint32_t now_ms = esp_timer_get_time() / 1000;
+
+    /* While the factory diagnostics page is open, Fn is a test target —
+     * the page has its own exit gesture (hold AUX2). */
+    if (diag_mode_is_active()) return;
 
     if (pressed) {
         /* Cooldown: ignore Fn for a short window after a mode switch */
@@ -1692,6 +1785,7 @@ static void synth_octave_poll_task(void *pvParameters)
             led_refresh();  /* mode-specific LED handled inside */
         }
         fn_key_poll();
+        diag_tick();
 
         /* ── Deferred sequencer UI refresh (avoids LVGL calls from RX task) ── */
         sequencer_process_deferred();
@@ -1702,13 +1796,15 @@ static void synth_octave_poll_task(void *pvParameters)
             freeplay_cycle_tick();
         }
 
-        /* ── Settings mode: periodic motor re-send ── */
+        /* ── Settings mode: periodic motor re-send.
+         * The factory diag page keeps its own motor layout while open. ── */
         static uint32_t s_last_mode_send_ms = 0;
         uint32_t now_ms = esp_timer_get_time() / 1000;
         if (s_current_mode == SYNTH_MODE_SETTINGS &&
             !settings_is_calibrating() &&
             !sfx_mode_is_active() &&
             !mode_nav_is_active() &&
+            !diag_mode_is_active() &&
             (now_ms - s_last_mode_send_ms) >= 500) {
             s_last_mode_send_ms = now_ms;
             motor_comm_set_mode(0, MOTOR_MODE_DETENT);
@@ -1951,7 +2047,8 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_MUSIC_PLAYER ? "Music Player" :
              page == PAGE_BEAT_SAMPLER ? "Beat & Sampler" :
              page == PAGE_TRIM ? "Waveform Trim" :
-             page == PAGE_MIC ? "USB Mic" : "?");
+             page == PAGE_MIC ? "USB Mic" :
+             page == PAGE_DIAGNOSE ? "Factory Diag" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;

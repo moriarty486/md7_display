@@ -3,6 +3,7 @@
  * Extracted from synthesizer_app.c
  */
 #include "mode_settings.h"
+#include "mode_diag.h"
 #include "state/synth_state.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
@@ -22,7 +23,7 @@ static bool s_settings_editing = false;
 bool   s_calibration_active = false;
 
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "Bluetooth", "USB-Audio", "LED Bright", "Calibration"
+    "Bluetooth", "USB-Audio", "LED Bright", "Calibration", "Diagnostics"
 };
 
 /* ── UI objects (set by settings_page_create) ────── */
@@ -143,6 +144,12 @@ void settings_handle_c_high(void)
 
 void settings_handle_c_sharp(void)
 {
+    /* Diagnostics row: C# opens the factory self-test page. */
+    if (s_settings_cursor == 4 && !s_calibration_active) {
+        diag_mode_enter();
+        return;
+    }
+
     if (s_settings_cursor != 1 || s_calibration_active) return;
 
     s_synth_state.usb_audio_enabled = !s_synth_state.usb_audio_enabled;
@@ -175,6 +182,7 @@ void settings_refresh_ui(void)
         case 1: val_str = s_synth_state.usb_audio_enabled ? "ON" : "OFF"; break;
         case 2: snprintf(val_buf, sizeof(val_buf), "%d%%", s_setting_brightness); val_str = val_buf; break;
         case 3: val_str = s_calibration_active ? "set zero" : "C-high"; break;
+        case 4: val_str = "C# enter"; break;
         }
         lv_label_set_text(s_settings_vals[i], val_str);
 
@@ -202,7 +210,9 @@ void settings_refresh_ui(void)
                           ? "rotate disks · Fn save"
                                   : (s_settings_cursor == 1
                                       ? "C# toggle · Board C reboots"
-                                      : "M0 select · M1 adjust"));
+                                      : (s_settings_cursor == 4
+                                          ? "C# opens factory diag"
+                                          : "M0 select · M1 adjust")));
         lv_obj_set_style_text_color(s_settings_status,
                                     lv_color_hex(s_calibration_active ? C_AMBER : C_TEXT_IDLE), 0);
     }
@@ -213,6 +223,12 @@ void settings_refresh_ui(void)
 
 void settings_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
+    /* The factory diagnostics overlay owns both motors while it is open. */
+    if (diag_mode_is_active()) {
+        diag_update_notches(m0_notch, m1_notch);
+        return;
+    }
+
     if (s_calibration_active) return;
 
     if (m0_notch != s_last_m0_detent) {

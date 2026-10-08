@@ -53,6 +53,20 @@ static uint8_t s_m1_notch = 0;
 static bool    s_notches_updated = false;
 static uint32_t s_status_generation = 0;
 
+/* ── Factory diagnostic reply (CMD_DIAG_MOTOR) ────── */
+static bool    s_diag_updated = false;
+static uint8_t s_diag_motor = 0;
+static uint8_t s_diag_field_status = 0;
+static bool    s_diag_healthy = false;
+static float   s_diag_angle_deg = 0.0f;
+static float   s_diag_velocity_deg_s = 0.0f;
+
+/* ── Factory drive-response reply (CMD_DIAG_MOTOR_DRIVE) ── */
+static uint8_t  s_elec_motor = 0;
+static uint8_t  s_elec_ok = 0;
+static uint16_t s_elec_resp[3] = { 0, 0, 0 };
+static bool     s_elec_updated = false;
+
 /* ── Forward ─────────────────────────────────────── */
 void motor_comm_test_ack(uint16_t seq);
 
@@ -224,6 +238,34 @@ static void motor_comm_rx_task(void *pvParameters)
                 } else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
                     motor_comm_test_ack(seq);
+                } else if (cmd == CMD_DIAG_MOTOR && data_idx >= 8) {
+                    uint8_t motor = buf[1];
+                    uint8_t field_status = buf[2];
+                    bool healthy = (buf[3] != 0);
+                    uint16_t angle = ((uint16_t)buf[4] << 8) | buf[5];
+                    int16_t velocity = (int16_t)(((uint16_t)buf[6] << 8) | buf[7]);
+                    taskENTER_CRITICAL(&s_state_mux);
+                    s_diag_motor = motor;
+                    s_diag_field_status = field_status;
+                    s_diag_healthy = healthy;
+                    s_diag_angle_deg = (float)angle / 100.0f;
+                    s_diag_velocity_deg_s = (float)velocity / 100.0f;
+                    s_diag_updated = true;
+                    taskEXIT_CRITICAL(&s_state_mux);
+                } else if (cmd == CMD_DIAG_MOTOR_DRIVE && data_idx >= 8) {
+                    uint8_t motor = buf[1];
+                    uint8_t ok = buf[2];
+                    uint16_t r1 = ((uint16_t)buf[3] << 8) | buf[4];
+                    uint16_t r2 = ((uint16_t)buf[5] << 8) | buf[6];
+                    uint16_t r3 = ((uint16_t)buf[7] << 8) | buf[8];
+                    taskENTER_CRITICAL(&s_state_mux);
+                    s_elec_motor = motor;
+                    s_elec_ok = ok;
+                    s_elec_resp[0] = r1;
+                    s_elec_resp[1] = r2;
+                    s_elec_resp[2] = r3;
+                    s_elec_updated = true;
+                    taskEXIT_CRITICAL(&s_state_mux);
                 }
             }
             state = RXS_SYNC;
@@ -540,6 +582,61 @@ bool motor_comm_poll_notches(uint8_t *m0_notch, uint8_t *m1_notch)
         s_notches_updated = false;
         if (m0_notch) *m0_notch = s_m0_notch;
         if (m1_notch) *m1_notch = s_m1_notch;
+        updated = true;
+    }
+    taskEXIT_CRITICAL(&s_state_mux);
+    return updated;
+}
+
+/* ═══════════════════════════════════════════════
+ *  Factory diagnostic readback (Board B)
+ * ═══════════════════════════════════════════════ */
+
+esp_err_t motor_comm_diag_motor(uint8_t motor_idx)
+{
+    uint8_t data[1] = { motor_idx };
+    return motor_comm_send_frame(CMD_DIAG_MOTOR, data, sizeof(data));
+}
+
+bool motor_comm_poll_diag_motor(uint8_t *motor_idx, uint8_t *field_status,
+                                bool *healthy, float *angle_deg,
+                                float *velocity_deg_s)
+{
+    bool updated = false;
+    taskENTER_CRITICAL(&s_state_mux);
+    if (s_diag_updated) {
+        s_diag_updated = false;
+        if (motor_idx) *motor_idx = s_diag_motor;
+        if (field_status) *field_status = s_diag_field_status;
+        if (healthy) *healthy = s_diag_healthy;
+        if (angle_deg) *angle_deg = s_diag_angle_deg;
+        if (velocity_deg_s) *velocity_deg_s = s_diag_velocity_deg_s;
+        updated = true;
+    }
+    taskEXIT_CRITICAL(&s_state_mux);
+    return updated;
+}
+
+esp_err_t motor_comm_diag_motor_drive(uint8_t motor_idx)
+{
+    uint8_t data[1] = { motor_idx };
+    return motor_comm_send_frame(CMD_DIAG_MOTOR_DRIVE, data, sizeof(data));
+}
+
+bool motor_comm_poll_diag_motor_drive(uint8_t *motor_idx, uint8_t *ok_bits,
+                                      uint16_t *resp_mrad)
+{
+    bool updated = false;
+    taskENTER_CRITICAL(&s_state_mux);
+    if (s_elec_updated) {
+        s_elec_updated = false;
+        if (motor_idx) *motor_idx = s_elec_motor;
+        if (ok_bits) *ok_bits = s_elec_ok;
+        if (resp_mrad) {
+            resp_mrad[0] = s_elec_resp[0];
+            resp_mrad[1] = s_elec_resp[1];
+            resp_mrad[2] = s_elec_resp[2];
+        }
         updated = true;
     }
     taskEXIT_CRITICAL(&s_state_mux);

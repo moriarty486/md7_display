@@ -31,6 +31,7 @@ typedef enum {
     PAGE_SD_BROWSER,   /* single-list SD file browser (Beat & Sampler) */
     PAGE_TRIM,         /* waveform trim editor (Beat & Sampler) */
     PAGE_MIC,          /* USB mic recorder (Beat & Sampler) */
+    PAGE_DIAGNOSE,     /* factory self-test (Settings → Diagnostics) */
     PAGE_MODE_NAV,     /* Fn mode-navigation overlay */
     PAGE_COUNT
 } synthesizer_page_t;
@@ -57,6 +58,10 @@ void synthesizer_app_show_page(synthesizer_page_t page);
  *  restore) — used after an overlay took M0 over (SFX browser / Beat &
  *  Sampler slot views). */
 void synthesizer_app_restore_mode_motors(void);
+
+/** Inject a synthetic key event through the normal keyboard handler path
+ *  (host harness / remote testing — see "diag"/"dfake" console commands). */
+void synthesizer_app_simulate_key(uint8_t note, uint8_t velocity, bool on);
 
 /** Switch to a new operating mode (triggers UI + LED + motor changes). */
 void synthesizer_app_set_mode(synth_mode_t mode);

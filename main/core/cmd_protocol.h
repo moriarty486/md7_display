@@ -34,6 +34,12 @@
 #define CMD_SET_MOTOR_VELOCITY  0x1E  /* + motor(1) + signed centideg/s hi,lo */
 #define CMD_DJ_SPIN            0x1F  /* A→B: + motor(1) + on(1) — Board B owns the
                                       * 33 1/3 RPM deck platter spin */
+#define CMD_DIAG_MOTOR         0x20  /* A→B: + motor(1) — factory self-test →
+                                      * B→A: motor(1)+field_status(1)+healthy(1)
+                                      * +angle_cdeg(2)+velocity_cdeg_s(2) */
+#define CMD_DIAG_MOTOR_DRIVE   0x21  /* A→B: + motor(1) — per-phase winding/drive
+                                      * response → B→A: motor(1)+ok_bits(1)+
+                                      * resp1(2)+resp2(2)+resp3(2) mrad/s */
 #define CMD_PING               0xFF  /* heartbeat ping → Board B replies with CMD_PONG */
 #define CMD_PONG               0xFE  /* heartbeat pong → Board B → Board A reply */
 
@@ -142,6 +148,16 @@
 #define CMD_SEQ_TRK_NOTE        0x82 /* Board A→C: + track(1) + on(1) + note(1) + vel(1) */
 #define CMD_SEQ_TRK_PARAM       0x83 /* Board A→C: + track(1) + param(1) + value(1)
                                       *   param: SEQ_TRK_PARAM_* */
+/* ── Factory diagnostics (Settings → Diagnostics) ── */
+#define CMD_DIAG_CODEC          0x84 /* Board A→C: no payload — codec register readback
+                                      *   Board C→A: + ok(1) + 4×{reg(1),val(1)} */
+#define CMD_DIAG_TONE           0x85 /* Board A→C: + freq_lo(1)+freq_hi(1)+dur_10ms(1) —
+                                      *   speaker test tone on the local DAC
+                                      *   Board C→A: + ok(1)+peak_hi(1)+peak_lo(1)+usb(1) */
+#define CMD_DIAG_SD             0x86 /* Board A→C: + size_kb(1, 4 KB units, 0=default) —
+                                      *   SD read/write speed test with read-back verify
+                                      *   Board C→A: + mounted(1)+ok(1)+wr_kbps(2)+
+                                      *   rd_kbps(2)+size_kb(2)+verified(1)+free_mb(2) */
 /* ── Beat & Sampler · slot info / waveform / trim ── */
 #define CMD_SLOT_INFO          0x64  /* Board A→C: + slot_lo(1) + slot_hi(1) — query a slot's WAV info */
 #define CMD_SLOT_INFO_RESP     0x65  /* Board C→A: + slot(2)+ok(1)+rate_hz(4)+ch(1)+frames(4)+dur_ms(4)+trim_start(4)+trim_end(4) = 24B */

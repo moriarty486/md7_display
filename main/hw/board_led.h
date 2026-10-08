@@ -38,6 +38,26 @@ uint8_t led_strip_get_brightness(void);
 /** Turn all LEDs off immediately (thread-safe). */
 void led_strip_all_off(void);
 
+/* ── Factory test patterns (Settings → Diagnostics) ──
+ * While a pattern is active, led_refresh() keeps re-rendering it at its
+ * normal scan rate, so the mode UI cannot overwrite the test.  Patterns
+ * run at full brightness (independent of the persisted brightness). */
+typedef enum {
+    LED_TEST_RED = 0,
+    LED_TEST_GREEN,
+    LED_TEST_BLUE,
+    LED_TEST_WHITE,
+    LED_TEST_CHASE,        /* one lit LED walks the strip */
+    LED_TEST_OFF,
+    LED_TEST_PATTERN_COUNT
+} led_test_pattern_t;
+
+/** Select and immediately render a factory test pattern. */
+void led_strip_test_pattern(uint8_t pattern);
+
+/** End the test — normal led_refresh() output resumes on the next scan. */
+void led_strip_test_pattern_off(void);
+
 /** Log the last colours pushed to each LED (bench check; the strip itself
  *  cannot be read back). */
 void board_led_debug_dump(void);

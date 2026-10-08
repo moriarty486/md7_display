@@ -88,6 +88,7 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). A
 | `CMD_SET_MOTOR_TORQUE` | 0x13 | motor(1) + torque_signed(1) [-100..+100] |
 | `CMD_SET_MOTOR_DETENTS` | 0x14 | motor(1) + detents(1) |
 | `CMD_READ_BOTH_ANGLES` | 0x15 | → m0_hi + m0_lo + m1_hi + m1_lo |
+| `CMD_DIAG_MOTOR` | 0x20 | motor(1) → motor(1) + field_status(1) + healthy(1) + angle_cdeg(2) + velocity_cdeg_s(2) — factory encoder/motion self-test |
 | `CMD_PING` | 0xFF | Heartbeat → Board B replies `CMD_PONG` |
 | `CMD_PONG` | 0xFE | Board B → A: heartbeat reply |
 
@@ -107,6 +108,11 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). A
 | `CMD_ALL_NOTES_OFF` | 0x3A | panic |
 | `CMD_SET_SOUND_FX` | 0x3C | sound_fx_id(1) — select sound effect engine |
 | `CMD_KEYPRESS_BITS` | 0x3D | bitmask_lo(1) + bitmask_hi(1) — 12-key fire-and-forget bitmask |
+| `CMD_DIAG_CODEC` | 0x84 | no payload → ok(1) + 4×{reg(1),val(1)} — ES8388 register readback for the factory diag page |
+| `CMD_DIAG_TONE` | 0x85 | freq_lo(1) + freq_hi(1) + dur_10ms(1) — speaker test tone on the local DAC; → ok(1) + peak_hi(1) + peak_lo(1) + usb(1) |
+| `CMD_DIAG_SD` | 0x86 | size_kb(1, 4 KB units, 0 = 256 KB) — SD speed test (write + verified read-back + delete); → mounted(1) + ok(1) + wr_kbps(2) + rd_kbps(2) + size_kb(2) + verified(1) + free_mb(2) |
+| `CMD_DIAG_MOTOR` | 0x20 (Board B) | motor(1) — encoder health readback; → motor(1) + field_status(1) + healthy(1) + angle_cdeg(2) + velocity_cdeg_s(2) |
+| `CMD_DIAG_MOTOR_DRIVE` | 0x21 (Board B) | motor(1) — per-phase drive response (parks both FOC loops, ~1.2 s); → motor(1) + ok_bits(1) + resp1(2) + resp2(2) + resp3(2) mrad displacement |
 | `CMD_PING` → `CMD_PONG` | 0xFF / 0xFE | Heartbeat (PONG carries CPU load + underrun flag) |
 | `CMD_ACK_KEYPRESS` | 0xFD | Board C → A: legacy per-note ACK (deprecated; bitmask is fire-and-forget) |
 
@@ -266,7 +272,8 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). A
 - **2× BLDC motors** with AS5600 magnetic encoders
 - **Motor 0 encoder** — read locally via dedicated I²C
 - **Motor 1 encoder** — read locally via dedicated I²C
-- **INA181 current sense** amplifiers on ADC channels
+- *(no current-sense amplifiers fitted — the INA181 footprints on the motor
+  phases are unpopulated, so no firmware feature may read motor current)*
 
 ### Inter-Board Communication
 | Direction | Link | Board A Pin | Board B Pin |
@@ -418,7 +425,110 @@ Board C initializes autonomously — no start command from Board A required.
 
 ---
 
-## 8. Implementation Progress
+## 8. Factory Diagnostics (Settings → Diagnostics)
+
+Board A's Settings menu has a fifth row, **Diagnostics** (C# opens it). It hosts a
+factory self-test page (`main/modes/mode_diag.c`) that checks every subsystem
+in one pass:
+
+| # | Step | What is checked | How |
+|---|------|-----------------|-----|
+| 1 | Keys+Buttons | all 12 piano keys **and** Fn, C-High, AUX1–AUX3 | one combined page with all 17 input boxes — AUX1–3 on the upper row, the piano keys with C-High and Fn following B below; press each (Fn also cycles to the next check) |
+| 2 | Screen | dead pixels, tint, backlight | full-screen R/G/B/W/K field, all text hidden; keys **C/D/E/F/G** pick red/green/blue/white/black and light the WS2812 strip in the same colour (C-High also cycles) |
+| 3 | WS2812 | all 18 LEDs, colour order | R/G/B/W/chase/off patterns (M1 cycles) |
+| 4 | USB | USB-CDC console + Board C USB-audio host | `usb_serial_jtag_is_connected()` + PONG status |
+| 5 | ES8388 | codec present + configured | Board C `CMD_DIAG_CODEC` readback (0x00/0x01/0x04/0x2E); the page shows PASS/FAIL, the register values and marks any that break the runtime invariants (00=35, 01=40, 04=3C). C-High re-runs it: the panel shows *Loading…* and then the fresh values |
+| 6 | Speaker | amp + speaker produce sound | Board C `CMD_DIAG_TONE` (880 Hz, 1.2 s) plays **LEFT alone, then RIGHT alone** (the other DAC channel is muted per phase) and reports the rendered peak per channel; C-High re-plays the pair |
+| 7 | Motors | MT6701 magnet health + motion | Board B `CMD_DIAG_MOTOR` readback, then a 1.5 s spin test that must move both encoders |
+| 8 | Motor Drive | per-phase winding/drive response | Board B `CMD_DIAG_MOTOR_DRIVE`: both FOC loops are parked; for three stator orientations 120° (electrical) apart the rotor is aligned (d-axis, until it holds still), then given the same 1.8 V q-axis step for 150 ms and the resulting angular displacement compared |
+| 9 | SD Card | card presence + read/write throughput | Board C `CMD_DIAG_SD`: writes a 256 KB pattern file, reads it back verifying the content, reports both throughputs and deletes the file; up to three measured write passes run (best wins) so a cold/nearly-full card reports its real speed; mount is retried on demand so a card can be inserted after boot |
+
+**Motor drive note:** the INA181 current-sense amplifiers are not fitted, so
+phase resistance/inductance cannot be measured and there is no current
+feedback of any kind. Step 9 therefore checks the drive path instead: a healthy three-phase drive gives three matching responses
+(observed: M0 6.94/7.16/7.07 rad, M1 6.92/6.92/6.97 rad); a dead phase, open
+winding or stuck half-bridge makes one of the three stand out, which fails the
+step (`ok=0x7` requires all three above the 80 mrad floor and within 1.6×).
+The metric is a real torque proxy: halving the step voltage to 0.9 V roughly
+halves every response (measured 3.36/3.49/3.44 rad).
+
+**SD note:** the card is mounted at boot; if that fails the diagnostic retries
+the mount, so an operator can insert a card and re-run the step. Without a card
+the step reports *no SD card mounted*. A nearly-full card's first write after
+a mount pays one-off FAT allocation costs (~146 KB/s) versus ~310 KB/s warm,
+so up to three measured passes run and the best is reported; the step passes on
+a verified read-back with ≥ 200 KB/s write and read.
+
+**Controls:** **Fn cycles the checks** — every fresh press moves to the next
+step (wrapping). **C-High runs/re-runs the current check**: next full-screen
+colour, next WS2812 pattern, spin test; on the ES8388/speaker/drive/SD checks
+it re-runs them (the ES8388 panel shows *Loading…* until the new readback
+lands).  On the screen check the **piano keys C/D/E/F/G** select
+red/green/blue/white/black on the LCD **and** on the WS2812 strip together. **The M0/M1 knobs are test targets only** — their notches are
+ignored while the page is open. **Hold AUX2 ≈1.5 s to leave.** While the page
+is open, keys and buttons feed only the self-test (no notes, no mode actions,
+Fn cannot open mode-nav), the settings motor table is replaced by the 9-step
+layout, and leaving settings for another mode aborts the page safely.
+The screen-colour check (step 2) hides **all** text so the operator sees a
+plain colour field for dead-pixel/tint inspection.
+
+**Invasion handling:** the spin test (step 7) and the drive test (step 8)
+rotate both knobs by design; after each, both knobs are driven back to their
+pre-test positions. Since the knobs no longer drive the page, their (self-
+inflicted) notch traffic can never move the current check.
+
+### Host harness (no buttons required)
+
+A bare board whose keys/buttons are not reachable can be driven from the host
+over the USB console (`/dev/secondary` — the same channel as `cap`; commands
+are handled by `screen_capture_cmd_task` in `synthesizer_app.c`):
+
+| Console line | Action |
+|--------------|--------|
+| `diag` | switch to Settings and open the Diagnostics page |
+| `dfake` | run the simulated first self-test — all 12 keys are injected through the real key handler (`synthesizer_app_simulate_key` → `kb_note_handler` → `diag_handle_key`) — then record the result |
+| `dauto` | auto-run **every** step (~20 s): injected keys + buttons, screen-colour and WS2812 pattern sequences, USB/inter-board links, ES8388 readback, speaker tone, encoder health + motor spin, motor R/L measurement and the SD speed test; records one result per step plus a summary |
+| `dgoN` | park the page on step N (0–8) and run that step — used to inspect or screen-capture a single panel (`diag_harness.py` socket command `{"cmd":"goto","step":N}`) |
+| `dch` | simulate one C-High press (run/re-run the current check) — host-side equivalent of the C-High key |
+| `dkeyN` | simulate piano key N (0–9 → C..A) — e.g. `dkey4` presses E; on the screen check the keys pick colours |
+| `dfn` | simulate one Fn press (cycles to the next check) — host-side equivalent of the Fn key |
+| `dres` | re-print the last recorded results |
+
+Results are stored in RAM and logged machine-readably:
+
+```
+I (22607) DIAG: DIAG_RESULT seq=1 test=keys    seen=17/17 injected=1 pass=1
+I (23100) DIAG: DIAG_RESULT seq=1 test=screen  colours=5 manual=1 pass=1
+I (23600) DIAG: DIAG_RESULT seq=1 test=rgb     patterns=6 manual=1 pass=1
+I (24000) DIAG: DIAG_RESULT seq=1 test=usb     cdc=1 link_c=1 link_b=1 usb=0 err=0x0000 pass=1
+I (24500) DIAG: DIAG_RESULT seq=1 test=es8388  ok=1 timeout=0 regs=00:35,01:40,04:3C,2E:21 pass=1
+I (26000) DIAG: DIAG_RESULT seq=1 test=speaker peak=10061 usb=0 timeout=0 pass=1
+I (29500) DIAG: DIAG_RESULT seq=1 test=motors  enc0=1 enc1=1 d0=112.7 d1=119.3 spin=1 pass=1
+I (31000) DIAG: DIAG_RESULT seq=1 test=motor_drive m0_ok=0x7 m0_a=6939 m0_b=7159 m0_c=7073 ... pass=1
+I (32500) DIAG: DIAG_RESULT seq=1 test=sd mounted=1 ok=0x3 wr_kbps=313 rd_kbps=927 size_kb=256 verified=1 free_mb=4 pass=1
+I (32510) DIAG: DIAG_SUMMARY seq=1 total=9 pass=7 fail=0 manual=2
+```
+
+`manual=1` marks a step whose final verification is visual (screen/RGB);
+`pass=1` there means the pattern sequence ran to completion. The speaker
+step plays the tone on a dedicated sine synth (`AMY_DIAG_TONE_SYNTH` 30,
+configured per request) so no loaded patch can mute it, and measures the
+rendered DAC peak with a dedicated accumulator
+(`amy_bridge_diag_peak_fetch`), so a concurrently running VU meter cannot
+consume it — pass requires peak > 200; the motors step retries each
+encoder reply and passes on healthy magnets plus > 20° of spin movement.
+The motor-drive step passes when all three phase orientations produce a
+displacement above 80 mrad and within 1.6× of each other; the SD step passes on
+a successful verified read-back with ≥ 200 KB/s in both directions.
+
+Host tool: `scripts/diag_harness.py` — one-shot commands (`open`,
+`fake-keys`, `auto`, `status`) or a JSON socket server (`serve --listen
+127.0.0.1:8765`) that keeps the serial port open; every reply is appended
+to `build/diag_harness_results.jsonl`.
+
+---
+
+## 9. Implementation Progress
 
 ### ✅ Completed (Phase 1 — Infrastructure)
 **Board A:**
@@ -445,6 +555,23 @@ Board C initializes autonomously — no start command from Board A required.
 - [x] UART framing protocol: SYNC(0xAA) | LEN | CMD | DATA | CHECKSUM
 - [x] `i2c_connection_monitor.c` — UART ping-based health monitoring (Board B via UART1, Board C via UART2, 1s interval, 2s timeout)
 - [x] Board C status caching: CPU load + underrun flag from PONG responses
+
+**Board A (Factory Diagnostics):**
+- [x] `modes/mode_diag.c` — 8-step factory self-test page (Settings → Diagnostics)
+- [x] Key + button registration test with live indicators
+- [x] Full-screen LCD colour patterns (R/G/B/W/K)
+- [x] WS2812 test patterns (R/G/B/W/chase/off, full brightness)
+- [x] USB state panel — Board A CDC console (`usb_serial_jtag_is_connected`), Board B/C link health
+- [x] ES8388 register readback via `CMD_DIAG_CODEC` (Board C)
+- [x] Speaker test tone via `CMD_DIAG_TONE` (Board C, forced local DAC path)
+- [x] ES8388 verdict + register values rendered on the diag page
+- [x] Per-phase motor drive response via `CMD_DIAG_MOTOR_DRIVE` (Board B)
+      — replaces the R/L measurement: the INA181 current-sense amplifiers
+      are not fitted, and nothing in the firmware reads motor current
+- [x] SD card read/write speed test via `CMD_DIAG_SD` (Board C, verifying
+      read-back; needs a card — the bench unit currently reports none)
+- [x] MT6701 encoder health + motor spin test via `CMD_DIAG_MOTOR` (Board B)
+- [x] Host harness: `diag` / `dfake` / `dres` console commands + `scripts/diag_harness.py` (CLI + JSON socket, results recorded)
 
 ### 🔲 In Progress / Planned
 
