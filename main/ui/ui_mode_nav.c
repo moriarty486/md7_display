@@ -69,7 +69,7 @@ void mode_nav_page_create(lv_obj_t *parent)
     lv_obj_set_pos(title, 1, -3);  /* same as Drum Looper / mode title */
 
     lv_obj_t *hint = lv_label_create(parent);
-    lv_label_set_text(hint, "M0 mode · M1 volume");
+    lv_label_set_text(hint, "M0 mode • M1 volume");
     lv_obj_set_style_text_color(hint, lv_color_hex(C_TEXT_IDLE), 0);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
     lv_obj_set_pos(hint, 110, -3);
@@ -187,9 +187,9 @@ void mode_nav_update_volume_none(void)
     if (!s_page || !s_vol_kind || !s_vol_val) return;
     if (!lvgl_port_lock(0)) return;
 
-    lv_label_set_text(s_vol_kind, "—");
+    lv_label_set_text(s_vol_kind, "-");
     lv_obj_set_style_text_color(s_vol_kind, lv_color_hex(C_TEXT_IDLE), 0);
-    lv_label_set_text(s_vol_val, "—");
+    lv_label_set_text(s_vol_val, "-");
 
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();

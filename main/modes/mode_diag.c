@@ -117,6 +117,8 @@ static volatile uint8_t  s_tone_attempts = 0;
 
 /* Motors — the spin result is polled cross-task by the host harness. */
 static bool  s_motor_recv[2];
+static uint32_t s_motor_retry_ms = 0;
+static uint8_t  s_motor_tries = 0;
 static uint8_t s_motor_status[2];
 static bool  s_motor_healthy[2];
 static float s_live_angle[2];
@@ -410,7 +412,7 @@ static void diag_spin_finish(void)
     s_spin_running = false;
     s_spin_done = true;
     s_ui_dirty = true;
-    ESP_LOGI(TAG, "Spin test done: M0 Δ%.1f° M1 Δ%.1f°",
+    ESP_LOGI(TAG, "Spin test done: M0 %.1f deg M1 %.1f deg",
              (double)s_spin_delta[0], (double)s_spin_delta[1]);
 }
 
@@ -453,6 +455,8 @@ static void diag_step_enter(diag_step_t step)
         s_spin_done = false;
         s_spin_delta[0] = s_spin_delta[1] = 0.0f;
         s_motor_recv[0] = s_motor_recv[1] = false;
+        s_motor_tries = 1;
+        s_motor_retry_ms = now;
         motor_comm_diag_motor(0);
         motor_comm_diag_motor(1);
         break;
@@ -725,16 +729,16 @@ static const char *diag_elec_verdict(int i)
 {
     if (!s_elec_recv[i]) return "NO REPLY";
     if (s_elec_ok[i] != 0x07) {
-        return "FAIL — a phase produced no drive response";
+        return "FAIL - a phase produced no drive response";
     }
     uint16_t lo = s_elec_resp[i][0], hi = s_elec_resp[i][0];
     for (int k = 1; k < 3; k++) {
         if (s_elec_resp[i][k] < lo) lo = s_elec_resp[i][k];
         if (s_elec_resp[i][k] > hi) hi = s_elec_resp[i][k];
     }
-    if (lo < DIAG_DRIVE_MIN_MRAD) return "FAIL — response below floor";
+    if (lo < DIAG_DRIVE_MIN_MRAD) return "FAIL - response below floor";
     if ((hi * 10) > (lo * DIAG_DRIVE_MAX_RATIO)) {
-        return "FAIL — phases uneven (open winding / stuck bridge?)";
+        return "FAIL - phases uneven (open winding / stuck bridge?)";
     }
     return "PASS";
 }
@@ -838,30 +842,30 @@ static void diag_ui_refresh(void)
     uint32_t hint_col = C_IDLE;
     switch (s_step) {
     case DIAG_STEP_KEYS:
-        hint = "Press every key/button · Fn = next · hold AUX2 exit"; break;
+        hint = "Press every key/button • Fn = next • hold AUX2 exit"; break;
     case DIAG_STEP_SCREEN:
         hint = "Keys C/D/E/F/G = red/green/blue/white/black"; break;
     case DIAG_STEP_RGB:
-        hint = "C-High next pattern · Fn = next check"; break;
+        hint = "C-High next pattern • Fn = next check"; break;
     case DIAG_STEP_USB:
         hint = "Fn = next check"; break;
     case DIAG_STEP_CODEC:
-        hint = "C-High re-run · Fn = next check"; break;
+        hint = "C-High re-run • Fn = next check"; break;
     case DIAG_STEP_TONE:
-        hint = "C-High re-run · plays LEFT then RIGHT"; break;
+        hint = "C-High re-run • plays LEFT then RIGHT"; break;
     case DIAG_STEP_MOTOR:
         hint = s_spin_running ? "Spinning both motors..."
-                              : "C-High spin test · Fn = next check";
+                              : "C-High spin test • Fn = next check";
         hint_col = s_spin_running ? C_AMBER : C_IDLE;
         break;
     case DIAG_STEP_MOTOR_DRIVE:
         hint = s_elec_pending ? "Driving each phase in turn (motors parked)..."
-                              : "C-High re-run · Fn = next check";
+                              : "C-High re-run • Fn = next check";
         hint_col = s_elec_pending ? C_AMBER : C_IDLE;
         break;
     case DIAG_STEP_SD:
         hint = s_sd_pending ? "Writing / reading / deleting test file..."
-                            : "C-High re-run · Fn = next check";
+                            : "C-High re-run • Fn = next check";
         hint_col = s_sd_pending ? C_AMBER : C_IDLE;
         break;
     default: break;
@@ -880,7 +884,7 @@ static void diag_ui_refresh(void)
             set_box_state(s_btn_box[i], s_btn_seen[i], s_btn_down[i]);
             if (s_btn_seen[i]) bseen++;
         }
-        snprintf(buf, sizeof(buf), "Keys %d/%d · Buttons %d/%d",
+        snprintf(buf, sizeof(buf), "Keys %d/%d • Buttons %d/%d",
                  kseen, DIAG_KEY_COUNT, bseen, DIAG_BTN_COUNT);
         lv_label_set_text(s_keys_status, buf);
         lv_obj_set_style_text_color(s_keys_status,
@@ -889,7 +893,7 @@ static void diag_ui_refresh(void)
         break;
     }
     case DIAG_STEP_SCREEN:
-        snprintf(buf, sizeof(buf), "%d/%d · %s (%d/5)", (int)s_step + 1,
+        snprintf(buf, sizeof(buf), "%d/%d • %s (%d/5)", (int)s_step + 1,
                  (int)DIAG_STEP_COUNT, s_colour_names[s_colour_idx],
                  (int)s_colour_idx + 1);
         lv_label_set_text(s_step_label, buf);
@@ -931,7 +935,7 @@ static void diag_ui_refresh(void)
                      "Loading...\nReading ES8388 registers (Board C)");
         } else if (s_codec_timeout) {
             snprintf(buf, sizeof(buf),
-                     "ES8388 FAIL — no response\nCheck Board C link/audio power (AVDD_EN).");
+                     "ES8388 FAIL - no response\nCheck Board C link/audio power (AVDD_EN).");
         } else if (s_codec_ok && s_codec_count >= 2) {
             bool pass = diag_codec_configured();
             int off = append_fmt(buf, sizeof(buf), 0, "ES8388 %s   ",
@@ -950,7 +954,7 @@ static void diag_ui_refresh(void)
             }
         } else {
             snprintf(buf, sizeof(buf),
-                     "ES8388 FAIL — I2C read failed\nCheck codec power and I2C bus (Board C).");
+                     "ES8388 FAIL - I2C read failed\nCheck codec power and I2C bus (Board C).");
         }
         lv_label_set_text(s_codec_label, buf);
         lv_obj_set_style_text_color(s_codec_label,
@@ -969,8 +973,8 @@ static void diag_ui_refresh(void)
         } else {
             snprintf(buf, sizeof(buf),
                      "Heard LEFT then RIGHT?  %s\n"
-                     "left peak %u · right peak %u (%u attempt%s)",
-                     s_tone_ok ? "yes → PASS" : "CHECK AMP/SPEAKER",
+                     "left peak %u • right peak %u (%u attempt%s)",
+                     s_tone_ok ? "yes, PASS" : "CHECK AMP/SPEAKER",
                      (unsigned)s_tone_peak_l, (unsigned)s_tone_peak_r,
                      (unsigned)s_tone_attempts,
                      s_tone_attempts == 1 ? "" : "s");
@@ -996,17 +1000,17 @@ static void diag_ui_refresh(void)
                          (double)s_live_angle[0], (double)s_live_angle[1]);
         if (s_spin_running) {
             append_fmt(buf, sizeof(buf), off,
-                       "\nSpinning 1.5 s — watch the knobs move...");
+                       "\nSpinning 1.5 s - watch the knobs move...");
         } else if (s_spin_done) {
             append_fmt(buf, sizeof(buf), off,
-                       "\nSpin: M0 %s (Δ%.1f°)  M1 %s (Δ%.1f°)",
+                       "\nSpin: M0 %s (%.1f°)  M1 %s (%.1f°)",
                        s_spin_delta[0] > DIAG_SPIN_MIN_DEG ? "OK" : "FAIL",
                        (double)s_spin_delta[0],
                        s_spin_delta[1] > DIAG_SPIN_MIN_DEG ? "OK" : "FAIL",
                        (double)s_spin_delta[1]);
         } else {
             append_fmt(buf, sizeof(buf), off,
-                       "\nPress M1 to spin both motors.");
+                       "\nPress C-High to spin both motors.");
         }
         lv_label_set_text(s_motor_label, buf);
         bool motors_ok = s_motor_recv[0] && s_motor_recv[1] &&
@@ -1023,7 +1027,7 @@ static void diag_ui_refresh(void)
                      "Both FOC loops are parked (~1.2 s per motor).");
         } else if (s_elec_timeout && !s_elec_recv[0] && !s_elec_recv[1]) {
             snprintf(buf, sizeof(buf),
-                     "FAIL — no reply from Board B\nCheck the inter-board UART link.");
+                     "FAIL - no reply from Board B\nCheck the inter-board UART link.");
         } else {
             int off = 0;
             for (int i = 0; i < 2; i++) {
@@ -1053,13 +1057,13 @@ static void diag_ui_refresh(void)
                      DIAG_SD_SIZE_KB);
         } else if (s_sd_timeout) {
             snprintf(buf, sizeof(buf),
-                     "FAIL — no reply from Board C\nCheck the inter-board UART link.");
+                     "FAIL - no reply from Board C\nCheck the inter-board UART link.");
         } else if (!s_sd_mounted) {
             snprintf(buf, sizeof(buf),
-                     "FAIL — no SD card mounted\nInsert a card and re-run (M0).");
+                     "FAIL - no SD card mounted\nInsert a card and press C-High.");
         } else if (!(s_sd_ok & 0x03)) {
             snprintf(buf, sizeof(buf),
-                     "FAIL — SD I/O error (write %s, read %s)\nFile system or card fault.",
+                     "FAIL - SD I/O error (write %s, read %s)\nFile system or card fault.",
                      (s_sd_ok & 0x01) ? "ok" : "failed",
                      (s_sd_ok & 0x02) ? "ok" : "failed");
         } else {
@@ -1452,6 +1456,20 @@ void diag_tick(void)
 
     if (s_spin_running && (now - s_spin_start_ms) >= DIAG_SPIN_MS) {
         diag_spin_finish();
+    }
+
+    /* The encoder readback can lose a reply on the shared status UART —
+     * keep asking, like the codec step does. */
+    if (s_step == DIAG_STEP_MOTOR && !s_spin_running && !s_spin_done &&
+        !(s_motor_recv[0] && s_motor_recv[1]) &&
+        (now - s_motor_retry_ms) >= 1200 && s_motor_tries < 8) {
+        s_motor_tries++;
+        s_motor_retry_ms = now;
+        ESP_LOGI(TAG, "Motor readback retry %u (m0=%d m1=%d)",
+                 (unsigned)s_motor_tries, s_motor_recv[0] ? 1 : 0,
+                 s_motor_recv[1] ? 1 : 0);
+        if (!s_motor_recv[0]) motor_comm_diag_motor(0);
+        if (!s_motor_recv[1]) motor_comm_diag_motor(1);
     }
 
     /* Encoder diagnostic replies (Board B). */

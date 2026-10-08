@@ -72,7 +72,7 @@ void settings_page_create(lv_obj_t *parent)
 
     /* Status line — right side, same spot as nav hint */
     s_settings_status = lv_label_create(parent);
-    lv_label_set_text(s_settings_status, "M0 select · M1 adjust");
+    lv_label_set_text(s_settings_status, "M0 select • M1 adjust");
     lv_obj_set_style_text_color(s_settings_status, lv_color_hex(C_TEXT_IDLE), 0);
     lv_obj_set_style_text_font(s_settings_status, &lv_font_montserrat_14, 0);
     lv_obj_set_pos(s_settings_status, 110, -3);
@@ -207,12 +207,12 @@ void settings_refresh_ui(void)
     if (s_settings_status) {
         lv_label_set_text(s_settings_status,
                           s_calibration_active
-                          ? "rotate disks · Fn save"
+                          ? "rotate disks • Fn save"
                                   : (s_settings_cursor == 1
-                                      ? "C# toggle · Board C reboots"
+                                      ? "C# toggle • Board C reboots"
                                       : (s_settings_cursor == 4
                                           ? "C# opens factory diag"
-                                          : "M0 select · M1 adjust")));
+                                          : "M0 select • M1 adjust")));
         lv_obj_set_style_text_color(s_settings_status,
                                     lv_color_hex(s_calibration_active ? C_AMBER : C_TEXT_IDLE), 0);
     }
