@@ -36,13 +36,18 @@ static const synth_mode_t s_nav_modes[] = {
 
 /* Selection-bar tracking.  The bar follows M0's continuous angle, so it
  * moves with the disc between detents instead of hopping row by row; only
- * the wrap (last row -> first row) is eased, because the list is linear on
- * screen and a 6-row teleport looks like a glitch.  ALPHA 0.35 settles in
- * ~10 ticks (~160 ms). */
+ * the wrap (last row -> first row) is animated, because the list is linear
+ * on screen and a 6-row teleport would just look like a glitch. */
 #define NAV_GLIDE_PERIOD_MS  16
-#define NAV_GLIDE_ALPHA      0.35f
 /* Row distance that can only be a wrap (never a real drag between frames) */
 #define NAV_WRAP_JUMP        ((float)NAV_MODE_COUNT * 0.5f)
+/* Wrap ("teleport" last row <-> first row): the list is linear on screen, so
+ * the bar has to cross every row.  A fixed-duration smoothstep gives that
+ * crossing a proper ease-in/ease-out — an exponential chase lurches off the
+ * line at full speed and then crawls.  Duration grows with the distance so a
+ * one-row wrap is still snappy. */
+#define NAV_WRAP_MIN_MS      120
+#define NAV_WRAP_MS_PER_ROW  26
 /* Ignore sub-pixel wobble (0.36 px): a disc held on a detent jitters by a
  * few hundredths of a degree, which would otherwise shimmer the bar. */
 #define NAV_TRACK_DEADBAND   0.02f
@@ -65,6 +70,11 @@ static float        s_m0_deg       = 0.0f;
 static bool         s_m0_deg_valid = false;
 static float        s_glide_pos    = 0.0f;   /* bar position, in rows */
 static bool         s_reposition   = true;   /* land on the disc on 1st tick */
+static bool         s_wrapping     = false;  /* running a wrap animation */
+static float        s_wrap_from    = 0.0f;
+static float        s_wrap_to      = 0.0f;
+static uint32_t     s_wrap_start   = 0;      /* lv_tick_get() at wrap start */
+static uint32_t     s_wrap_ms      = NAV_WRAP_MIN_MS;
 static uint16_t     s_glide_log    = 0;      /* harness: samples left to log */
 
 /* Harness hook (Board A console `nv<n>`): log the next `samples` updates so
@@ -143,11 +153,33 @@ static void nav_glide_cb(lv_timer_t *timer)
         /* First tick after the overlay opened: land on the disc instead of
          * sweeping there from the previous session's position. */
         s_glide_pos  = pos;
+        s_wrapping   = false;
         s_reposition = false;
+    } else if (s_wrapping) {
+        /* Retarget every tick: if the disc keeps turning through the wrap
+         * the ride ends where the knob really is, and if it comes back the
+         * bar eases back instead of snapping out of the sweep. */
+        s_wrap_to = pos;
+        float t = (float)(uint32_t)(lv_tick_get() - s_wrap_start) /
+                  (float)s_wrap_ms;
+        if (t >= 1.0f) {
+            s_glide_pos = s_wrap_to;
+            s_wrapping  = false;
+        } else {
+            float k = t * t * (3.0f - 2.0f * t);      /* smoothstep */
+            s_glide_pos = s_wrap_from + (s_wrap_to - s_wrap_from) * k;
+        }
     } else {
         float delta = pos - s_glide_pos;
         if (delta > NAV_WRAP_JUMP || delta < -NAV_WRAP_JUMP) {
-            s_glide_pos += delta * NAV_GLIDE_ALPHA;   /* wrap: ease across */
+            /* Last row <-> first row: animate instead of teleporting. */
+            s_wrapping   = true;
+            s_wrap_from  = s_glide_pos;
+            s_wrap_to    = pos;
+            s_wrap_start = lv_tick_get();
+            float rows   = delta < 0.0f ? -delta : delta;
+            s_wrap_ms    = NAV_WRAP_MIN_MS +
+                           (uint32_t)(rows * (float)NAV_WRAP_MS_PER_ROW);
         } else if (delta > NAV_TRACK_DEADBAND || delta < -NAV_TRACK_DEADBAND) {
             s_glide_pos = pos;                        /* realtime tracking */
         }
