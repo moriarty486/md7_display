@@ -10,6 +10,8 @@
 #include "modes/mode_drum_looper.h"
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
+#include "esp_log.h"
+#include "hw/lcd_nv3007.h"
 #include <stdio.h>
 #include <stdbool.h>
 
@@ -33,11 +35,11 @@ void sequencer_process_deferred(void)
     s_refresh_requested = false;
 }
 
-#define NAME_W   48
+#define NAME_W   54
 #define ROW_H    17
 #define COL_W    23
-#define GRID_X   (NAME_W + 6)
-#define GRID_Y0  14
+#define GRID_X   (NAME_W + 4)
+#define GRID_Y0  23
 
 static lv_obj_t *s_title       = NULL;
 static lv_obj_t *s_title_right = NULL;  /* fixed "Drum Looper" label */
@@ -48,6 +50,19 @@ static lv_obj_t *s_bpm_unit_lbl = NULL;  /* "BPM" */
 static lv_obj_t *s_rows[LOOPER_VOICES]     = {NULL};
 static lv_obj_t *s_name_lbls[LOOPER_VOICES] = {NULL};
 static lv_obj_t *s_cells[LOOPER_VOICES][16] = {{NULL}};
+
+/* ── AUX1 sound menu: shown in the title bar ─────
+ * No overlay — the title bar carries the browsed sound and the selected
+ * track's row is outlined, so the grid stays visible. */
+static lv_obj_t *s_menu_hl   = NULL;   /* highlight box on the track name */
+static lv_obj_t *s_m_hdr = NULL, *s_m_trk = NULL;
+static lv_obj_t *s_m_num = NULL, *s_m_name = NULL;
+static lv_obj_t *s_m_fx1 = NULL, *s_m_fx2 = NULL, *s_m_vol = NULL;
+static int       s_menu_hi   = -1;     /* track currently outlined        */
+static bool      s_menu_was  = false;
+
+static void menu_create(lv_obj_t *parent);
+static void menu_render(void);
 
 /* ── Private style per cell — colour mutated in-place, invalidation batched ── */
 static lv_style_t s_cell_styles[LOOPER_VOICES][16];
@@ -120,38 +135,102 @@ void sequencer_page_create(lv_obj_t *parent)
     s_title_right = lv_label_create(parent);
     lv_label_set_text(s_title_right, "Drum Looper");
     lv_obj_set_style_text_color(s_title_right, lv_color_hex(0x00FFCC), 0);
-    lv_obj_set_style_text_font(s_title_right, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_title_right, 1, -3);
+    lv_obj_set_style_text_font(s_title_right, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_title_right, 1, 2);
 
     s_bpm_val_lbl = lv_label_create(parent);
     lv_label_set_text(s_bpm_val_lbl, "120");
     lv_obj_set_style_text_color(s_bpm_val_lbl, lv_color_hex(0xCCCCCC), 0);
-    lv_obj_set_style_text_font(s_bpm_val_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_bpm_val_lbl, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_align(s_bpm_val_lbl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(s_bpm_val_lbl, 36);
-    lv_obj_set_pos(s_bpm_val_lbl, 232, -3);
+    lv_obj_set_width(s_bpm_val_lbl, 42);
+    lv_obj_set_pos(s_bpm_val_lbl, 226, 2);
 
     s_bpm_unit_lbl = lv_label_create(parent);
     lv_label_set_text(s_bpm_unit_lbl, "BPM");
     lv_obj_set_style_text_color(s_bpm_unit_lbl, lv_color_hex(0xCCCCCC), 0);
-    lv_obj_set_style_text_font(s_bpm_unit_lbl, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_bpm_unit_lbl, 265, -3);
+    lv_obj_set_style_text_font(s_bpm_unit_lbl, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_bpm_unit_lbl, 270, 2);
+
+    /* Sound-menu segments: spread across the bar (SOUND | T3 | <sound>). */
+    s_m_hdr = lv_label_create(parent);
+    lv_label_set_text(s_m_hdr, "SOUND");
+    lv_obj_set_style_text_color(s_m_hdr, lv_color_hex(0x8899AA), 0);
+    lv_obj_set_style_text_font(s_m_hdr, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_m_hdr, 2, 2);
+    lv_obj_add_flag(s_m_hdr, LV_OBJ_FLAG_HIDDEN);
+
+    s_m_trk = lv_label_create(parent);
+    lv_label_set_text(s_m_trk, "T1");
+    lv_obj_set_style_text_color(s_m_trk, lv_color_hex(0x00FF66), 0);
+    lv_obj_set_style_text_font(s_m_trk, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_m_trk, 84, 2);
+    lv_obj_add_flag(s_m_trk, LV_OBJ_FLAG_HIDDEN);
+
+    /* Patch number and name have their own fixed columns so the name never
+     * moves when the number changes width ("#D1" vs "#D12"). */
+    s_m_num = lv_label_create(parent);
+    lv_label_set_text(s_m_num, "");
+    lv_obj_set_style_text_color(s_m_num, lv_color_hex(0xFFAA00), 0);
+    lv_obj_set_style_text_font(s_m_num, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_align(s_m_num, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_m_num, 128, 2);
+    lv_obj_set_width(s_m_num, 54);
+    lv_obj_add_flag(s_m_num, LV_OBJ_FLAG_HIDDEN);
+
+    s_m_name = lv_label_create(parent);
+    lv_label_set_text(s_m_name, "");
+    lv_obj_set_style_text_color(s_m_name, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_text_font(s_m_name, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_m_name, 190, 2);
+    lv_obj_set_width(s_m_name, 140);         /* VOL readout starts at x=336 */
+    lv_label_set_long_mode(s_m_name, LV_LABEL_LONG_CLIP);   /* never wrap */
+    lv_obj_add_flag(s_m_name, LV_OBJ_FLAG_HIDDEN);
+
+    /* Menu page 2 (AUX2): per-voice pitch and pan, plus the volume readout
+     * that both pages show. */
+    s_m_fx1 = lv_label_create(parent);
+    lv_label_set_text(s_m_fx1, "");
+    lv_obj_set_style_text_color(s_m_fx1, lv_color_hex(0xFFAA00), 0);
+    lv_obj_set_style_text_font(s_m_fx1, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_m_fx1, 128, 2);
+    lv_obj_set_width(s_m_fx1, 100);
+    lv_label_set_long_mode(s_m_fx1, LV_LABEL_LONG_CLIP);
+    lv_obj_add_flag(s_m_fx1, LV_OBJ_FLAG_HIDDEN);
+
+    s_m_fx2 = lv_label_create(parent);
+    lv_label_set_text(s_m_fx2, "");
+    lv_obj_set_style_text_color(s_m_fx2, lv_color_hex(0x00CCFF), 0);
+    lv_obj_set_style_text_font(s_m_fx2, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_m_fx2, 232, 2);
+    lv_obj_set_width(s_m_fx2, 100);
+    lv_label_set_long_mode(s_m_fx2, LV_LABEL_LONG_CLIP);
+    lv_obj_add_flag(s_m_fx2, LV_OBJ_FLAG_HIDDEN);
+
+    s_m_vol = lv_label_create(parent);
+    lv_label_set_text(s_m_vol, "VOL 100");
+    lv_obj_set_style_text_color(s_m_vol, lv_color_hex(0x00FF66), 0);
+    lv_obj_set_style_text_font(s_m_vol, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_m_vol, 336, 2);
+    lv_obj_set_width(s_m_vol, 90);
+    lv_label_set_long_mode(s_m_vol, LV_LABEL_LONG_CLIP);
+    lv_obj_add_flag(s_m_vol, LV_OBJ_FLAG_HIDDEN);
 
     s_step_lbl = lv_label_create(parent);
     lv_label_set_text(s_step_lbl, "Step 1");
     lv_obj_set_style_text_color(s_step_lbl, lv_color_hex(0xCCCCCC), 0);
-    lv_obj_set_style_text_font(s_step_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_step_lbl, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_align(s_step_lbl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(s_step_lbl, 20);   /* fixed width → no shift */
-    lv_obj_set_pos(s_step_lbl, 308, -3);
+    lv_obj_set_width(s_step_lbl, 26);   /* fixed width → no shift */
+    lv_obj_set_pos(s_step_lbl, 316, 2);
 
     s_status_lbl = lv_label_create(parent);
     lv_label_set_text(s_status_lbl, "PAUSE");
     lv_obj_set_style_text_color(s_status_lbl, lv_color_hex(0xFF3333), 0);
-    lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_align(s_status_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_status_lbl, 70);   /* fixed width → no shift */
-    lv_obj_set_pos(s_status_lbl, 341, -3);
+    lv_obj_set_pos(s_status_lbl, 350, 2);
 
 
 
@@ -176,6 +255,108 @@ void sequencer_page_create(lv_obj_t *parent)
         lv_obj_set_style_border_width(vl, 0, 0);
         lv_obj_set_style_pad_all(vl, 0, 0);
         lv_obj_set_style_radius(vl, 0, 0);
+    }
+
+    /* Created last so the highlight box paints over the row and its name. */
+    menu_create(parent);
+}
+
+/* ── AUX1 sound menu (title bar + track highlight) ── */
+
+static void menu_create(lv_obj_t *parent)
+{
+    s_menu_hl = lv_obj_create(parent);
+    lv_obj_set_size(s_menu_hl, NAME_W, ROW_H - 2);
+    lv_obj_set_pos(s_menu_hl, 0, GRID_Y0);
+    lv_obj_set_style_bg_opa(s_menu_hl, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_menu_hl, 2, 0);
+    lv_obj_set_style_border_color(s_menu_hl, lv_color_hex(0x00FFCC), 0);
+    lv_obj_set_style_radius(s_menu_hl, 4, 0);
+    lv_obj_set_style_pad_all(s_menu_hl, 0, 0);
+    lv_obj_clear_flag(s_menu_hl, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_menu_hl, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void menu_render(void)
+{
+    bool open = looper_assign_is_open();
+
+    if (open != s_menu_was) {
+        s_menu_was = open;
+        /* The menu borrows the whole bar: BPM, step and the page title step
+         * aside while its three segments are up. */
+        lv_obj_t *off[5] = { s_bpm_val_lbl, s_bpm_unit_lbl, s_step_lbl,
+                             s_title_right, s_status_lbl };
+        lv_obj_t *on[4]  = { s_m_hdr, s_m_trk, s_m_num, s_m_name };
+        for (int i = 0; i < 5; i++) {
+            if (!off[i]) continue;
+            if (open) lv_obj_add_flag(off[i], LV_OBJ_FLAG_HIDDEN);
+            else      lv_obj_remove_flag(off[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        for (int i = 0; i < 4; i++) {
+            if (!on[i]) continue;
+            if (open) lv_obj_remove_flag(on[i], LV_OBJ_FLAG_HIDDEN);
+            else      lv_obj_add_flag(on[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        if (open) {
+            lv_obj_remove_flag(s_menu_hl, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_menu_hl, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_m_fx1, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_m_fx2, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_m_vol, LV_OBJ_FLAG_HIDDEN);
+            s_menu_hi = -1;
+            s_prev_step = 0xFF;      /* grid repaint after the menu */
+            return;
+        }
+    }
+    if (!open) return;
+
+    bool mix = looper_assign_mix_open();
+    uint8_t v = looper_assign_voice();
+
+    /* Page 1 = sound list (number + name), page 2 = pitch/pan for that voice.
+     * The volume readout shows on both. */
+    lv_label_set_text(s_m_hdr, mix ? "MIX" : "SOUND");
+    if (mix) {
+        lv_obj_add_flag(s_m_num, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_m_name, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_m_fx1, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_m_fx2, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(s_m_num, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_m_name, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_m_fx1, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_m_fx2, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_remove_flag(s_m_vol, LV_OBJ_FLAG_HIDDEN);
+
+    char buf[64];
+    snprintf(buf, sizeof(buf), "T%u", (unsigned)v + 1);
+    lv_label_set_text(s_m_trk, buf);
+
+    if (mix) {
+        snprintf(buf, sizeof(buf), "PITCH %+d", (int)looper_voice_pitch(v));
+        lv_label_set_text(s_m_fx1, buf);
+        unsigned pan = looper_voice_pan(v);
+        if (pan == 64)     snprintf(buf, sizeof(buf), "PAN C");
+        else if (pan < 64) snprintf(buf, sizeof(buf), "PAN L%u", 64u - pan);
+        else               snprintf(buf, sizeof(buf), "PAN R%u", pan - 64u);
+        lv_label_set_text(s_m_fx2, buf);
+    } else {
+        snprintf(buf, sizeof(buf), "#%s",
+                 looper_assign_item_tag(looper_assign_sel()));
+        lv_label_set_text(s_m_num, buf);
+        lv_label_set_text(s_m_name,
+                          looper_assign_item_name(looper_assign_sel()));
+    }
+    snprintf(buf, sizeof(buf), "VOL %u", (unsigned)looper_voice_volume(v));
+    lv_label_set_text(s_m_vol, buf);
+
+    int t = (int)v;
+    if (t != s_menu_hi) {
+        s_menu_hi = t;
+        lv_obj_set_y(s_menu_hl, (lv_coord_t)(GRID_Y0 + t * ROW_H + 1));
     }
 }
 
@@ -211,6 +392,9 @@ bool sequencer_page_refresh(void)
      * note handlers) are safe. */
     if (!lvgl_port_lock(0)) return false;
 
+    /* Sound menu lives in the title bar; the grid keeps painting. */
+    menu_render();
+
     uint8_t cur_step  = looper_get_cur_step();
     uint8_t cur_voice = looper_get_cur_voice();
     looper_mode_t mode = looper_get_mode();
@@ -218,12 +402,20 @@ bool sequencer_page_refresh(void)
     /* Status + Step + BPM — 3 fixed labels, no shifting */
     if (s_status_lbl) {
         static looper_mode_t lm = 0xFF;
-        if (mode != lm) {
+        static bool le = false;
+        bool edit = looper_is_bpm_edit();
+        if (mode != lm || edit != le) {
             lm = mode;
-            const char *ms = (mode == LOOPER_MODE_PLAY) ? "PLAY" : "PAUSE";
-            lv_label_set_text(s_status_lbl, ms);
-            lv_obj_set_style_text_color(s_status_lbl,
-                lv_color_hex((mode == LOOPER_MODE_PLAY) ? 0x00FF44 : 0xFF3333), 0);
+            le = edit;
+            if (edit) {
+                lv_label_set_text(s_status_lbl, "BPM");
+                lv_obj_set_style_text_color(s_status_lbl, lv_color_hex(0xFFAA00), 0);
+            } else {
+                const char *ms = (mode == LOOPER_MODE_PLAY) ? "PLAY" : "PAUSE";
+                lv_label_set_text(s_status_lbl, ms);
+                lv_obj_set_style_text_color(s_status_lbl,
+                    lv_color_hex((mode == LOOPER_MODE_PLAY) ? 0x00FF44 : 0xFF3333), 0);
+            }
         }
     }
     if (s_step_lbl) {
@@ -236,11 +428,18 @@ bool sequencer_page_refresh(void)
     }
     if (s_bpm_val_lbl) {
         static uint16_t lb = 0;
+        static bool le = false;
         uint16_t bpm = looper_get_bpm();
+        bool edit = looper_is_bpm_edit();
         if (bpm != lb) {
             lb = bpm;
             char buf[8]; snprintf(buf, sizeof(buf), "%d", bpm);
             lv_label_set_text(s_bpm_val_lbl, buf);
+        }
+        if (edit != le) {
+            le = edit;
+            lv_obj_set_style_text_color(s_bpm_val_lbl,
+                lv_color_hex(edit ? 0xFFAA00 : 0xCCCCCC), 0);
         }
     }
 
@@ -303,4 +502,13 @@ void sequencer_force_full_refresh(void)
 {
     s_prev_step  = 0xFF;
     sequencer_page_refresh();
+}
+
+/* Repaint just the title-bar menu (knob turns). */
+void sequencer_assign_refresh(void)
+{
+    if (!lvgl_port_lock(0)) return;
+    menu_render();
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
 }

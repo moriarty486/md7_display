@@ -19,6 +19,7 @@
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -27,8 +28,16 @@
 #define SFX_ROW_Y0     17    /* the page is full-bleed, so this is screen y */
 #define SFX_ROW_W      428   /* whole screen width */
 #define SFX_ROW_PAD    8     /* text inset inside a row */
-#define SFX_NUM_W      30    /* slot-number column (its own colour) */
-#define SFX_NAME_X     (SFX_ROW_PAD + SFX_NUM_W + 6)
+/* Each row is two chips: a yellow one holding the "#240" slot number and a
+ * green one holding the patch name.  The number chip is wide enough for any
+ * 3-digit slot (Montserrat's digits are proportional, so "#240" is wider
+ * than "#253") and its label clips instead of wrapping onto a hidden line. */
+#define SFX_CHIP_Y     2     /* (25 row - 21 chip) / 2 */
+#define SFX_CHIP_H     21
+#define SFX_CHIP_PAD   4     /* row gutter left of the number chip */
+#define SFX_NUM_W      44    /* yellow "#240" chip */
+#define SFX_CHIP_GAP   4
+#define SFX_NAME_CHIP_X (SFX_CHIP_PAD + SFX_NUM_W + SFX_CHIP_GAP)
 #define SFX_ROW_FONT   (&lv_font_montserrat_20)
 
 /* The window is rendered with one spare row above and below inside a
@@ -44,10 +53,19 @@
 #define C_TEXT_IDLE    0xAEB8C8   /* patch names: soft grey (unselected) */
 #define C_TEXT_SEL     0x00FFCC   /* selected name: teal */
 #define C_TEXT_DIM     0x6B7488   /* placeholders / out-of-range */
-#define C_NUM_JUNO     0xFFB300   /* slot numbers, by bank: amber */
-#define C_NUM_DX7      0xA78BFA   /* violet */
-#define C_NUM_USER     0x34D399   /* green */
 #define C_HINT         0x7FB3D5   /* soft blue header hint */
+
+/* Row chips: yellow for the "#240" slot number, green for the patch name. */
+#define C_CHIP_NUM_BG      0x2A2208
+#define C_CHIP_NUM_BG_SEL  0x3E3208
+#define C_CHIP_NUM_BOR     0xFFB300
+#define C_CHIP_NUM_TXT     0xFFC94D
+#define C_CHIP_NUM_BOR_SEL 0xFFD766
+#define C_CHIP_NUM_TXT_SEL 0xFFE9A8
+#define C_CHIP_NAME_BG     0x0A2118
+#define C_CHIP_NAME_BG_SEL 0x0F3022
+#define C_CHIP_NAME_BOR    0x28A37A
+#define C_CHIP_NAME_BOR_SEL 0x00E5A0
 
 /* User slots (Beat & Sampler file records: 258..359) */
 #define SFX_USER_SLOTS (SFX_NUM_SLOTS - SFX_NUM_FX)
@@ -55,19 +73,18 @@
 static lv_obj_t *s_list              = NULL;   /* clipping row container */
 static lv_obj_t *s_sel_bar           = NULL;   /* fixed middle-row highlight */
 static lv_obj_t *s_rows[SFX_LIST_ROWS]    = { NULL };
+static lv_obj_t *s_num_chips[SFX_LIST_ROWS]  = { NULL };   /* yellow pill */
+static lv_obj_t *s_name_chips[SFX_LIST_ROWS] = { NULL };   /* green pill */
 static lv_obj_t *s_nums[SFX_LIST_ROWS]    = { NULL };   /* slot number */
 static lv_obj_t *s_labels[SFX_LIST_ROWS]  = { NULL };   /* patch name */
 static lv_obj_t *s_markers[SFX_LIST_ROWS] = { NULL };   /* "◀ C4" row suffix */
 static int32_t   s_last_start        = -1;    /* window start last rendered */
+static uint16_t  s_last_fx           = 0xFFFF; /* slot of the last full repaint */
+static int64_t   s_last_fx_us        = 0;      /* when that repaint happened */
 static lv_coord_t s_label_w          = -1;    /* applied row-label width */
+static lv_coord_t s_name_chip_w      = -1;    /* applied name-chip width */
 static uint8_t    s_vis_rows         = SFX_ROWS;  /* 5 when the action strip shows */
 static uint16_t   s_cur_sel          = 0;         /* slot currently rendered */
-/* Selection slide, in rows.  The row block is ONLY ever moved by this
- * animation, triggered by a real slot change — never by the knob angle — so
- * the disc's detent dither cannot shift the text under the highlight. */
-static lv_timer_t *s_follow          = NULL;
-static lv_coord_t  s_follow_y        = SFX_ROW_Y0;
-static float       s_slide_pos       = 0.0f;   /* current offset, rows */
 static lv_obj_t *s_title_lbl = NULL;
 static lv_obj_t *s_hint_lbl  = NULL;
 static lv_obj_t *s_tune_name = NULL;   /* tune view only: file name */
@@ -124,13 +141,15 @@ static int32_t sfx_render_window(uint16_t sel)
     int32_t start = (int32_t)sel - s_vis_rows / 2;
 
     /* Rows use the whole bar width; only the ASSIGN view needs a gutter for
-     * its "◀ C4" suffix. */
-    lv_coord_t label_w = SFX_ROW_W - SFX_NAME_X - SFX_ROW_PAD -
-                         (s_view == SFX_VIEW_ASSIGN ? 52 : 0);
-    if (label_w != s_label_w) {
-        s_label_w = label_w;
+     * its "◀ C4" suffix, which shrinks the green name chip. */
+    lv_coord_t chip_w = SFX_ROW_W - SFX_NAME_CHIP_X - SFX_CHIP_PAD -
+                        (s_view == SFX_VIEW_ASSIGN ? 52 : 0);
+    if (chip_w != s_name_chip_w) {
+        s_name_chip_w = chip_w;
+        s_label_w = chip_w - 12;
         for (int i = 0; i < SFX_LIST_ROWS; i++) {
-            if (s_labels[i]) lv_obj_set_width(s_labels[i], label_w);
+            if (s_name_chips[i]) lv_obj_set_width(s_name_chips[i], chip_w);
+            if (s_labels[i])     lv_obj_set_width(s_labels[i], s_label_w);
         }
     }
 
@@ -142,12 +161,22 @@ static int32_t sfx_render_window(uint16_t sel)
         if (slot < (int32_t)range_min || slot > (int32_t)range_max) {
             lv_label_set_text(s_nums[i], "");
             lv_label_set_text(s_labels[i], "");
+            lv_obj_add_flag(s_num_chips[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_name_chips[i], LV_OBJ_FLAG_HIDDEN);
             if (s_markers[i]) lv_label_set_text(s_markers[i], "");
             continue;
         }
+        lv_obj_remove_flag(s_num_chips[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_name_chips[i], LV_OBJ_FLAG_HIDDEN);
 
-        /* Slot number and name are separate labels so the number can carry
-         * its own colour (one tone per bank) and the name stays bright. */
+        /* Invalidate the whole row up front: the number chip and the name
+         * label invalidate themselves as separate rectangles, which the
+         * flush path then pushes as two SPI windows per row.  Marking the
+         * row first makes those child areas merge into one. */
+        lv_obj_invalidate(s_rows[i]);
+
+        /* Number and name live in their own chips: amber for the slot id,
+         * green for the patch name. */
         const char *name;
         bool placeholder = false;
         if (slot < 0 || slot >= (int32_t)SFX_NUM_SLOTS) {
@@ -167,15 +196,27 @@ static int32_t sfx_render_window(uint16_t sel)
         }
 
         char num[8];
-        snprintf(num, sizeof(num), "%ld", (long)slot);
+        snprintf(num, sizeof(num), "#%ld", (long)slot);
         lv_label_set_text(s_nums[i], num);
         lv_label_set_text(s_labels[i], name);
 
-        uint32_t num_col = (slot < 128) ? C_NUM_JUNO
-                         : (slot < (int32_t)SFX_NUM_FX) ? C_NUM_DX7
-                                                        : C_NUM_USER;
         lv_obj_set_style_text_color(s_nums[i],
-            lv_color_hex(is_sel ? C_TEXT_SEL : num_col), 0);
+            lv_color_hex(is_sel ? C_CHIP_NUM_TXT_SEL : C_CHIP_NUM_TXT), 0);
+        lv_obj_set_style_bg_color(s_num_chips[i],
+            lv_color_hex(is_sel ? C_CHIP_NUM_BG_SEL : C_CHIP_NUM_BG), 0);
+        lv_obj_set_style_border_color(s_num_chips[i],
+            lv_color_hex(is_sel ? C_CHIP_NUM_BOR_SEL : C_CHIP_NUM_BOR), 0);
+        /* The green name chip only marks the selection; unselected rows
+         * show the name as plain text.  Opa are cleared instead of the
+         * border width so the text never shifts by the border's 1 px. */
+        lv_obj_set_style_bg_color(s_name_chips[i],
+            lv_color_hex(is_sel ? C_CHIP_NAME_BG_SEL : C_CHIP_NAME_BG), 0);
+        lv_obj_set_style_bg_opa(s_name_chips[i],
+            is_sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_color(s_name_chips[i],
+            lv_color_hex(is_sel ? C_CHIP_NAME_BOR_SEL : C_CHIP_NAME_BOR), 0);
+        lv_obj_set_style_border_opa(s_name_chips[i],
+            is_sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_color(s_labels[i],
             lv_color_hex(is_sel ? C_TEXT_SEL
                                 : placeholder ? C_TEXT_DIM : C_TEXT_IDLE), 0);
@@ -209,14 +250,6 @@ static int32_t sfx_render_window(uint16_t sel)
     return start;
 }
 
-static uint16_t s_scroll_log = 0;   /* harness: samples left to log */
-
-/* Harness hook (Board A console `sg`): log the next `samples` slide frames. */
-void sfx_page_debug_scroll(uint16_t samples)
-{
-    s_scroll_log = samples;
-}
-
 /* The screen is split between the list and, when the current view has action
  * hints, a one-row strip at the bottom.  Both arrangements end exactly at
  * y = 142:  16 + 6 x 21  or  16 + 5 x 21 + 21.  Lock must be held. */
@@ -237,38 +270,8 @@ static bool sfx_layout(void)
             lv_obj_set_y(s_act[a], SFX_ROW_Y0 + rows * SFX_ROW_H
                                     + (SFX_ROW_H - 15) / 2);
     }
-    s_slide_pos = 0.0f;          /* a resize is not a selection change */
-    s_follow_y  = SFX_ROW_Y0;
     if (s_list) lv_obj_set_y(s_list, SFX_ROW_Y0);
     return true;
-}
-
-/* Place the row block at its rest position plus the current slide offset. */
-static void sfx_apply_slide(void)
-{
-    float y = (float)SFX_ROW_Y0 + s_slide_pos * (float)SFX_ROW_H;
-    lv_coord_t yi = (lv_coord_t)(y + (y >= 0.0f ? 0.5f : -0.5f));
-    if (yi == s_follow_y) return;
-    s_follow_y = yi;
-    lv_obj_set_y(s_list, yi);
-    if (s_scroll_log) {
-        s_scroll_log--;
-        ESP_LOGI("SFX_PAGE", "slide y=%d (rows=%.2f)", (int)yi,
-                 (double)s_slide_pos);
-    }
-}
-
-/* One-row slide after a slot change: the block starts a row off and eases
- * back, so the list appears to slide to the new entry.  Runs in the LVGL
- * task. */
-static void sfx_follow_cb(lv_timer_t *timer)
-{
-    (void)timer;
-    if (!s_list || s_slide_pos == 0.0f) return;
-
-    s_slide_pos *= 0.55f;
-    if (s_slide_pos > -0.02f && s_slide_pos < 0.02f) s_slide_pos = 0.0f;
-    sfx_apply_slide();
 }
 
 void sfx_page_create(lv_obj_t *parent)
@@ -378,27 +381,59 @@ void sfx_page_create(lv_obj_t *parent)
         lv_obj_clear_flag(s_rows[i], LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scrollbar_mode(s_rows[i], LV_SCROLLBAR_MODE_OFF);
 
-        /* Slot number: own colour per bank, right-aligned in a fixed
-         * column so the names line up. */
-        s_nums[i] = lv_label_create(s_rows[i]);
+        /* Yellow chip carrying the "#240" slot number.  Fixed width so the
+         * green name chips line up across rows. */
+        s_num_chips[i] = lv_obj_create(s_rows[i]);
+        lv_obj_set_size(s_num_chips[i], SFX_NUM_W, SFX_CHIP_H);
+        lv_obj_set_pos(s_num_chips[i], SFX_CHIP_PAD, SFX_CHIP_Y);
+        lv_obj_set_style_bg_color(s_num_chips[i], lv_color_hex(C_CHIP_NUM_BG), 0);
+        lv_obj_set_style_bg_opa(s_num_chips[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_num_chips[i], 1, 0);
+        lv_obj_set_style_border_color(s_num_chips[i],
+                                      lv_color_hex(C_CHIP_NUM_BOR), 0);
+        lv_obj_set_style_radius(s_num_chips[i], 5, 0);
+        lv_obj_set_style_pad_all(s_num_chips[i], 0, 0);
+        lv_obj_clear_flag(s_num_chips[i], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(s_num_chips[i], LV_OBJ_FLAG_CLICKABLE);
+
+        s_nums[i] = lv_label_create(s_num_chips[i]);
         lv_label_set_text(s_nums[i], "");
-        lv_obj_set_style_text_color(s_nums[i], lv_color_hex(C_NUM_JUNO), 0);
+        lv_obj_set_style_text_color(s_nums[i], lv_color_hex(C_CHIP_NUM_TXT), 0);
         lv_obj_set_style_text_font(s_nums[i], &lv_font_montserrat_16, 0);
         lv_obj_set_width(s_nums[i], SFX_NUM_W);
-        lv_obj_set_height(s_nums[i], 20);
-        lv_obj_set_style_text_align(s_nums[i], LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_align(s_nums[i], LV_ALIGN_LEFT_MID, SFX_ROW_PAD, 2);
+        lv_obj_set_height(s_nums[i], 18);
+        lv_label_set_long_mode(s_nums[i], LV_LABEL_LONG_CLIP);
+        lv_obj_set_style_text_align(s_nums[i], LV_TEXT_ALIGN_CENTER, 0);
+        /* +1: montserrat's glyph ink sits high in its line box */
+        lv_obj_align(s_nums[i], LV_ALIGN_CENTER, 0, 1);
 
-        s_labels[i] = lv_label_create(s_rows[i]);
+        /* Green chip carrying the patch name */
+        s_name_chips[i] = lv_obj_create(s_rows[i]);
+        lv_obj_set_size(s_name_chips[i],
+                        SFX_ROW_W - SFX_NAME_CHIP_X - SFX_CHIP_PAD,
+                        SFX_CHIP_H);
+        lv_obj_set_pos(s_name_chips[i], SFX_NAME_CHIP_X, SFX_CHIP_Y);
+        lv_obj_set_style_bg_color(s_name_chips[i], lv_color_hex(C_CHIP_NAME_BG), 0);
+        lv_obj_set_style_bg_opa(s_name_chips[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_name_chips[i], 1, 0);
+        lv_obj_set_style_border_color(s_name_chips[i],
+                                      lv_color_hex(C_CHIP_NAME_BOR), 0);
+        lv_obj_set_style_radius(s_name_chips[i], 5, 0);
+        lv_obj_set_style_pad_all(s_name_chips[i], 0, 0);
+        lv_obj_clear_flag(s_name_chips[i], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(s_name_chips[i], LV_OBJ_FLAG_CLICKABLE);
+
+        s_labels[i] = lv_label_create(s_name_chips[i]);
         lv_label_set_text(s_labels[i], "-");
         lv_obj_set_style_text_color(s_labels[i], lv_color_hex(C_TEXT_IDLE), 0);
-        lv_obj_set_style_text_font(s_labels[i], SFX_ROW_FONT, 0);
-        lv_obj_set_width(s_labels[i], SFX_ROW_W - SFX_NAME_X - SFX_ROW_PAD);
-        lv_obj_set_height(s_labels[i], 24);   /* single line — DOT clips */
+        /* 16 pt = 18 px line; the chip's content box (21 - 2 borders) is
+         * 19 px, so the text can never be clipped vertically. */
+        lv_obj_set_style_text_font(s_labels[i], &lv_font_montserrat_16, 0);
+        lv_obj_set_width(s_labels[i], SFX_ROW_W - SFX_NAME_CHIP_X
+                                      - SFX_CHIP_PAD - 12);
+        lv_obj_set_height(s_labels[i], 18);   /* one line — DOT clips */
         lv_label_set_long_mode(s_labels[i], LV_LABEL_LONG_DOT);
-        /* +2: montserrat's glyph ink sits high in its line box — nudge the
-         * text so it reads optically centred in the row. */
-        lv_obj_align(s_labels[i], LV_ALIGN_LEFT_MID, SFX_NAME_X, 2);
+        lv_obj_align(s_labels[i], LV_ALIGN_LEFT_MID, 6, 1);
 
         s_markers[i] = lv_label_create(s_rows[i]);
         lv_label_set_text(s_markers[i], "");
@@ -407,7 +442,6 @@ void sfx_page_create(lv_obj_t *parent)
         lv_obj_align(s_markers[i], LV_ALIGN_RIGHT_MID, -SFX_ROW_PAD, 0);
     }
 
-    s_follow = lv_timer_create(sfx_follow_cb, 16, NULL);
 }
 
 static void sfx_rows_set_hidden(bool hidden)
@@ -422,6 +456,7 @@ static void sfx_rows_set_hidden(bool hidden)
 void sfx_page_set_view(sfx_view_t view, const char *title, const char *hint)
 {
     s_view = view;
+    s_last_fx = 0xFFFF;          /* rows/markers changed → always repaint */
     if (!lvgl_port_lock(0)) return;
     if (s_title_lbl)
         lv_label_set_text(s_title_lbl, title ? title : "Sound FX");
@@ -477,19 +512,15 @@ void sfx_page_set_hooks(sfx_slot_name_fn name_fn, sfx_slot_marker_fn marker_fn)
 {
     s_name_fn   = name_fn;
     s_marker_fn = marker_fn;
+    s_last_fx   = 0xFFFF;        /* name/marker sources changed → repaint */
 }
 
 /* Repaint the window for the current selection (lock held). */
 static void sfx_refresh_locked(uint16_t fx_id)
 {
-    int32_t prev = s_last_start;
     s_last_start = sfx_render_window(fx_id);
-    /* Slide one row in the direction of travel.  Multi-row jumps (fast
-     * spins, view switches) only get that single-row kick, then settle. */
-    if (prev >= 0 && s_last_start != prev) {
-        s_slide_pos = (s_last_start > prev) ? 1.0f : -1.0f;
-        sfx_apply_slide();
-    }
+    s_last_fx = fx_id;
+    s_last_fx_us = esp_timer_get_time();
 }
 
 void sfx_page_update(uint16_t fx_id, const char *name)
@@ -498,7 +529,17 @@ void sfx_page_update(uint16_t fx_id, const char *name)
     if (s_view == SFX_VIEW_TUNE) return;   /* tune view owns the labels */
     if (!lvgl_port_lock(0)) return;
 
-    sfx_layout();                 /* row budget first, then the window */
+    bool relayout = sfx_layout();   /* row budget first, then the window */
+    /* A repaint of this page costs ~70 ms on the panel (14 chips + 14
+     * labels), so swallow repeat updates for the slot that is already on
+     * screen — the AUX2 exit, the disc's settle frame and the mode's poll
+     * all re-post the same selection within a few ms of each other.  Later
+     * updates (a names sync, a different slot) still paint. */
+    if (!relayout && fx_id == s_last_fx &&
+        (esp_timer_get_time() - s_last_fx_us) < 250000) {
+        lvgl_port_unlock();
+        return;
+    }
     sfx_refresh_locked(fx_id);
 
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);

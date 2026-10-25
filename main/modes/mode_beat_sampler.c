@@ -83,6 +83,9 @@ static char     s_slot_name[BS_SLOT_COUNT][21]; /* RAM cache; Board C syncs it *
 static uint8_t  s_slot_bank[BS_SLOT_COUNT];     /* Board C bank per slot, 0xFF = none */
 static bool     s_slot_bank_ok[BS_SLOT_COUNT];  /* bank load confirmed by Board C   */
 static uint8_t  s_slot_bank_fails[BS_SLOT_COUNT]; /* failed load attempts per slot  */
+/* Reference count of slots other pages keep loaded (the Drum Looper's
+ * voices).  A referenced slot's bank survives bs_banks_prune(). */
+static uint8_t  s_slot_hold[BS_SLOT_COUNT];
 static bool     s_c_last_alive = false;         /* Board C heartbeat edge */
 /* Slot-name sync watchdog: keep re-requesting the list until it lands —
  * a cold boot can catch Board C before it parsed load_info.json. */
@@ -276,8 +279,8 @@ static void bs_banks_prune(void)
     for (int idx = 0; idx < BS_SLOT_COUNT; idx++) {
         if (s_slot_bank[idx] == 0xFF) continue;
         uint16_t slot = (uint16_t)(SFX_NUM_FX + idx);
-        bool referenced = false;
-        for (int k = 0; k < BS_KEY_COUNT; k++) {
+        bool referenced = s_slot_hold[idx] > 0;
+        for (int k = 0; k < BS_KEY_COUNT && !referenced; k++) {
             if (s_key_slot[k] == slot) { referenced = true; break; }
         }
         if (!referenced) {
@@ -310,6 +313,29 @@ static void bs_ensure_bank(uint16_t slot)
     /* Board C resolves the FULL file name from load_info.json — the name
      * cache here is display-only (20 chars, may be truncated). */
     sound_comm_slot_bank_load(slot, bank);
+}
+
+/* ── Bank sharing with other pages ──────────────
+ * The Drum Looper's voices can play user slots too, so it needs a loaded
+ * bank per slot without duplicating the pool bookkeeping.  Holding a slot
+ * makes bs_banks_prune() treat it as referenced. */
+
+uint8_t beat_sampler_slot_bank_ensure(uint16_t slot)
+{
+    if (!beat_sampler_slot_is_user(slot)) return 0xFF;
+    bs_ensure_bank(slot);
+    return s_slot_bank[slot - SFX_NUM_FX];
+}
+
+void beat_sampler_slot_hold(uint16_t slot, bool hold)
+{
+    if (!beat_sampler_slot_is_user(slot)) return;
+    int idx = slot - SFX_NUM_FX;
+    if (hold) {
+        if (s_slot_hold[idx] < 0xFF) s_slot_hold[idx]++;
+    } else if (s_slot_hold[idx] > 0) {
+        s_slot_hold[idx]--;
+    }
 }
 
 /* Map the kit table to Board C: per key the assigned slot + its bank.

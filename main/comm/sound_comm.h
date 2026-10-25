@@ -520,6 +520,16 @@ esp_err_t sound_comm_seq_track_note(uint8_t track, bool on, uint8_t note,
 esp_err_t sound_comm_seq_track_param(uint8_t track, uint8_t param,
                                      uint8_t value);
 
+/** Drum Looper voice hit on its own Board C drum synth (so the voice has
+ *  per-synth pitch and pan). */
+esp_err_t sound_comm_looper_note(uint8_t voice, uint8_t drum_note,
+                                 uint8_t velocity);
+
+/** Drum Looper per-voice mixer: pan 0..127 (64 = centre), pitch in semitones
+ *  -12..+12.  Board C applies them to that voice's drum synth and to its WAV
+ *  voices.  voice 0xFF = page ownership flag (pan byte 1/0). */
+esp_err_t sound_comm_looper_voice_fx(uint8_t voice, uint8_t pan, int8_t pitch);
+
 /** Play a one-shot drum note (immediate, not scheduled). */
 esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity);
 

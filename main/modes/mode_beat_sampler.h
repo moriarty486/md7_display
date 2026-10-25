@@ -70,6 +70,15 @@ const char *beat_sampler_slot_name_ro(uint16_t slot);
 /** True once the slot list synced from Board C this session. */
 bool beat_sampler_names_synced(void);
 
+/** Bank holding a user slot's WAV, loading it on demand.
+ *  0xFF = not a user slot, no file record yet, or no bank available. */
+uint8_t beat_sampler_slot_bank_ensure(uint16_t slot);
+
+/** Keep a slot's bank loaded while another page (the Drum Looper's
+ *  voices) plays it — balanced with hold=false.  A held slot survives
+ *  bs_banks_prune(). */
+void beat_sampler_slot_hold(uint16_t slot, bool hold);
+
 /** (Re)request the slot-name list from Board C (reset retry budget). */
 void beat_sampler_request_names_sync(void);
 

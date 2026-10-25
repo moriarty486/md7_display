@@ -282,12 +282,21 @@ void led_refresh(void)
         } else {
             led_set_scaled(LED_BTN_C_HIGH, 30, 5, 0);
         }
+        /* Sound menu open: C# / D# are the selected voice's volume keys, so
+         * light them (C# down, D# up) while the bar shows VOL. */
+        bool menu = looper_assign_is_open();
+        if (menu) {
+            led_set_scaled(0, 150, 90, 0);    /* C#  = volume − */
+            led_set_scaled(1, 150, 90, 0);    /* D#  = volume + */
+        }
         /* Other LEDs off */
         for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {
             if (i == 13 || i == 12 || i == 11 || i == 10 ||
                 i == 9  || i == 8  || i == 7  ||
+                (menu && (i == 0 || i == 1)) ||
                 i == LED_BTN_FN || i == LED_BTN_C_HIGH) continue;
-            led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
+            /* led_set_scaled keeps the debug dump honest (lx) */
+            led_set_scaled((uint8_t)i, 0, 0, 0);
         }
         led_set_extras_white();   /* TEMP test */
         led_strip_refresh(s_led_strip);

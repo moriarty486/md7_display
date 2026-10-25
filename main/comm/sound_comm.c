@@ -1885,6 +1885,19 @@ esp_err_t sound_comm_seq_track_param(uint8_t track, uint8_t param,
     return sound_comm_send(CMD_SEQ_TRK_PARAM, data, sizeof(data));
 }
 
+esp_err_t sound_comm_looper_note(uint8_t voice, uint8_t drum_note,
+                                 uint8_t velocity)
+{
+    uint8_t data[3] = { voice, drum_note, velocity };
+    return sound_comm_send_frame_fast(CMD_LOOPER_VOICE_NOTE, data, sizeof(data));
+}
+
+esp_err_t sound_comm_looper_voice_fx(uint8_t voice, uint8_t pan, int8_t pitch)
+{
+    uint8_t data[3] = { voice, pan, (uint8_t)((int)pitch + 24) };
+    return sound_comm_send(CMD_LOOPER_VOICE_FX, data, sizeof(data));
+}
+
 esp_err_t sound_comm_drum_note(uint8_t drum_note, uint8_t velocity)
 {
     uint8_t data[2] = { drum_note, velocity };

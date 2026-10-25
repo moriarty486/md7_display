@@ -3,7 +3,10 @@
  *
  *  ── Voices ──────────────────────────────────
  *  Low C → High C white keys toggle 7 drum voices.
- *  FN + key reassigns that voice's sound.
+ *  FN + key cycles that voice through the built-in drum samples.
+ *  AUX1 opens the sound picker: the voice (last one played) can take any
+ *  user WAV patch loaded in Beat & Sampler (slots 258..359); AUX3 in the
+ *  picker restores the built-in sample.
  *
  *  ── Motors ──────────────────────────────────
  *  M1 = step head  (16 detents = 4 bars at 4/4) — the step authority
@@ -18,8 +21,10 @@
  *  PAUSE – frozen, no sound, no auto‑advance
  *
  *  ── Controls ────────────────────────────────
- *  AUX1 = cycle mode (EDIT→PLAY→PAUSE→EDIT)
- *  AUX3 = PLAY: stop / EDIT,PAUSE: start
+ *  AUX1 = sound menu: M0 browses (12 built-in drums + Beat & Sampler user
+ *         patches), M1 picks the voice, AUX1 assigns, AUX3 = factory drum
+ *  AUX2 = tap: next BPM preset · hold: BPM editor (M0, 50..180)
+ *  AUX3 = PLAY: stop · PAUSE: start
  */
 #pragma once
 
@@ -61,10 +66,37 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 /** Cycle mode: EDIT → PLAY → PAUSE → EDIT. */
 void looper_handle_aux1(void);
 
+/* ── Sound menu (AUX1) ───────────────────────
+ * M0 browses the built-in drums + populated Beat & Sampler user slots,
+ * M1 selects the voice being replaced.  The UI renders the list. */
+bool looper_assign_is_open(void);
+
+/** True while the menu's PITCH/PAN page is showing (AUX2 toggled it). */
+bool looper_assign_mix_open(void);
+
+/** Harness hook: toggle the PITCH/PAN page (AUX2 in the menu). */
+void looper_debug_mix_toggle(void);
+
+/* Per-voice mixer readouts (0..127 volume, 0..127 pan, -12..+12 semitones). */
+uint8_t looper_voice_volume(uint8_t v);
+uint8_t looper_voice_pan(uint8_t v);
+int8_t  looper_voice_pitch(uint8_t v);
+uint8_t looper_assign_voice(void);
+uint8_t looper_assign_sel(void);
+const char *looper_assign_voice_name(void);
+const char *looper_assign_item_tag(uint8_t i);
+const char *looper_assign_item_name(uint8_t i);
+
+/** True while AUX2 hold has M0 editing the tempo. */
+bool looper_is_bpm_edit(void);
+
+/** Harness hook: enter/leave the BPM editor without a button press. */
+void looper_debug_bpm_edit(bool on);
+
 /** Play/stop transport. */
 void looper_handle_aux3(void);
 
-/** Cycle BPM through presets: 60→80→100→120→140→160→180→200 */
+/** Cycle BPM to the next preset: 60→80→100→120→140→160→180→60 */
 void looper_cycle_bpm(void);
 
 /** Toggle voice on current step (called from AUX or keyboard). */

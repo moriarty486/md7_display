@@ -378,7 +378,24 @@ static void screen_capture_cmd_task(void *arg)
             /* Sequencer remote-test commands (same paths as the buttons) */
             else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
             else if (strcmp(line, "lp") == 0) { ESP_LOGI(TAG, "SIM: mode -> LOOPER"); synthesizer_app_set_mode(SYNTH_MODE_LOOPER); }
-            else if (strcmp(line, "la3") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX3"); looper_handle_aux3(); }
+            else if (strcmp(line, "la3") == 0) {
+                ESP_LOGI(TAG, "SIM: LOOPER AUX3");
+                /* looper_handle_aux3() routes to the sound menu by itself */
+                looper_handle_aux3();
+            }
+            /* la1 / la2 = looper AUX1 (sound picker) and AUX2 (preset tap) */
+            else if (strcmp(line, "la1") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX1"); looper_handle_aux1(); }
+            /* lmx = AUX2 inside the sound menu (PITCH/PAN page toggle) */
+            else if (strcmp(line, "lmx") == 0) {
+                ESP_LOGI(TAG, "SIM: LOOPER AUX2 in menu");
+                looper_debug_mix_toggle();
+            }
+            else if (strcmp(line, "la2") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX2 tap"); looper_cycle_bpm(); }
+            /* le0 / le1 = BPM editor off/on (AUX2 hold without a finger) */
+            else if (strcmp(line, "le0") == 0 || strcmp(line, "le1") == 0) {
+                ESP_LOGI(TAG, "SIM: BPM edit %s", line[2] == '1' ? "ON" : "OFF");
+                looper_debug_bpm_edit(line[2] == '1');
+            }
             /* lps0/lps1 = force looper PAUSE/PLAY (idempotent, for tests) */
             else if (line[0] == 'l' && line[1] == 'p' && line[2] == 's' &&
                      (line[3] == '0' || line[3] == '1') && line[4] == '\0') {
@@ -387,6 +404,17 @@ static void screen_capture_cmd_task(void *arg)
                 if (looper_is_playing() != want) looper_handle_aux3();
             }
             else if (strcmp(line, "lt") == 0) { looper_debug_trace(); }
+            /* kn<note> = inject a key press through kb_note_handler, the same
+             * path the key matrix uses, so routing can be tested remotely. */
+            else if (line[0] == 'k' && line[1] == 'n' &&
+                     line[2] >= '0' && line[2] <= '9' &&
+                     line[3] >= '0' && line[3] <= '9' && line[4] == '\0') {
+                int kn = atoi(&line[2]);
+                ESP_LOGI(TAG, "SIM: key %d", kn);
+                synthesizer_app_simulate_key((uint8_t)kn, 100, true);
+                vTaskDelay(pdMS_TO_TICKS(80));
+                synthesizer_app_simulate_key((uint8_t)kn, 100, false);
+            }
             /* lh0/lh1 = replay Board B's M0 grip edge (hold end / hold start)
              * so the pause/resume path can be exercised from the console. */
             else if (line[0] == 'l' && line[1] == 'h' &&
@@ -395,6 +423,23 @@ static void screen_capture_cmd_task(void *arg)
                 looper_on_m0_hold(line[2] == '1');
             }
             /* lq = quick looper state (notches + step) */
+            /* wvp = peak of the latest left-channel wave frame (pan probe) */
+            else if (strcmp(line, "wvp") == 0) {
+                sound_comm_set_wave_stream(true);
+                int peak = 0;
+                for (int i = 0; i < 12; i++) {
+                    vTaskDelay(pdMS_TO_TICKS(30));
+                    int8_t w[128];
+                    uint8_t n = sound_comm_get_waveform(w, sizeof(w));
+                    for (uint8_t k = 0; k < n; k++) {
+                        int a = (int)w[k];
+                        if (a < 0) a = -a;
+                        if (a > peak) peak = a;
+                    }
+                }
+                sound_comm_set_wave_stream(false);
+                ESP_LOGI(TAG, "wvp left peak = %d", peak);
+            }
             else if (strcmp(line, "lq") == 0) {
                 float a0 = 0.0f, a1 = 0.0f;
                 motor_comm_get_angle_f(0, &a0);
@@ -441,8 +486,7 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned)motor_comm_m1_cmds(),
                          (unsigned)motor_comm_m1_mode_cmds());
             }
-            else if (strcmp(line, "mem") == 0) {
-                lv_mem_monitor_t mon; lv_mem_monitor(&mon);
+            else if (strcmp(line, "mem") == 0) {                lv_mem_monitor_t mon; lv_mem_monitor(&mon);
                 ESP_LOGI(TAG, "LVGL pool: %u%% used, %u bytes free",
                          (unsigned)mon.used_pct, (unsigned)mon.free_size);
                 ESP_LOGI(TAG, "PSRAM: %u KB free of %u KB",
@@ -661,15 +705,6 @@ static void screen_capture_cmd_task(void *arg)
                 ESP_LOGI(TAG, "SIM: SFX browser close");
                 sfx_mode_exit();
                 synthesizer_app_show_page(PAGE_MAIN);
-            }
-            /* sg = trace the SFX row-slide (60 samples) */
-            else if (strcmp(line, "sg") == 0) {
-                float a = 0.0f;
-                motor_comm_get_angle_f(0, &a);
-                ESP_LOGI(TAG, "SIM: trace sfx scroll (M0=%.1f° fx=%u active=%d)",
-                         (double)a, (unsigned)sfx_get_current_fx(),
-                         (int)sfx_mode_is_active());
-                sfx_page_debug_scroll(60);
             }
             /* ng = trace the mode-nav selection bar (60 samples) */
             else if (strcmp(line, "ng") == 0) {
@@ -1057,8 +1092,10 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     /* ── C_HIGH virtual key (note 72) ──
      * Scanned with the keyboard so it triggers as promptly as every
      * other key. In Chord mode it opens/closes the octave-range window
-     * (M0 = MIN, M1 = MAX); elsewhere it plays C5 (72 + octave) and, in
-     * Free Play, joins the disc's held-note set like a normal key.
+     * (M0 = MIN, M1 = MAX), in Sequencer it is the 13th key, and on the
+     * Drum Looper it is inert (that page's seven voices are C4..B4).
+     * Everywhere else it plays C5 (72 + octave) and, in Free Play, joins
+     * the disc's held-note set like a normal key.
      * Scan sends velocity 100/0. */
     if (note == 72) {
         if (mode_nav_is_active()) return;
@@ -1070,6 +1107,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         if (s_current_mode == SYNTH_MODE_SEQUENCER && !sfx_mode_is_active()) {
             /* Sequencer: C_HIGH is the 13th playable key (note / CRASH) */
             seq_key_event(72, velocity, on);
+            led_refresh();
+            return;
+        }
+        if (s_current_mode == SYNTH_MODE_LOOPER) {
+            /* Looper: C_HIGH is outside the seven drum voices and the code
+             * below sends a raw MIDI note — never leak a Free Play note. */
+            s_btn_c_high_pressed = on;
             led_refresh();
             return;
         }
@@ -1364,7 +1408,8 @@ static void fn_key_poll(void) {
                      * Keys"); SD picker: back to the loader */
                     beat_sampler_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_LOOPER) {
-                    looper_cycle_bpm();
+                    /* AUX2 tap/hold is owned by looper_poll(): short tap
+                     * cycles presets, hold opens the BPM editor. */
                 } else if (s_current_mode == SYNTH_MODE_SEQUENCER) {
                     /* AUX2 tap = play/stop, hold = BPM (seq handler) */
                     seq_aux2_press();

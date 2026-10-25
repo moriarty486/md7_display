@@ -148,6 +148,17 @@
 #define CMD_SEQ_TRK_NOTE        0x82 /* Board A→C: + track(1) + on(1) + note(1) + vel(1) */
 #define CMD_SEQ_TRK_PARAM       0x83 /* Board A→C: + track(1) + param(1) + value(1)
                                       *   param: SEQ_TRK_PARAM_* */
+/* ── Drum Looper per-voice mixer ──
+ * Every looper voice owns a dedicated PCM drum synth on Board C, so pitch and
+ * pan can be set per voice (AMY only supports them per synth).  Volume stays
+ * on the trigger's velocity, scaled here in Board A. */
+#define CMD_LOOPER_VOICE_NOTE   0x87 /* Board A→C: + voice(1) + drum_note(1) + vel(1) */
+#define CMD_LOOPER_VOICE_FX     0x88 /* Board A→C: + voice(1) + pan(1, 0..127) +
+                                      *   pitch(1, semitones +24; 24 = 0) —
+                                      *   voice = 0xFF sets the looper-active flag
+                                      *   (pan byte: 1 = on, 0 = off) so the shared
+                                      *   track-3 sampler only takes the looper FX
+                                      *   while the looper page owns it */
 /* ── Factory diagnostics (Settings → Diagnostics) ── */
 #define CMD_DIAG_CODEC          0x84 /* Board A→C: no payload — codec register readback
                                       *   Board C→A: + ok(1) + 4×{reg(1),val(1)} */

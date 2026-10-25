@@ -22,6 +22,9 @@ void sequencer_page_enter(void);
 /** Force full grid repaint (voice reassign, pattern change, etc.). */
 void sequencer_force_full_refresh(void);
 
+/** Repaint only the AUX1 sound menu (cheap: it covers the grid). */
+void sequencer_assign_refresh(void);
+
 /** Request a deferred refresh (safe from any task/stack). */
 void sequencer_request_refresh(void);
 
