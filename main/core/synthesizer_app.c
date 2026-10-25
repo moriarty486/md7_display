@@ -132,19 +132,17 @@ static uint8_t  s_nav_last_m1_notch    = 0xFF;  /* 0xFF = unset */
 static uint8_t  s_nav_shown_output     = 0xFF;
 static int      s_nav_vol_mode         = -1;    /* mode whose volume is displayed */
 
-/* Per-mode M0 home angle (centideg) — the disc jumps here on nav open
- * and returns here on nav close. Each is i × 360°/8 (rounded to
- * centideg), splitting the circle perfectly into 8 equal segments. */
-static const uint16_t s_nav_m0_home_cd[SYNTH_MODE_COUNT] = {
-    [SYNTH_MODE_FREE_PLAY]    = 0,      /* 0.0°   = 0 × 360/8 */
-    [SYNTH_MODE_CHORD]        = 4500,   /* 45.0°  = 1 × 360/8 */
-    [SYNTH_MODE_LOOPER]       = 9000,   /* 90.0°  = 2 × 360/8 */
-    [SYNTH_MODE_BEAT_SAMPLER] = 13500,  /* 135.0° = 3 × 360/8 */
-    [SYNTH_MODE_SEQUENCER]    = 18000,  /* 180.0° = 4 × 360/8 */
-    [SYNTH_MODE_DJ_MIXER]     = 22500,  /* 225.0° = 5 × 360/8 */
-    [SYNTH_MODE_MUSIC_PLAYER] = 27000,  /* 270.0° = 6 × 360/8 */
-    [SYNTH_MODE_SETTINGS]     = 31500,  /* 315.0° = 7 × 360/8 */
-};
+/* Home angle of a mode inside the nav menu.  The disc jumps here on nav
+ * open and returns here on nav close.  Board B reports
+ * notch = round(angle / (360 / detents)), so menu row N must sit exactly on
+ * notch N of the menu's detent grid — the count comes from the menu, which
+ * may hide modes (see s_nav_modes[] in ui_mode_nav.c). */
+static uint16_t nav_m0_home_cd(synth_mode_t mode)
+{
+    int8_t idx = mode_nav_index_of(mode);
+    if (idx < 0) return 0;
+    return (uint16_t)((uint32_t)idx * 36000u / mode_nav_visible_count());
+}
 
 /* M0 snap-on-open and restore-on-close state. */
 #define NAV_SNAP_RETRY_MS    150   /* re-send SET_ANGLE while a snap is in flight */
@@ -597,6 +595,34 @@ static void screen_capture_cmd_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(300));
                 fn_key_state_update(false);
                 vTaskDelay(pdMS_TO_TICKS(600));
+            }
+            /* ma<deg> = command M0 to an absolute angle (0..359), centideg
+             * resolution — lets the harness sweep the disc and check that
+             * the menu bar tracks it between detents. */
+            else if (line[0] == 'm' && line[1] == 'a' && line[2] >= '0' &&
+                     line[2] <= '9') {
+                int deg = atoi(&line[2]);
+                if (deg >= 0 && deg < 360) {
+                    ESP_LOGI(TAG, "SIM: M0 -> %d.00 deg", deg);
+                    motor_comm_set_angle(0, (uint16_t)(deg * 100));
+                }
+            }
+            /* ng = trace the mode-nav selection bar (60 samples) */
+            else if (strcmp(line, "ng") == 0) {
+                ESP_LOGI(TAG, "SIM: trace menu bar");
+                mode_nav_debug_glide(60);
+            }
+            /* nv<n> = simulate M0 picking menu row n (bar still follows
+             * the disc, so this only changes the mode Fn-up selects) */
+            else if (line[0] == 'n' && line[1] == 'v' &&
+                     line[2] >= '0' && line[2] <= '9' && line[3] == '\0') {
+                uint8_t row = (uint8_t)(line[2] - '0');
+                if (row < mode_nav_visible_count()) {
+                    ESP_LOGI(TAG, "SIM: nav row %u (%s)", (unsigned)row,
+                             synthesizer_app_mode_name(mode_nav_mode_at(row)));
+                    mode_nav_set_selection(mode_nav_mode_at(row));
+                    mode_nav_debug_glide(40);
+                }
             }
             else if (strcmp(line, "nf0") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); fn_key_state_update(true); }
             else if (strcmp(line, "nf1") == 0) { ESP_LOGI(TAG, "SIM: Fn UP");   fn_key_state_update(false); }
@@ -1595,6 +1621,15 @@ static void fn_key_state_update(bool pressed) {
             return;
         }
 
+        /* Seed the menu's live bar with where the disc is right now, so it
+         * starts under the disc instead of at the highlighted row.  Before
+         * mode_nav_open() so the bar is already placed when it appears. */
+        {
+            uint16_t m0_now = 0;
+            motor_comm_get_angle(0, &m0_now);
+            mode_nav_track_angle((float)m0_now);
+        }
+
         /* Enter the navigation overlay */
         mode_nav_open(s_current_mode);
 
@@ -1605,9 +1640,9 @@ static void fn_key_state_update(bool pressed) {
             ESP_LOGI(TAG, "Nav open: looper cascade disabled");
         }
 
-        /* M0 becomes a 7-detent traversal knob (one click per mode) */
+        /* M0 becomes a one-click-per-menu-entry traversal knob */
         motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, (uint8_t)SYNTH_MODE_COUNT);
+        motor_comm_set_detents(0, mode_nav_visible_count());
 
         /* M1 becomes a 101-detent volume knob (SPK or HP, auto by detect) */
         motor_comm_set_mode(1, MOTOR_MODE_DETENT);
@@ -1624,7 +1659,7 @@ static void fn_key_state_update(bool pressed) {
         }
         s_nav_m0_restore_pending  = false;   /* cancelled — re-armed on release */
         s_nav_m0_restore_start_ms = 0;
-        nav_m0_snap(s_nav_m0_home_cd[s_current_mode]);
+        nav_m0_snap(nav_m0_home_cd(s_current_mode));
 
         s_nav_last_m1_notch = 0xFF;
         s_nav_vol_mode      = -1;
@@ -1641,7 +1676,11 @@ static void fn_key_state_update(bool pressed) {
             s_nav_shown_output = 0xFF;
         }
         s_nav_vol_mode  = (int)s_current_mode;
-        ESP_LOGI(TAG, "Fn DOWN → mode nav (M0: %d det, M1: vol)", (int)SYNTH_MODE_COUNT);
+        ESP_LOGI(TAG, "Fn DOWN → mode nav (M0: %u det, M1: vol) "
+                 "home=%s @%u cd",
+                 (unsigned)mode_nav_visible_count(),
+                 synthesizer_app_mode_name(s_current_mode),
+                 (unsigned)nav_m0_home_cd(s_current_mode));
     } else {
         if (!mode_nav_is_active()) return;
 
@@ -1815,14 +1854,22 @@ static void synth_octave_poll_task(void *pvParameters)
 
         /* ── Notch routing: mode nav consumes M0+M1, else table callback ── */
         if (mode_nav_is_active()) {
+            /* The selection bar follows the continuous M0 angle (~50 Hz),
+             * so it tracks the disc between detents as well.  Own flag —
+             * independent of whether a notch changed. */
+            float m0_deg = 0.0f, m1_deg = 0.0f;
+            if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
+                mode_nav_track_angle(m0_deg);
+            }
+
             uint8_t m0_notch = 0, m1_notch = 0;
             if (motor_comm_poll_notches(&m0_notch, &m1_notch)) {
                 /* ── M0: ABSOLUTE angle mapping — notch 0..6 = mode index ── */
                 if (s_nav_m0_snap_pending) {
                     /* Disc is self-moving toward its home angle — ignore
                      * transient notch frames so modes don't flicker. */
-                } else if (m0_notch < (uint8_t)SYNTH_MODE_COUNT) {
-                    mode_nav_set_selection((synth_mode_t)m0_notch);
+                } else if (m0_notch < mode_nav_visible_count()) {
+                    mode_nav_set_selection(mode_nav_mode_at(m0_notch));
                 }
 
                 /* ── M1: absolute volume knob for the highlighted mode ── */
@@ -1878,7 +1925,7 @@ static void synth_octave_poll_task(void *pvParameters)
                 if (t_snap - s_nav_m0_snap_start_ms >= NAV_SNAP_SETTLE_MS) {
                     s_nav_m0_snap_pending = false;
                     motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-                    motor_comm_set_detents(0, (uint8_t)SYNTH_MODE_COUNT);
+                    motor_comm_set_detents(0, mode_nav_visible_count());
                 }
             }
 
@@ -1999,10 +2046,10 @@ static void restore_motor_runtime_state(void)
     if (mode_nav_is_active()) {
         synth_mode_t selection = mode_nav_get_selection();
         motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(0, (uint8_t)SYNTH_MODE_COUNT);
+        motor_comm_set_detents(0, mode_nav_visible_count());
         motor_comm_set_mode(1, MOTOR_MODE_DETENT);
         motor_comm_set_detents(1, 101);
-        nav_m0_snap(s_nav_m0_home_cd[selection]);
+        nav_m0_snap(nav_m0_home_cd(selection));
         if (mode_has_volume(selection)) {
             uint8_t volume = nav_mode_volume(selection,
                                              nav_active_volume_kind());
@@ -2266,6 +2313,12 @@ esp_err_t synthesizer_app_init(void) {
         if (nvs_get_u8(nvs_h, "cur_mode", &mode_u8) == ESP_OK &&
             mode_u8 < SYNTH_MODE_COUNT) {
             s_current_mode = (synth_mode_t)mode_u8;
+            if (mode_nav_index_of(s_current_mode) < 0) {
+                /* Mode was retired from the menu after it was saved. */
+                ESP_LOGW(TAG, "NVS: mode %u is not in the nav menu — "
+                              "falling back to Free Play", mode_u8);
+                s_current_mode = SYNTH_MODE_FREE_PLAY;
+            }
             ESP_LOGI(TAG, "NVS: restored mode → %s",
                      synthesizer_app_mode_name(s_current_mode));
         }
