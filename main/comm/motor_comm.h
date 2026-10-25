@@ -129,6 +129,7 @@ esp_err_t motor_comm_send_beat_pulse(uint8_t step, uint8_t velocity);
  * @param enable  true = cascade on, false = off
  * @return ESP_OK on send success
  */
+/** Enable the looper's M1→M0 cascade on Board B. */
 esp_err_t motor_comm_set_looper_cascade(bool enable);
 
 /* UART packet loss test */

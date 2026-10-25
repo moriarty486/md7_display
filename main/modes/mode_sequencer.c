@@ -1592,6 +1592,15 @@ void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch)
  *  Beat pulse
  * ═══════════════════════════════════════════════ */
 
+/* Board C's step length is shared by both pages: loopers step on the beat
+ * (48 ticks), the sequencer page on 16ths (12).  Re-pushes must match the
+ * page that is actually running or they retime the other page's clock. */
+static void push_pattern_len(void)
+{
+    uint8_t ticks = (synthesizer_app_current_page() == PAGE_LOOPER) ? 48 : 12;
+    sound_comm_set_pattern_len(16, ticks);
+}
+
 void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
 {
     s_last_pulse_us = esp_timer_get_time();
@@ -1603,7 +1612,7 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
                  (unsigned)s_pulse_log_left);
     }
     if (total_steps != 16) {
-        sound_comm_set_pattern_len(16);   /* Board C rebooted? re-push */
+        push_pattern_len();   /* Board C rebooted? re-push */
         sound_comm_set_bpm(s_bpm);
     }
     if (mode_nav_is_active()) return;
@@ -1951,7 +1960,7 @@ void seq_mode_enter(void)
 
     sound_comm_drums_on();
     sound_comm_set_bpm(s_bpm);
-    sound_comm_set_pattern_len(16);
+    sound_comm_set_pattern_len(16, 12);
     sound_comm_sequencer_run(true);
     sound_comm_sequencer_clear();
     /* Board C's pitch bend is global, so the octave another page's knob left
@@ -2022,7 +2031,7 @@ void seq_poll(void)
         }
         sound_comm_drums_on();
         sound_comm_set_bpm(s_bpm);
-        sound_comm_set_pattern_len(16);
+        push_pattern_len();
         sound_comm_sequencer_run(true);
     }
     s_c_last_alive = c_alive;
@@ -2037,7 +2046,7 @@ void seq_poll(void)
                      (unsigned)s_resync_attempts);
             sound_comm_drums_on();
             sound_comm_set_bpm(s_bpm);
-            sound_comm_set_pattern_len(16);
+            push_pattern_len();
             sound_comm_sequencer_run(true);
             if (s_resync_attempts >= 3 && s_start_pending) {
                 s_start_pending = false;      /* force start off-grid */

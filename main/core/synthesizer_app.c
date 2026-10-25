@@ -350,7 +350,7 @@ static void screen_capture_cmd_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    char line[8];
+    char line[24];   /* room for longer test commands */
     int  n = 0;
     for (;;) {
         char c;
@@ -377,6 +377,33 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
             /* Sequencer remote-test commands (same paths as the buttons) */
             else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
+            else if (strcmp(line, "lp") == 0) { ESP_LOGI(TAG, "SIM: mode -> LOOPER"); synthesizer_app_set_mode(SYNTH_MODE_LOOPER); }
+            else if (strcmp(line, "la3") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX3"); looper_handle_aux3(); }
+            /* lps0/lps1 = force looper PAUSE/PLAY (idempotent, for tests) */
+            else if (line[0] == 'l' && line[1] == 'p' && line[2] == 's' &&
+                     (line[3] == '0' || line[3] == '1') && line[4] == '\0') {
+                bool want = (line[3] == '1');
+                ESP_LOGI(TAG, "SIM: LOOPER %s", want ? "PLAY" : "PAUSE");
+                if (looper_is_playing() != want) looper_handle_aux3();
+            }
+            else if (strcmp(line, "lt") == 0) { looper_debug_trace(); }
+            /* lh0/lh1 = replay Board B's M0 grip edge (hold end / hold start)
+             * so the pause/resume path can be exercised from the console. */
+            else if (line[0] == 'l' && line[1] == 'h' &&
+                     (line[2] == '0' || line[2] == '1') && line[3] == '\0') {
+                ESP_LOGI(TAG, "SIM: M0 hold %s", line[2] == '1' ? "START" : "END");
+                looper_on_m0_hold(line[2] == '1');
+            }
+            /* lq = quick looper state (notches + step) */
+            else if (strcmp(line, "lq") == 0) {
+                float a0 = 0.0f, a1 = 0.0f;
+                motor_comm_get_angle_f(0, &a0);
+                motor_comm_get_angle_f(1, &a1);
+                ESP_LOGI(TAG, "LQ m0=%.1f m1=%.1f step=%u playing=%d",
+                         (double)a0, (double)a1,
+                         (unsigned)looper_get_cur_step(),
+                         (int)looper_is_playing());
+            }
             /* oc<n> = global octave (-2..+2) — same CMD the Beat & Sampler
              * page's octave knob sends; oc0 clears a leftover bend. */
             else if (line[0] == 'o' && line[1] == 'c' &&
@@ -613,6 +640,15 @@ static void screen_capture_cmd_task(void *arg)
                 if (deg >= 0 && deg < 360) {
                     ESP_LOGI(TAG, "SIM: M0 -> %d.00 deg", deg);
                     motor_comm_set_angle(0, (uint16_t)(deg * 100));
+                }
+            }
+            /* mb<deg> = M1 to an absolute angle (harness nudge, like ma) */
+            else if (line[0] == 'm' && line[1] == 'b' && line[2] >= '0' &&
+                     line[2] <= '9') {
+                int deg = atoi(&line[2]);
+                if (deg >= 0 && deg < 360) {
+                    ESP_LOGI(TAG, "SIM: M1 -> %d.00 deg", deg);
+                    motor_comm_set_angle(1, (uint16_t)(deg * 100));
                 }
             }
             /* fxs / fxx = open / close the Sound FX browser (Free Play AUX2) */
@@ -2055,6 +2091,7 @@ static void synth_octave_poll_task(void *pvParameters)
         else if (s_current_mode == SYNTH_MODE_CHORD) chord_mode_poll();
         else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_poll();
         else if (s_current_mode == SYNTH_MODE_SEQUENCER) seq_poll();
+        else if (s_current_mode == SYNTH_MODE_LOOPER) looper_poll();
 
         /* CONFIG_FREERTOS_HZ=100 → 1 tick = 10 ms. Must stay ≥1 tick:
          * a 0-tick delay returns immediately and busy-loops this task,
@@ -2104,6 +2141,11 @@ static void restore_motor_runtime_state(void)
 /* ================================================================ */
 /*  Public API                                                      */
 /* ================================================================ */
+synthesizer_page_t synthesizer_app_current_page(void)
+{
+    return s_current_page;
+}
+
 void synthesizer_app_show_page(synthesizer_page_t page) {
     ESP_LOGI(TAG, "show_page: %d (%s)", (int)page,
              page == PAGE_BOOT ? "Boot" :

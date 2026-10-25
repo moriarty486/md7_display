@@ -77,6 +77,16 @@ static int s_last_m1 = -1;
 
 /* ── Transport ─────────────────────────────── */
 static uint16_t s_bpm = 120;
+static bool     s_m0_hold_active = false;
+static bool     s_m0_hold_want   = false;
+static int64_t  s_m0_hold_us     = 0;
+/* A grip can last as long as the user likes, but a *lost* release edge must
+ * never leave the loop muted forever.  Board B gives up on its own after 15 s,
+ * so this only catches a link that never reports the end. */
+#define M0_HOLD_MAX_US 20000000LL
+static bool     s_c_alive_last   = false;
+static int64_t  s_last_pulse_us  = 0;
+static int64_t  s_last_restart_us = 0;
 
 /* ── Forward ────────────────────────────────── */
 static void jog_fire_step(uint8_t step);
@@ -106,6 +116,9 @@ void looper_mode_enter(void)
 
     s_cur_step  = 0;
     s_cur_voice = 0;
+    s_m0_hold_active = false;
+    s_m0_hold_want   = false;
+    s_last_pulse_us = esp_timer_get_time();
     s_mode      = LOOPER_MODE_PAUSE;
     s_playing   = false;
     s_last_m0   = -1;
@@ -119,7 +132,9 @@ void looper_mode_enter(void)
     /* Board C's AMY sequencer is the master clock: sync tempo + 16-step
      * pattern length, then start it so beat pulses drive M1 stepping. */
     sound_comm_set_bpm(s_bpm);
-    sound_comm_set_pattern_len(LOOPER_STEPS);
+    /* 16 steps span 4 bars → each step is one beat (48 ticks at PPQ 48),
+     * which also makes Board C's beat pulses arrive once per step. */
+    sound_comm_set_pattern_len(LOOPER_STEPS, 48);
     sound_comm_sequencer_run(true);
     ESP_LOGI(TAG, "Looper 16×7 entered | mode=EDIT | BPM=%d | cascade=ON", s_bpm);
 }
@@ -130,6 +145,8 @@ void looper_mode_exit(void)
     clear_sequencer();
     sound_comm_sequencer_run(false);  /* stop beat pulses to other modes */
     s_playing = false;
+    s_m0_hold_active = false;
+    s_m0_hold_want   = false;
     ESP_LOGI(TAG, "Looper mode exit | cascade=OFF");
 }
 
@@ -292,6 +309,71 @@ void looper_handle_aux1(void)
     /* AUX1 currently unused in looper — pattern is always editable in PAUSE */
 }
 
+/* Board C is the master clock; if it ever stops (a missed hold edge, a B or C
+ * reboot) nothing would be scheduled again.  Restart it when playing but
+ * silent for a couple of seconds. */
+void looper_poll(void)
+{
+    /* Apply a hold edge reported by Board B (app task only).  Board B can keep
+     * reporting a hold long after the hand is gone (it latches while the
+     * transport is stopped), so a start edge is only honoured while rolling
+     * and never for longer than a grip can last.  Otherwise a stale edge muted
+     * the loop the instant PLAY was pressed. */
+    int64_t hold_now = esp_timer_get_time();
+    bool hold_want = s_m0_hold_want;
+    if (hold_want && (hold_now - s_m0_hold_us) > M0_HOLD_MAX_US) {
+        hold_want = false;      /* lost release edge: resume anyway */
+        s_m0_hold_want = false;
+        ESP_LOGW(TAG, "M0 hold stale (>%d s) — resuming", (int)(M0_HOLD_MAX_US / 1000000));
+    }
+    if (s_mode == LOOPER_MODE_PLAY && hold_want != s_m0_hold_active) {
+        s_m0_hold_active = hold_want;
+        s_m0_hold_us = hold_now;
+        if (!s_m0_hold_active) {
+            s_last_pulse_us = hold_now;   /* don't trip the clock watchdog */
+            s_last_restart_us = 0;
+        }
+        sound_comm_sequencer_run(!s_m0_hold_active);
+        ESP_LOGI(TAG, "M0 hold %s — loop %s",
+                 s_m0_hold_active ? "start" : "end",
+                 s_m0_hold_active ? "paused" : "resumed");
+    }
+    if (s_mode != LOOPER_MODE_PLAY) {
+        s_m0_hold_want   = false;   /* nothing to hold while stopped */
+        s_m0_hold_active = false;
+        s_c_alive_last = sound_comm_is_alive();
+        return;
+    }
+
+    /* Board C came back (reboot / brown-out): its pattern and clock are gone,
+     * so push the whole looper state again. */
+    bool alive = sound_comm_is_alive();
+    if (alive && !s_c_alive_last) {
+        ESP_LOGW(TAG, "Board C back — re-pushing looper state");
+        sound_comm_drums_on();
+        sound_comm_set_bpm(s_bpm);
+        sound_comm_set_pattern_len(LOOPER_STEPS, 48);
+        schedule_full_pattern();
+        sound_comm_sequencer_run(true);
+        s_last_pulse_us = esp_timer_get_time();
+    }
+    s_c_alive_last = alive;
+
+    if (s_m0_hold_active) return;
+    int64_t now = esp_timer_get_time();
+    if (s_last_pulse_us == 0) {
+        s_last_pulse_us = now;
+        return;
+    }
+    if (now - s_last_pulse_us < 2000000) return;
+    if (now - s_last_restart_us < 2000000) return;
+    s_last_restart_us = now;
+    s_last_pulse_us = now;
+    ESP_LOGW(TAG, "no beat pulses — restarting Board C clock");
+    sound_comm_set_bpm(s_bpm);
+    sound_comm_sequencer_run(true);
+}
+
 void looper_handle_aux3(void)
 {
     ESP_LOGI(TAG, "AUX3 entry: s_mode=%d s_playing=%d", (int)s_mode, (int)s_playing);
@@ -299,13 +381,26 @@ void looper_handle_aux3(void)
         sound_comm_drums_off();
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
+        /* Manual nudging again: M0 may drive M1. */
+        motor_comm_set_looper_cascade(true);
     } else if (s_mode == LOOPER_MODE_PAUSE) {
         /* Board C's sequencer is the master clock — beat pulses command
          * M1 to advance, and the encoder notch drives the steps. */
         sound_comm_drums_on();
         sound_comm_set_bpm(s_bpm);
+        /* Always restart Board C's clock: a hold or a previous stop may have
+         * left it off, and then nothing would ever be scheduled again. */
+        sound_comm_sequencer_run(true);
+        /* Transport start is authoritative: whatever Board B reported while we
+         * were stopped is history, so begin with a clean (unheld) transport. */
+        s_m0_hold_want   = false;
+        s_m0_hold_active = false;
+        s_m0_hold_us     = esp_timer_get_time();
+        s_last_pulse_us  = s_m0_hold_us;
         s_mode      = LOOPER_MODE_PLAY;
         s_playing   = true;
+        /* The beat now owns M1 — tell Board B to stop letting M0 drive it. */
+        motor_comm_set_looper_cascade(true);
     }
     /* EDIT mode: AUX3 does nothing */
     ESP_LOGI(TAG, "AUX3 → %s", s_playing ? "PLAY" : "PAUSE");
@@ -358,8 +453,34 @@ static void clear_sequencer(void)
  *  Beat Sync (Board C → Board A)
  * ═══════════════════════════════════════════════ */
 
+/* Debug: 60 x 100 ms trace of the discs and the step the looper follows. */
+void looper_debug_trace(void)
+{
+    ESP_LOGI(TAG, "TRACE begin mode=%d playing=%d step=%u",
+             (int)s_mode, (int)s_playing, (unsigned)s_cur_step);
+    for (int i = 0; i < 60; i++) {
+        float a0 = 0.0f, a1 = 0.0f;
+        motor_comm_get_angle_f(0, &a0);
+        motor_comm_get_angle_f(1, &a1);
+        ESP_LOGI(TAG, "T%02d step=%2u m0=%7.2f n0=%d m1=%7.2f n1=%d %s",
+                 i, (unsigned)s_cur_step, (double)a0, s_last_m0,
+                 (double)a1, s_last_m1, s_playing ? "PLAY" : "PAUSE");
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    ESP_LOGI(TAG, "TRACE end");
+}
+
+/* Board B reports the M0 grip from its UART RX task — never talk to Board C
+ * from there, just record the request and let looper_poll() (app task) do it. */
+void looper_on_m0_hold(bool held)
+{
+    s_m0_hold_want = held;
+    s_m0_hold_us   = esp_timer_get_time();   /* a start edge only counts if fresh */
+}
+
 void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
 {
+    s_last_pulse_us = esp_timer_get_time();
     if (s_mode != LOOPER_MODE_PLAY) return;
 
     /* The motor always tries to advance one notch per beat — even while

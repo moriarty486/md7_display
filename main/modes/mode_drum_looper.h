@@ -6,10 +6,10 @@
  *  FN + key reassigns that voice's sound.
  *
  *  ── Motors ──────────────────────────────────
- *  M0 = sub‑zone (4 detents, 0-3)   "second hand"
- *  M1 = zone     (4 detents, 0-3)   "minute hand"
- *  Combined step = M1×4 + M0  →  0..15
- *  M0 wrap‑around advances M1 (cascade).
+ *  M1 = step head  (16 detents = 4 bars at 4/4) — the step authority
+ *  M0 = bar head   ( 4 detents = 1 bar)         — slaved 1:1 to M1
+ *  Step = M1 notch % 16; M0 is pushed one detent for every M1 detent
+ *  (Board B cascade), so one M0 turn always spans one bar.
  *  Jogging either motor fires notes at crossed steps.
  *
  *  ── Modes ───────────────────────────────────
@@ -47,7 +47,13 @@ extern const char *looper_drum_names[LOOPER_VOICES]; /* display name */
 /* ── Public API ─────────────────────────────── */
 
 void looper_mode_enter(void);
+
+/** Periodic tick: keeps Board C's clock alive while playing. */
+void looper_poll(void);
 void looper_mode_exit(void);
+
+/** Debug: 6 s trace of M0/M1 angles + notches + the followed step. */
+void looper_debug_trace(void);
 
 /** Motor notch handler — implements cascade logic. */
 void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch);
@@ -85,6 +91,9 @@ uint32_t looper_get_drum_highlight(uint8_t voice_idx);
 
 /** Beat sync pulse from Board C (PLAY mode only). */
 void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
+
+/** Board B says the M0 grip started/ended: pause/resume the loop. */
+void looper_on_m0_hold(bool held);
 
 #ifdef __cplusplus
 }

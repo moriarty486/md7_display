@@ -53,6 +53,8 @@ typedef enum {
 esp_err_t synthesizer_app_init(void);
 void synthesizer_app_run(void);
 void synthesizer_app_show_page(synthesizer_page_t page);
+/** Page currently on screen (lets shared comms code pick per-page timing). */
+synthesizer_page_t synthesizer_app_current_page(void);
 
 /** Re-apply the current mode's motor table (+ mode-specific motor
  *  restore) — used after an overlay took M0 over (SFX browser / Beat &

@@ -1815,9 +1815,12 @@ esp_err_t sound_comm_sequencer_run(bool on)
     return sound_comm_send_frame_fast(CMD_SEQUENCER_RUN, data, sizeof(data));
 }
 
-esp_err_t sound_comm_set_pattern_len(uint8_t len)
+esp_err_t sound_comm_set_pattern_len(uint8_t len, uint8_t step_ticks)
 {
-    uint8_t data[1] = { len };
+    /* PPQ 48: 12 ticks = one 16th (sequencer page), 48 = one beat
+     * (drum looper, whose 16 steps span 4 bars). */
+    if (step_ticks == 0) step_ticks = 12;
+    uint8_t data[2] = { len, step_ticks };
     return sound_comm_send_frame_fast(CMD_SET_PATTERN_LEN, data, sizeof(data));
 }
 

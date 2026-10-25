@@ -13,6 +13,7 @@
 
 #include "comm/motor_comm.h"
 #include "core/cmd_protocol.h"
+#include "modes/mode_drum_looper.h"
 #include "core/pin_config_a.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
@@ -208,9 +209,17 @@ static void motor_comm_rx_task(void *pvParameters)
                     taskEXIT_CRITICAL(&s_state_mux);
                 } else if (cmd == CMD_MANUAL_OVERRIDE && data_idx >= 2) {
                     uint8_t motor = buf[1];
-                    ESP_LOGI(TAG, "MANUAL_OVERRIDE motor=%u", motor);
+                    /* Optional second byte: 1 = held, 0 = released. */
+                    bool held = (data_idx >= 3) ? (buf[2] != 0) : true;
+                    ESP_LOGI(TAG, "MANUAL_OVERRIDE motor=%u held=%d", motor,
+                             (int)held);
                     extern atomic_bool s_m0_manual_override;
-                    if (motor == 0) s_m0_manual_override = true;
+                    if (motor == 0) {
+                        /* Free Play only ever clears this on mode entry, so
+                         * keep it sticky; the loop listens to both edges. */
+                        if (held) s_m0_manual_override = true;
+                        looper_on_m0_hold(held);
+                    }
                 } else if (cmd == CMD_MOTOR_STATUS && data_idx >= 8) {
                     uint16_t a0 = ((uint16_t)buf[1] << 8) | buf[2];
                     uint16_t a1 = ((uint16_t)buf[3] << 8) | buf[4];

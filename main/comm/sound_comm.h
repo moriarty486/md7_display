@@ -462,7 +462,7 @@ esp_err_t sound_comm_set_bpm(uint16_t bpm);
 esp_err_t sound_comm_sequencer_run(bool on);
 
 /** Set the beat-hook pattern length on Board C (steps per cycle). */
-esp_err_t sound_comm_set_pattern_len(uint8_t len);
+esp_err_t sound_comm_set_pattern_len(uint8_t len, uint8_t step_ticks);
 
 /** Clear all scheduled sequencer events. */
 esp_err_t sound_comm_sequencer_clear(void);
