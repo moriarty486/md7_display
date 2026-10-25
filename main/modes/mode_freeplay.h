@@ -26,6 +26,12 @@ extern lv_obj_t *s_fp_pitch_label;
 
 /* ── Public API ────────────────────────────────── */
 
+/** Debug: pin the VU meter at a bar count (0 = back to live audio). */
+void freeplay_debug_force_vu(uint8_t level);
+
+/** Set the top chip's patch-name text (handles font/height for long names). */
+void freeplay_set_engine_name(const char *name);
+
 /** Send current patch to Board C if changed, update display. */
 void freeplay_update(float m0_deg, float m1_deg, int8_t octave);
 

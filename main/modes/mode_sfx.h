@@ -11,6 +11,11 @@
 #define SFX_NUM_FX     258
 #define SFX_NUM_SLOTS  360
 
+/* M0 is a 36-detent knob and each click steps exactly one slot.  Also used
+ * by the browser UI to convert the continuous angle into a list offset, so
+ * the row block follows the knob instead of only moving per click. */
+#define SFX_M0_CLICK_DETENTS  36
+
 #ifdef __cplusplus
 extern "C" {
 #endif

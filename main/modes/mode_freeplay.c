@@ -185,6 +185,21 @@ static lv_obj_t *s_fp_ui_root      = NULL;   /* hidden outside Free Play */
 static lv_obj_t *s_fp_engine_chip  = NULL;   /* patch chip (shared w/ sampler) */
 static lv_obj_t *s_fp_patch_lbl    = NULL;   /* "#123" inside chip */
 static lv_obj_t *s_fp_role_chip    = NULL;   /* M1 role chip */
+
+/* Patch name in the top chip.  The label needs a fixed height or LVGL's
+ * LONG_DOT cannot clip it to one line (it wraps and spills out of the chip);
+ * the longest names also drop to Montserrat 12 so they still fit whole. */
+static void fp_set_engine_name_locked(const char *name)
+{
+    if (!s_fp_engine_label) return;
+    size_t len = name ? strlen(name) : 0;
+    const lv_font_t *font = (len > 29) ? &lv_font_montserrat_10
+                          : (len > 26) ? &lv_font_montserrat_12
+                                       : &lv_font_montserrat_14;
+    lv_obj_set_style_text_font(s_fp_engine_label, font, 0);
+    lv_obj_set_height(s_fp_engine_label, (len > 29) ? 13 : (len > 26) ? 15 : 17);
+    lv_label_set_text(s_fp_engine_label, name ? name : "");
+}
 static lv_obj_t *s_fp_oct_seg[5]   = { NULL };  /* octave meter segments */
 static int8_t    s_fp_last_octave  = -99;
 static uint32_t  s_fp_accent_color = 0x00FFCC;
@@ -340,13 +355,14 @@ static void freeplay_ui_refresh_role(void)
  * true-circular 270° lv_arc + cyan tip) and a wide 20-segment neon VU
  * meter along the bottom edge.  All drawn with LVGL primitives (project
  * convention — remote SVGs are not usable on-device). */
-#define MD_FADER_H   48
-#define MD_VU_BARS   20
+#define MD_FADER_H   42
+#define MD_FADER_Y   80     /* track top: 80..122, labels at 124 */
+#define MD_VU_BARS   22    /* 22 x 2 px = the window's 44 px inner height */
 /* Neon VU palette: green below 80 %, red from the segment that first
  * lights once the level passes 80 % (segment 16 of 20 spans 80-85 %). */
-#define MD_VU_GREEN    0x39FF14
-#define MD_VU_RED      0xFF2D2D
-#define MD_VU_RED_FROM 16
+#define MD_VU_GREEN    0x34D399   /* same green as the patch-number column */
+#define MD_VU_RED      0xD6285B   /* cherry / purple-leaning red */
+#define MD_VU_RED_FROM 18  /* top 4 bars */
 /* Repaint cap for the meter: with notes sounding the level stream moves
  * at up to 50 Hz, and every level-change repaint costs a render area —
  * 25 Hz is visually identical for a level meter. */
@@ -396,22 +412,36 @@ static float s_wave_gain = 6.0f;   /* display auto-gain (AMY output is quiet) */
 static int16_t s_chip_sync_val  = INT16_MIN;
 static int8_t  s_chip_sync_role = -1;
 
+/* Role chip text: drop to Montserrat 12 for the widest strings so a full
+ * value such as "BEND +100" still fits the chip instead of being clipped. */
+static void fp_role_chip_set(const char *txt)
+{
+    if (!s_fp_pitch_label) return;
+    bool small = txt && strlen(txt) > 8;
+    lv_obj_set_style_text_font(s_fp_pitch_label,
+                               small ? &lv_font_montserrat_12
+                                     : &lv_font_montserrat_14, 0);
+    lv_label_set_text(s_fp_pitch_label, txt ? txt : "");
+}
+
 /* "FILT 64" — the role chip doubles as the live value readout. */
 static void fp_role_chip_refresh_text(void)
 {
     if (!s_fp_pitch_label) return;
     if (s_disc_mode != FP_DISC_FREE) return;   /* the disc mode owns the chip */
+    char buf[24];
     if (s_m1_role == M1_BEND) {
-        lv_label_set_text_fmt(s_fp_pitch_label, "%s %+d",
-                              s_m1_role_names[s_m1_role], (int)s_pval[s_m1_role]);
+        snprintf(buf, sizeof(buf), "%s %+d",
+                 s_m1_role_names[s_m1_role], (int)s_pval[s_m1_role]);
     } else if (s_m1_role == M1_FTYPE) {
-        lv_label_set_text_fmt(s_fp_pitch_label, "%s %s",
-                              s_m1_role_names[s_m1_role],
-                              s_ftype_names[fp_ftype_zone(s_pval[s_m1_role])]);
+        snprintf(buf, sizeof(buf), "%s %s",
+                 s_m1_role_names[s_m1_role],
+                 s_ftype_names[fp_ftype_zone(s_pval[s_m1_role])]);
     } else {
-        lv_label_set_text_fmt(s_fp_pitch_label, "%s %d",
-                              s_m1_role_names[s_m1_role], (int)s_pval[s_m1_role]);
+        snprintf(buf, sizeof(buf), "%s %d",
+                 s_m1_role_names[s_m1_role], (int)s_pval[s_m1_role]);
     }
+    fp_role_chip_set(buf);
 }
 
 /* Redraw the envelope curve + faders from the A/D/S/R values. */
@@ -426,11 +456,11 @@ static void fp_md_env_update(void)
     if (lvgl_port_lock(0)) {
         /* Curve: rise to peak, decay to sustain, plateau, release.
          * Segment widths follow A/D/R, plateau height follows S.
-         * Box is 72×46 at (268,20): 3-4 px inner padding all round. */
-        const int x0 = 3, x1 = 68, y_top = 4, y_bot = 41;
-        int xa = x0 + 2 + (v[0] * 16) / 127;
-        int xd = xa + 4 + (v[1] * 16) / 127;
-        int xr = x1 - 2 - (v[3] * 16) / 127;
+         * Box is 75x54 at (258,22): 3-4 px inner padding all round. */
+        const int x0 = 3, x1 = 70, y_top = 4, y_bot = 49;
+        int xa = x0 + 2 + (v[0] * 14) / 127;
+        int xd = xa + 4 + (v[1] * 14) / 127;
+        int xr = x1 - 2 - (v[3] * 14) / 127;
         if (xd > xr - 4) xd = xr - 4;
         int ys = y_bot - ((y_bot - y_top) * v[2]) / 127;
         s_md_env_pts[0].x = x0; s_md_env_pts[0].y = y_bot;
@@ -450,9 +480,9 @@ static void fp_md_env_update(void)
             } else {
                 lv_obj_remove_flag(s_md_fader_fill[i], LV_OBJ_FLAG_HIDDEN);
                 lv_obj_set_size(s_md_fader_fill[i], 4, h);
-                lv_obj_set_y(s_md_fader_fill[i], 70 + MD_FADER_H - 1 - h);
+                lv_obj_set_y(s_md_fader_fill[i], MD_FADER_Y + MD_FADER_H - 1 - h);
             }
-            lv_obj_set_y(s_md_fader_thumb[i], 70 + MD_FADER_H - 3 - h);
+            lv_obj_set_y(s_md_fader_thumb[i], MD_FADER_Y + MD_FADER_H - 3 - h);
         }
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
@@ -476,11 +506,11 @@ static void fp_md_vol_update(void)
     if (lvgl_port_lock(0)) {
         lv_arc_set_value(s_md_vol_arc, (int32_t)vol);
 
-        /* Cyan tip dot riding the arc lane (centre (389,53), r 17.5) */
+        /* Cyan tip dot riding the arc lane (centre (381,57), r 17.5) */
         float ang = (135.0f + 270.0f * (float)vol / 100.0f) * 3.14159265f / 180.0f;
         lv_obj_set_pos(s_md_vol_dot,
-                       (lv_coord_t)(lroundf(389.0f + 17.5f * cosf(ang)) - 2),
-                       (lv_coord_t)(lroundf(53.0f + 17.5f * sinf(ang)) - 2));
+                       (lv_coord_t)(lroundf(381.0f + 17.5f * cosf(ang)) - 2),
+                       (lv_coord_t)(lroundf(57.0f + 17.5f * sinf(ang)) - 2));
         lv_obj_remove_flag(s_md_vol_dot, LV_OBJ_FLAG_HIDDEN);
 
         /* Readout of the active output only */
@@ -567,7 +597,7 @@ static void fp_md_vu_paint(void)
             s_md_vu_lit[i] = lit;
             uint32_t col = lit
                 ? (uint32_t)((i >= MD_VU_RED_FROM) ? MD_VU_RED : MD_VU_GREEN)
-                : 0x18181E;   /* unlit */
+                : 0x080810;   /* unlit = window fill, so it disappears */
             lv_obj_set_style_bg_color(s_md_meter_bar[i], lv_color_hex((int)col), 0);
             lv_obj_set_style_border_color(s_md_meter_bar[i], lv_color_hex((int)col), 0);
             any = true;
@@ -582,12 +612,20 @@ static void fp_md_vu_paint(void)
 /* Real VU: Board C streams its output peak (50 Hz) while this page is
  * shown.  Instant attack onto the received level; 20-bar meter with
  * 50 ms/bar decay (~1 s full-scale fall). */
+static uint8_t s_vu_force = 0;   /* debug: non-zero pins the meter level */
+
+void freeplay_debug_force_vu(uint8_t level)
+{
+    s_vu_force = level;
+}
+
 static void fp_md_vu_step(void)
 {
     int64_t now = esp_timer_get_time();
 
-    uint8_t lvl = sound_comm_get_vu_level();
-    int8_t target = 0;
+    bool forced = (s_vu_force != 0);
+    uint8_t lvl = forced ? 100 : sound_comm_get_vu_level();
+    int8_t target = forced ? (int8_t)s_vu_force : 0;
     if (lvl > 0) {
         target = (int8_t)(((int)lvl * MD_VU_BARS + 99) / 100);   /* ceil */
         if (target < 1) target = 1;
@@ -595,6 +633,9 @@ static void fp_md_vu_step(void)
     }
 
     if (target >= s_md_vu_level) {
+        s_md_vu_level = target;
+        s_md_vu_step_us = now;
+    } else if (forced) {
         s_md_vu_level = target;
         s_md_vu_step_us = now;
     } else if (s_md_vu_level > 0 && now - s_md_vu_step_us >= 50000) {
@@ -672,8 +713,8 @@ static void fp_md_wave_update(void)
         v = (int32_t)((float)v * s_wave_gain);
         if (v > 127)  v = 127;
         if (v < -127) v = -127;
-        s_md_wave_pts[i].x = 2 + (i * 85) / (m - 1);
-        s_md_wave_pts[i].y = 23 - (v * 19) / 127;  /* centred in the 90×46 box */
+        s_md_wave_pts[i].x = 2 + (i * 80) / (m - 1);
+        s_md_wave_pts[i].y = 50 - (v * 46) / 127;  /* centred in the 85x100 box */
     }
 
     if (lvgl_port_lock(0)) {
@@ -708,10 +749,12 @@ static void fp_md_panel_create(void)
 {
     static const char *fader_lbl = "ADSR";
 
-    /* Envelope curve display (72×46 box at (268,20), curve starts hidden) */
-    fp_make_rect(s_fp_ui_root, 268, 20, 72, 46, 0x080810, 0x1E1E26);
+    /* Envelope curve display — directly above the A/D/S/R faders
+     * (75x54 box at (258,22), flush with the patch chip's right edge;
+     * the fader tracks start at y = 80) */
+    fp_make_rect(s_fp_ui_root, 258, 22, 75, 54, 0x080810, 0x1E1E26);
     s_md_env_line = lv_line_create(s_fp_ui_root);
-    lv_obj_set_pos(s_md_env_line, 268, 20);
+    lv_obj_set_pos(s_md_env_line, 258, 22);
     lv_obj_set_style_line_width(s_md_env_line, 2, 0);
     lv_obj_set_style_line_color(s_md_env_line, lv_color_hex(0x7B61FF), 0);
     lv_obj_set_style_line_rounded(s_md_env_line, true, 0);
@@ -720,33 +763,34 @@ static void fp_md_panel_create(void)
 
     /* A/D/S/R faders — 4 columns, 17 px pitch */
     for (int i = 0; i < 4; i++) {
-        lv_coord_t cx = (lv_coord_t)(271 + i * 17);
-        s_md_fader_track[i] = fp_make_rect(s_fp_ui_root, cx + 5, 70, 6,
+        lv_coord_t cx = (lv_coord_t)(259 + i * 19);
+        s_md_fader_track[i] = fp_make_rect(s_fp_ui_root, cx + 4, MD_FADER_Y, 8,
                                            MD_FADER_H, 0x17171C, 0x232330);
         s_md_fader_fill[i] = fp_make_rect(s_fp_ui_root, cx + 6,
-                                          70 + MD_FADER_H - 3, 4, 2,
+                                          MD_FADER_Y + MD_FADER_H - 3, 4, 2,
                                           0x7B61FF, 0x7B61FF);
         lv_obj_set_style_radius(s_md_fader_fill[i], 2, 0);
         lv_obj_add_flag(s_md_fader_fill[i], LV_OBJ_FLAG_HIDDEN);
-        s_md_fader_thumb[i] = fp_make_rect(s_fp_ui_root, cx + 3,
-                                           70 + MD_FADER_H - 3, 10, 6,
+        s_md_fader_thumb[i] = fp_make_rect(s_fp_ui_root, cx + 2,
+                                           MD_FADER_Y + MD_FADER_H - 4, 12, 7,
                                            0x2A2A38, 0x7B61FF);
         lv_obj_set_style_radius(s_md_fader_thumb[i], 2, 0);
 
         lv_obj_t *lab = lv_label_create(s_fp_ui_root);
         lv_label_set_text_fmt(lab, "%c", fader_lbl[i]);
         lv_obj_set_style_text_color(lab, lv_color_hex(0x606078), 0);
-        lv_obj_set_style_text_font(lab, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(lab, &lv_font_montserrat_12, 0);
         lv_obj_set_style_pad_all(lab, 0, 0);
         lv_obj_set_width(lab, 16);
         lv_obj_set_style_text_align(lab, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(lab, cx + 2, 120);
+        lv_obj_set_height(lab, 15);       /* same band as the VIB 0 chip */
+        lv_obj_set_pos(lab, cx + 2, 127);
         s_md_fader_lbl[i] = lab;
     }
 
     /* VIB readout (it has no knob on the panel) — sits in the OSC column's
      * empty bottom-left corner; lights up while VIB owns the AUX3 edit. */
-    s_md_vib_chip = fp_make_rect(s_fp_ui_root, 2, 110, 56, 16,
+    s_md_vib_chip = fp_make_rect(s_fp_ui_root, 174, 128, 80, 14,
                                  0x101720, 0x2A3448);
     s_md_vib_lbl = lv_label_create(s_md_vib_chip);
     lv_label_set_text(s_md_vib_lbl, "VIB 0");
@@ -761,13 +805,13 @@ static void fp_md_panel_create(void)
      * LP12/LP24/BP/HP type selector in the bottom row's free cells.
      * Name above, value below; BEND bipolar (0..254, centre 127). */
     for (int i = 0; i < 6; i++) {
-        lv_coord_t cx = (lv_coord_t)(165 + (i % 4) * 29);
-        lv_coord_t cy = (lv_coord_t)((i < 4) ? 50 : 104);
+        lv_coord_t cx = (lv_coord_t)(113 + (i % 4) * 40);   /* label box starts at x=95 */
+        lv_coord_t cy = (lv_coord_t)((i < 4) ? 49 : 111);
         uint32_t col = s_fp_role_colors[M1_BEND + i];
 
         lv_obj_t *kring = lv_obj_create(s_fp_ui_root);
-        lv_obj_set_size(kring, 24, 24);
-        lv_obj_set_pos(kring, cx - 12, cy - 12);
+        lv_obj_set_size(kring, 32, 32);
+        lv_obj_set_pos(kring, cx - 16, cy - 16);
         lv_obj_set_style_radius(kring, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(kring, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(kring, 3, 0);
@@ -777,8 +821,8 @@ static void fp_md_panel_create(void)
         s_md_knob_ring[i] = kring;
 
         s_md_knob_arc[i] = lv_arc_create(s_fp_ui_root);
-        lv_obj_set_size(s_md_knob_arc[i], 24, 24);
-        lv_obj_set_pos(s_md_knob_arc[i], cx - 12, cy - 12);
+        lv_obj_set_size(s_md_knob_arc[i], 32, 32);
+        lv_obj_set_pos(s_md_knob_arc[i], cx - 16, cy - 16);
         lv_arc_set_rotation(s_md_knob_arc[i], 135);
         lv_arc_set_bg_angles(s_md_knob_arc[i], 0, 270);
         lv_arc_set_range(s_md_knob_arc[i], 0, (i == 0) ? 254 : 127);
@@ -800,7 +844,8 @@ static void fp_md_panel_create(void)
         lv_obj_set_style_pad_all(klab, 0, 0);
         lv_obj_set_width(klab, 36);
         lv_obj_set_style_text_align(klab, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(klab, cx - 18, cy - 24);
+        lv_obj_set_height(klab, 13);      /* trim the empty tail of the line */
+        lv_obj_set_pos(klab, cx - 18, cy - 30);
 
         s_md_knob_val[i] = lv_label_create(s_fp_ui_root);
         lv_label_set_text(s_md_knob_val[i], "0");
@@ -809,20 +854,23 @@ static void fp_md_panel_create(void)
         lv_obj_set_style_pad_all(s_md_knob_val[i], 0, 0);
         lv_obj_set_width(s_md_knob_val[i], 36);
         lv_obj_set_style_text_align(s_md_knob_val[i], LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(s_md_knob_val[i], cx - 18, cy + 14);
+        lv_obj_set_height(s_md_knob_val[i], 13);
+        lv_obj_set_pos(s_md_knob_val[i], cx - 18, cy + 18);
     }
 
     /* Filter-type selector — 2×2 cluster in the bottom row's free cells
      * (design node 1:2's LP / BP / HP buttons + AMY's 24 dB LPF).  The
      * outline lights up while TYPE owns the AUX3 edit. */
-    s_md_ftype_frame = fp_make_rect(s_fp_ui_root, 204, 79, 66, 39,
+    s_md_ftype_frame = fp_make_rect(s_fp_ui_root, 174, 81, 80, 44,
                                     0x000000, 0x22222A);
     lv_obj_set_style_bg_opa(s_md_ftype_frame, LV_OPA_TRANSP, 0);
     lv_obj_set_style_radius(s_md_ftype_frame, 4, 0);
     for (int i = 0; i < 4; i++) {
-        lv_coord_t bx = (lv_coord_t)(207 + (i % 2) * 31);
-        lv_coord_t by = (lv_coord_t)((i < 2) ? 82 : 100);
-        s_md_ftype_btn[i] = fp_make_rect(s_fp_ui_root, bx, by, 30, 15,
+        /* Seated evenly in the 88x44 frame: 2 px margins, 4 px gaps
+         * (2 + 40 + 4 + 40 + 2 = 88 and 2 + 18 + 4 + 18 + 2 = 44). */
+        lv_coord_t bx = (lv_coord_t)(176 + (i % 2) * 40);
+        lv_coord_t by = (lv_coord_t)((i < 2) ? 83 : 105);
+        s_md_ftype_btn[i] = fp_make_rect(s_fp_ui_root, bx, by, 36, 18,
                                          0x101720, 0x2A3448);
         s_md_ftype_lbl[i] = lv_label_create(s_md_ftype_btn[i]);
         lv_label_set_text(s_md_ftype_lbl[i], s_ftype_names[i]);
@@ -836,7 +884,7 @@ static void fp_md_panel_create(void)
      * the project's proven gauge primitive) + hub + cyan tip dot */
     lv_obj_t *ring = lv_obj_create(s_fp_ui_root);
     lv_obj_set_size(ring, 38, 38);
-    lv_obj_set_pos(ring, 370, 34);
+    lv_obj_set_pos(ring, 362, 38);
     lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(ring, 3, 0);
@@ -846,7 +894,7 @@ static void fp_md_panel_create(void)
 
     s_md_vol_arc = lv_arc_create(s_fp_ui_root);
     lv_obj_set_size(s_md_vol_arc, 38, 38);
-    lv_obj_set_pos(s_md_vol_arc, 370, 34);
+    lv_obj_set_pos(s_md_vol_arc, 362, 38);
     lv_arc_set_rotation(s_md_vol_arc, 135);   /* 270° gauge, open at the bottom */
     lv_arc_set_bg_angles(s_md_vol_arc, 0, 270);
     lv_arc_set_range(s_md_vol_arc, 0, 100);
@@ -862,7 +910,7 @@ static void fp_md_panel_create(void)
 
     lv_obj_t *hub = lv_obj_create(s_fp_ui_root);
     lv_obj_set_size(hub, 18, 18);
-    lv_obj_set_pos(hub, 380, 44);
+    lv_obj_set_pos(hub, 372, 48);
     lv_obj_set_style_radius(hub, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(hub, lv_color_hex(0x1C1C24), 0);
     lv_obj_set_style_bg_opa(hub, LV_OPA_COVER, 0);
@@ -885,34 +933,49 @@ static void fp_md_panel_create(void)
     lv_obj_set_style_text_color(s_md_vol_cap, lv_color_hex(0x606078), 0);
     lv_obj_set_style_text_font(s_md_vol_cap, &lv_font_montserrat_14, 0);
     lv_obj_set_style_pad_all(s_md_vol_cap, 0, 0);
-    lv_obj_set_width(s_md_vol_cap, 78);
+    lv_obj_set_width(s_md_vol_cap, 85);
     lv_label_set_long_mode(s_md_vol_cap, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_md_vol_cap, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s_md_vol_cap, 348, 18);
+    lv_obj_set_pos(s_md_vol_cap, 339, 22);
 
     s_md_vol_val = lv_label_create(s_fp_ui_root);
     lv_label_set_text(s_md_vol_val, "--");
     lv_obj_set_style_text_color(s_md_vol_val, lv_color_hex(0x00CFFF), 0);
     lv_obj_set_style_text_font(s_md_vol_val, &lv_font_montserrat_14, 0);
     lv_obj_set_style_pad_all(s_md_vol_val, 0, 0);
-    lv_obj_set_width(s_md_vol_val, 78);
+    lv_obj_set_width(s_md_vol_val, 85);
     lv_obj_set_style_text_align(s_md_vol_val, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s_md_vol_val, 348, 73);
+    lv_obj_set_pos(s_md_vol_val, 339, 80);
 
     /* VU — 20 slim segments stacked vertically under the VOL knob
-     * (design node 1:2's OUTPUT meter), bottom-up like a level meter */
+     * (design node 1:2's OUTPUT meter), bottom-up like a level meter, in a
+     * rounded window like the waveform scope.  Created before the bars so
+     * the meter draws on top. */
+    lv_obj_t *vu_win = fp_make_rect(s_fp_ui_root, 339, 96, 85, 46,
+                                    0x080810, 0x1E1E26);
+    /* Children are clipped by the window's rounded corners, so the lit
+     * fill follows the same rounded outline as the scope frame. */
+    lv_obj_set_style_clip_corner(vu_win, true, 0);
+
     for (int i = 0; i < MD_VU_BARS; i++) {
-        s_md_meter_bar[i] = fp_make_rect(s_fp_ui_root,
-                                         363, (lv_coord_t)(126 - i * 2), 48, 2,
-                                         0x18181E, 0x18181E);
-        lv_obj_set_style_radius(s_md_meter_bar[i], 1, 0);
+        /* Child coords are relative to the window's content box (inside its
+         * 1 px border), so 0/42 is the exact bottom-left inner corner. */
+        s_md_meter_bar[i] = fp_make_rect(vu_win,
+                                         0, (lv_coord_t)(42 - i * 2), 83, 2,
+                                         0x080810, 0x080810);
+        /* Square, borderless segments that touch the window's inner edges —
+         * the window's clip_corner rounds the lit fill for us. */
+        lv_obj_set_style_radius(s_md_meter_bar[i], 0, 0);
+        lv_obj_set_style_border_width(s_md_meter_bar[i], 0, 0);
     }
 }
 
 void freeplay_ui_create(lv_obj_t *parent)
 {
     /* Engine chip — centred horizontally (always visible) */
-    s_fp_engine_chip = fp_make_rect(parent, 109, 0, 210, 20, 0x141B2A,
+    /* Three chips across the top, 4 px margins + 8 px gaps:
+     *   4 | 85 FREE PLAY | 6 | 238 patch name | 6 | 85 BEND | 4   = 428 */
+    s_fp_engine_chip = fp_make_rect(parent, 95, 0, 238, 20, 0x141B2A,
                                     s_fp_accent_color);
 
     /* Patch name — child of chip, centred, ellipsised if too long */
@@ -920,7 +983,8 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_label_set_text(s_fp_engine_label, "Engine: --");
     lv_obj_set_style_text_color(s_fp_engine_label, lv_color_hex(0x00FFCC), 0);
     lv_obj_set_style_text_font(s_fp_engine_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_width(s_fp_engine_label, 160);  /* leaves a gap before #patch */
+    lv_obj_set_width(s_fp_engine_label, 194);  /* leaves a gap before #patch */
+    lv_obj_set_height(s_fp_engine_label, 17);  /* one line — DOT clips */
     /* No infinite scroll animation — a repeat animation keeps invalidating
      * the label forever and the display never goes idle. */
     lv_label_set_long_mode(s_fp_engine_label, LV_LABEL_LONG_DOT);
@@ -931,7 +995,8 @@ void freeplay_ui_create(lv_obj_t *parent)
     s_fp_patch_lbl = lv_label_create(s_fp_engine_chip);
     lv_label_set_text(s_fp_patch_lbl, "#0");
     lv_obj_set_style_text_color(s_fp_patch_lbl, lv_color_hex(0x7A7F8C), 0);
-    lv_obj_set_style_text_font(s_fp_patch_lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_fp_patch_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_height(s_fp_patch_lbl, 15);
     lv_obj_align(s_fp_patch_lbl, LV_ALIGN_RIGHT_MID, -8, 0);
 
     /* Free Play-only decorations live under this transparent root */
@@ -946,14 +1011,15 @@ void freeplay_ui_create(lv_obj_t *parent)
     lv_obj_add_flag(s_fp_ui_root, LV_OBJ_FLAG_HIDDEN);
 
     /* Disc-mode chip — left of the patch chip (AUX1 cycles it) */
-    s_fp_disc_chip = fp_make_rect(s_fp_ui_root, 6, 0, 98, 20, 0x141B2A,
+    s_fp_disc_chip = fp_make_rect(s_fp_ui_root, 4, 0, 85, 20, 0x141B2A,
                                   s_disc_mode_colors[s_disc_mode]);
     s_fp_disc_label = lv_label_create(s_fp_disc_chip);
     lv_label_set_text(s_fp_disc_label, s_disc_mode_names[s_disc_mode]);
     lv_obj_set_style_text_color(s_fp_disc_label,
                                 lv_color_hex((int)s_disc_mode_colors[s_disc_mode]), 0);
     lv_obj_set_style_text_font(s_fp_disc_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_width(s_fp_disc_label, 98);   /* full chip width → centred */
+    lv_obj_set_width(s_fp_disc_label, 85);   /* full chip width → centred */
+    lv_obj_set_height(s_fp_disc_label, 17);  /* one line — never wraps */
     lv_label_set_long_mode(s_fp_disc_label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_fp_disc_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_all(s_fp_disc_label, 0, 0);
@@ -962,31 +1028,34 @@ void freeplay_ui_create(lv_obj_t *parent)
     /* 5-segment octave meter — lives UNDER the waveform window with the
      * same 90-px span (the lit segment's colour shows the octave). */
     for (int i = 0; i < 5; i++) {
-        s_fp_oct_seg[i] = fp_make_rect(s_fp_ui_root, 6 + i * 18, 76, 16, 16,
+        s_fp_oct_seg[i] = fp_make_rect(s_fp_ui_root, 4 + i * 17, 124, 16, 18,
                                        0x000000, 0x2A3448);
     }
 
     /* Waveform scope — top-left of the panel (128-sample trace from
      * Board C at 50 Hz while this page is shown); 90 px wide, the same
      * width as the role chip next to the patch name. */
-    fp_make_rect(s_fp_ui_root, 6, 24, 90, 46, 0x080810, 0x1E1E26);
+    /* 85 px wide so it lines up with the FREE PLAY chip (4..89);
+     * 100 px tall so only a 2 px gap is left above the octave meter */
+    fp_make_rect(s_fp_ui_root, 4, 22, 85, 100, 0x080810, 0x1E1E26);
     s_md_wave_line = lv_line_create(s_fp_ui_root);
-    lv_obj_set_pos(s_md_wave_line, 6, 24);
+    lv_obj_set_pos(s_md_wave_line, 4, 22);
     lv_obj_set_style_line_width(s_md_wave_line, 2, 0);
-    lv_obj_set_style_line_color(s_md_wave_line, lv_color_hex(0x00CFFF), 0);
+    lv_obj_set_style_line_color(s_md_wave_line, lv_color_hex(0x00FFCC), 0);
     lv_obj_set_style_line_rounded(s_md_wave_line, true, 0);
     lv_obj_set_style_pad_all(s_md_wave_line, 0, 0);
     lv_obj_add_flag(s_md_wave_line, LV_OBJ_FLAG_HIDDEN);   /* shows on first frame */
 
     /* M1 role chip — slim, stuck to the right edge */
-    s_fp_role_chip = fp_make_rect(s_fp_ui_root, 334, 0, 90, 20, 0x1E1428,
+    s_fp_role_chip = fp_make_rect(s_fp_ui_root, 339, 0, 85, 20, 0x1E1428,
                                   s_fp_role_colors[s_m1_role]);
     s_fp_pitch_label = lv_label_create(s_fp_role_chip);
     lv_label_set_text(s_fp_pitch_label, s_m1_role_names[s_m1_role]);
     lv_obj_set_style_text_color(s_fp_pitch_label,
                                 lv_color_hex((int)s_fp_role_colors[s_m1_role]), 0);
     lv_obj_set_style_text_font(s_fp_pitch_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_width(s_fp_pitch_label, 90);   /* full chip width → always centred */
+    lv_obj_set_width(s_fp_pitch_label, 85);   /* full chip width → always centred */
+    lv_obj_set_height(s_fp_pitch_label, 17);
     lv_obj_set_style_text_align(s_fp_pitch_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_all(s_fp_pitch_label, 0, 0);
     lv_obj_center(s_fp_pitch_label);
@@ -1631,12 +1700,20 @@ static void fp_sample_labels(void)
             /* Slot names still in flight (boot paint) — do NOT flash the
              * misleading "- reserved -"; leave the name blank until the
              * load_info.json sync repaints it. */
-            lv_label_set_text(s_fp_engine_label, "");
+            fp_set_engine_name_locked("");
         } else {
-            lv_label_set_text(s_fp_engine_label,
-                              sfx_get_patch_name(s_user_slot));
+            fp_set_engine_name_locked(sfx_get_patch_name(s_user_slot));
         }
     }
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
+}
+
+/* Public variant for synthesizer_app.c (takes the LVGL lock itself). */
+void freeplay_set_engine_name(const char *name)
+{
+    if (!lvgl_port_lock(0)) return;
+    fp_set_engine_name_locked(name);
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
 }
@@ -1648,7 +1725,7 @@ static void fp_patch_labels(void)
     if (s_fp_engine_label) {
         const char *name = (s_current_patch < NUM_PATCHES)
                                ? s_patch_names[s_current_patch] : "?";
-        lv_label_set_text(s_fp_engine_label, name);
+        fp_set_engine_name_locked(name);
     }
     if (s_fp_patch_lbl)
         lv_label_set_text_fmt(s_fp_patch_lbl, "#%d", (int)s_current_patch);
@@ -1824,7 +1901,7 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
         if (lvgl_port_lock(0)) {
             if (s_fp_engine_label) {
                 const char *name = (s_current_patch < NUM_PATCHES) ? s_patch_names[s_current_patch] : "?";
-                lv_label_set_text(s_fp_engine_label, name);
+                fp_set_engine_name_locked(name);
             }
             if (s_fp_patch_lbl) {
                 lv_label_set_text_fmt(s_fp_patch_lbl, "#%d", (int)s_current_patch);

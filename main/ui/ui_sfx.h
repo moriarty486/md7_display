@@ -48,6 +48,10 @@ void sfx_page_set_hooks(sfx_slot_name_fn name_fn, sfx_slot_marker_fn marker_fn);
 /** Repaint the list window for slot `fx_id` (0..359). */
 void sfx_page_update(uint16_t fx_id, const char *name);
 
+
+/** Harness hook: log the next `samples` row-slide frames. */
+void sfx_page_debug_scroll(uint16_t samples);
+
 /** Pitch-tune view contents (SFX_VIEW_TUNE): the active value big on the
  *  left + both values below + the slot's name in the right column. */
 void sfx_page_set_tune(uint16_t slot, const char *name, int8_t semi,

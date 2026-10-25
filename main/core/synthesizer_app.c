@@ -555,6 +555,14 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "mv100") == 0) { ESP_LOGI(TAG, "SIM: mic vol -> 100"); synthesizer_app_set_mic_vol(100); }
             else if (strcmp(line, "vu") == 0) { sound_comm_set_vu_stream(true); ESP_LOGI(TAG, "SIM: VU stream ON"); }
             else if (strcmp(line, "vu?") == 0) { ESP_LOGI(TAG, "vu? level=%u", (unsigned)sound_comm_get_vu_level()); }
+            /* vuf<n> = pin the VU meter at n bars (0 = live audio) */
+            else if (line[0] == 'v' && line[1] == 'u' && line[2] == 'f') {
+                int n = atoi(&line[3]);
+                if (n < 0) n = 0;
+                if (n > 22) n = 22;
+                freeplay_debug_force_vu((uint8_t)n);
+                ESP_LOGI(TAG, "SIM: VU forced to %d bars", n);
+            }
             else if (strcmp(line, "vb") == 0) { s_vu_probe_max = 0; s_vu_probe_start_us = esp_timer_get_time(); s_vu_probe_active = true; ESP_LOGI(TAG, "SIM: VU probe armed (5s)"); }
             else if (strcmp(line, "vr?") == 0) { s_vu_probe_active = false; ESP_LOGI(TAG, "vu probe max=%u", (unsigned)s_vu_probe_max); }
             /* ut = toggle Board C USB-Audio role (same path as the
@@ -606,6 +614,26 @@ static void screen_capture_cmd_task(void *arg)
                     ESP_LOGI(TAG, "SIM: M0 -> %d.00 deg", deg);
                     motor_comm_set_angle(0, (uint16_t)(deg * 100));
                 }
+            }
+            /* fxs / fxx = open / close the Sound FX browser (Free Play AUX2) */
+            else if (strcmp(line, "fxs") == 0) {
+                ESP_LOGI(TAG, "SIM: SFX browser open");
+                sfx_mode_enter();
+                synthesizer_app_show_page(PAGE_SFX);
+            }
+            else if (strcmp(line, "fxx") == 0) {
+                ESP_LOGI(TAG, "SIM: SFX browser close");
+                sfx_mode_exit();
+                synthesizer_app_show_page(PAGE_MAIN);
+            }
+            /* sg = trace the SFX row-slide (60 samples) */
+            else if (strcmp(line, "sg") == 0) {
+                float a = 0.0f;
+                motor_comm_get_angle_f(0, &a);
+                ESP_LOGI(TAG, "SIM: trace sfx scroll (M0=%.1f° fx=%u active=%d)",
+                         (double)a, (unsigned)sfx_get_current_fx(),
+                         (int)sfx_mode_is_active());
+                sfx_page_debug_scroll(60);
             }
             /* ng = trace the mode-nav selection bar (60 samples) */
             else if (strcmp(line, "ng") == 0) {
@@ -795,7 +823,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_SFX], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_SFX], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_SFX], 0, 0);
-    lv_obj_set_style_pad_all(s_page_objs[PAGE_SFX], 4, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_SFX], 0, 0);   /* full-bleed list */
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_SFX], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_SFX], LV_OBJ_FLAG_HIDDEN);
     sfx_page_create(s_page_objs[PAGE_SFX]);
@@ -1278,13 +1306,10 @@ static void fn_key_poll(void) {
                             ? PAGE_BEAT_SAMPLER
                             : (s_current_mode == SYNTH_MODE_SEQUENCER
                                    ? PAGE_SEQUENCER : PAGE_MAIN));
-                    if (s_current_mode == SYNTH_MODE_FREE_PLAY &&
-                        lvgl_port_lock(0)) {
+                    if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
                         /* Update engine label with selected FX */
-                        if (s_fp_engine_label)
-                            lv_label_set_text(s_fp_engine_label,
-                                              sfx_get_patch_name(sfx_get_current_fx()));
-                        lvgl_port_unlock();
+                        freeplay_set_engine_name(
+                            sfx_get_patch_name(sfx_get_current_fx()));
                     }
                     if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
                         beat_sampler_on_sfx_closed();

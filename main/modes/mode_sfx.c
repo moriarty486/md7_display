@@ -33,54 +33,55 @@ static uint16_t s_fx_id = 0;
  * Reset to the full range by every sfx_mode_enter(). */
 static uint16_t s_range_min = 0;
 static uint16_t s_range_max = SFX_NUM_SLOTS - 1;
-static float    s_entry_angle = -1.0f;  /* M0 angle at entry — moved from = FX changes */
 static uint16_t s_last_fx = 0xFFFF;    /* last displayed FX */
-static int16_t  s_angle_slot = -1;
-static int8_t   s_angle_direction = 0;
-static uint32_t s_rebaseline_generation = 0;
-static bool     s_rebaseline_pending = false;
-/* Disc jump in progress (sfx_mode_set_fx): browsing is paused and the
- * tracker is re-baselined on the REST position once the dial stops —
- * tracking the glide let an overshoot leave the slot one too high. */
-static bool     s_jump_pending = false;
-static float    s_jump_last_angle = 0.0f;
-static uint8_t  s_jump_stable_cnt = 0;
 
-#define SFX_SLOT_HYSTERESIS_DEG 0.20f
-#define SFX_SLOT_REVERSE_HYSTERESIS_DEG 0.70f
+/* M0 is a 12-detent click knob and each click steps exactly one slot, so the
+ * browse position is the accumulated click count — not the absolute angle
+ * (which would only give 12 reachable positions per turn). */
+static bool    s_notch_valid = false;
+static uint8_t s_notch_last  = 0;   /* accepted M0 detent index, 0..35 */
 
-static uint16_t sfx_stable_angle_slot(float angle_deg)
+/* Entering the browser (or jumping the disc) makes the motor settle onto a
+ * detent, and every detent it crosses on the way would count as a click.
+ * Browsing therefore waits for the disc to rest, then baselines the notch. */
+static bool    s_baseline_pending = true;
+static float   s_baseline_last_angle = 0.0f;
+static uint8_t s_baseline_stable = 0;
+
+static void sfx_baseline_arm(void)
 {
-    if (s_angle_slot < 0) {
-        s_angle_slot = (int16_t)lroundf(angle_deg) % SFX_NUM_SLOTS;
-        if (s_angle_slot < 0) s_angle_slot += SFX_NUM_SLOTS;
-        s_angle_direction = 0;
-        return (uint16_t)s_angle_slot;
-    }
+    s_baseline_pending = true;
+    s_baseline_stable  = 0;
+}
 
-    float forward_threshold = 0.5f +
-        (s_angle_direction < 0 ? SFX_SLOT_REVERSE_HYSTERESIS_DEG
-                               : SFX_SLOT_HYSTERESIS_DEG);
-    float backward_threshold = 0.5f +
-        (s_angle_direction > 0 ? SFX_SLOT_REVERSE_HYSTERESIS_DEG
-                               : SFX_SLOT_HYSTERESIS_DEG);
-    for (;;) {
-        float diff = angle_deg - (float)s_angle_slot;
-        if (diff > 180.0f) diff -= 360.0f;
-        if (diff < -180.0f) diff += 360.0f;
-        if (diff > forward_threshold) {
-            s_angle_slot = (s_angle_slot + 1) % SFX_NUM_SLOTS;
-            s_angle_direction = 1;
-            forward_threshold = 0.5f + SFX_SLOT_HYSTERESIS_DEG;
-        } else if (diff < -backward_threshold) {
-            s_angle_slot = (s_angle_slot - 1 + SFX_NUM_SLOTS) %
-                           SFX_NUM_SLOTS;
-            s_angle_direction = -1;
-            backward_threshold = 0.5f + SFX_SLOT_HYSTERESIS_DEG;
-        } else {
-            return (uint16_t)s_angle_slot;
-        }
+/* Steps since the last call.
+ *
+ * A hysteretic detent index derived from the knob angle: it advances only
+ * once the angle is `hys` detents past the index, which is >90x the disc's
+ * static dither, so vibration can never produce a phantom step.  A full turn
+ * is always exactly SFX_M0_CLICK_DETENTS steps.
+ */
+static int sfx_track(float deg)
+{
+    const int   detents = SFX_M0_CLICK_DETENTS;
+    const float step    = 360.0f / (float)detents;
+    const float hys     = 0.55f;
+
+    float rel = deg / step - (float)s_notch_last;
+    if (rel >  (float)detents * 0.5f) rel -= (float)detents;
+    if (rel < -(float)detents * 0.5f) rel += (float)detents;
+
+    int steps = 0;
+    while (rel >  hys) { steps++; rel -= 1.0f; }
+    while (rel < -hys) { steps--; rel += 1.0f; }
+
+    if (steps != 0) {
+        int n = (int)s_notch_last + steps;
+        n %= detents;
+        if (n < 0) n += detents;
+        s_notch_last = (uint8_t)n;
     }
+    return steps;
 }
 
 /* ═══════════════════════════════════════════════════
@@ -94,10 +95,9 @@ bool sfx_mode_is_active(void)
 
 void sfx_mode_restore_motor_state(void)
 {
-    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-    motor_comm_set_detents(0, SFX_NUM_SLOTS);
-    s_rebaseline_generation = motor_comm_get_status_generation();
-    s_rebaseline_pending = true;
+    motor_comm_set_mode(0, MOTOR_MODE_FINE_DETENT);
+    motor_comm_set_detents(0, SFX_M0_CLICK_DETENTS);
+    sfx_baseline_arm();      /* re-baseline once the disc has re-settled */
 }
 
 uint16_t sfx_get_current_fx(void)
@@ -121,21 +121,20 @@ void sfx_mode_enter(void)
     s_range_min = 0;                    /* default: browse everything */
     s_range_max = SFX_NUM_SLOTS - 1;
 
-    /* Capture entry angle so we don't auto-switch FX on first poll */
-    float raw = 0.0f;
-    motor_comm_get_angle_f(0, &raw);
-    s_entry_angle = raw;
-    s_angle_slot = -1;
-    sfx_stable_angle_slot(raw);
+    /* Baseline once the disc has settled on its detent — entering the
+     * browser must never change the selection by itself. */
+    sfx_baseline_arm();
     s_last_fx = s_fx_id;  /* prevent spurious update on re-entry */
 
-    /* M0: 360 detents — one per degree, one slot each.  Slots 258..359
-     * are reserved for future user-defined FX. */
-    motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-    motor_comm_set_detents(0, SFX_NUM_SLOTS);
+    /* M0: 36 detents, one slot per click (see SFX_M0_CLICK_DETENTS).
+     * FINE_DETENT keeps the soft click model at this spacing — the stiff
+     * spring law hunts (visible wobble) at 10° cells.  Slots 258..359 are
+     * the user WAV slots. */
+    motor_comm_set_mode(0, MOTOR_MODE_FINE_DETENT);
+    motor_comm_set_detents(0, SFX_M0_CLICK_DETENTS);
 
-    ESP_LOGI(TAG, "SFX browser entered (fx=%d: %s, M0=%.1f\u00b0)", s_fx_id,
-             sfx_get_patch_name(s_fx_id), (double)s_entry_angle);
+    ESP_LOGI(TAG, "SFX browser entered (fx=%d: %s)", s_fx_id,
+             sfx_get_patch_name(s_fx_id));
 }
 
 void sfx_mode_enter_passive(void)
@@ -167,17 +166,8 @@ void sfx_mode_set_fx(uint16_t slot)
     if (slot < s_range_min)      slot = s_range_min;
     else if (slot > s_range_max) slot = s_range_max;
     s_fx_id = slot;
-    /* Jump the disc onto the slot (1 slot = 1°) and pause tracking until
-     * the dial rests; the poll then re-baselines on the rest position. */
-    s_angle_slot = -1;
-    s_angle_direction = 0;
-    motor_comm_set_angle(0, (uint16_t)(slot * 100));
-    float raw = 0.0f;
-    motor_comm_get_angle_f(0, &raw);
-    s_entry_angle = raw;
-    s_jump_pending = true;
-    s_jump_last_angle = raw;
-    s_jump_stable_cnt = 0;
+    /* Detents crossed by the jump itself must not count as clicks. */
+    sfx_baseline_arm();
     if (s_apply && slot < SFX_NUM_FX) {
         sound_comm_set_sound_fx(slot);
     }
@@ -282,13 +272,7 @@ void sfx_tune_handle_aux2(void)
     sfx_page_set_view(SFX_VIEW_PATCH, "Sound FX", "M0 select  AUX2 exit");
     sfx_page_set_actions(NULL, NULL, NULL);
     synthesizer_app_restore_mode_motors();
-    /* Re-baseline browsing on the resting disc */
-    float raw = 0.0f;
-    motor_comm_get_angle_f(0, &raw);
-    s_entry_angle = raw;
-    s_angle_slot = -1;
-    sfx_stable_angle_slot(raw);
-    s_jump_pending = false;
+    sfx_baseline_arm();      /* browsing resumes from the resting detent */
     sfx_page_update(s_fx_id, sfx_get_patch_name(s_fx_id));
 }
 
@@ -387,50 +371,41 @@ void sfx_mode_poll(void)
         return;
     }
 
-    /* Disc jump in flight: wait for it to rest, then re-baseline on the
-     * rest position (no browsing while the dial is moving). */
-    if (s_jump_pending) {
-        float a = 0.0f;
-        motor_comm_get_angle_f(0, &a);
-        if (fabsf(a - s_jump_last_angle) < 0.25f) {
-            if (++s_jump_stable_cnt >= 4) {
-                s_angle_slot = -1;
-                s_entry_angle = a;
-                sfx_stable_angle_slot(a);
-                s_jump_pending = false;
+    int clicks = 0;
+    float knob_deg = 0.0f;
+    uint8_t notch = 0, m1_notch = 0;
+    motor_comm_get_angle_f(0, &knob_deg);
+    bool have_notch = motor_comm_poll_notches(&notch, &m1_notch);
+
+    /* Wait for the disc to rest, then baseline the detent index on the
+     * nearest detent.  Steps are only counted from that point on (see
+     * sfx_baseline_arm). */
+    if (s_baseline_pending) {
+        /* Only arm on fresh motor telemetry: before the first status frame
+         * knob_deg reads 0, and arming there would count the whole distance
+         * to the disc's real position as clicks when the data arrives. */
+        if (have_notch && fabsf(knob_deg - s_baseline_last_angle) < 0.25f) {
+            if (++s_baseline_stable >= 4) {
+                int q = (int)lroundf(knob_deg / (360.0f / (float)SFX_M0_CLICK_DETENTS))
+                        % SFX_M0_CLICK_DETENTS;
+                if (q < 0) q += SFX_M0_CLICK_DETENTS;
+                s_notch_last = (uint8_t)q;   /* settled: index = nearest detent */
+                s_baseline_pending = false;
             }
-        } else {
-            s_jump_stable_cnt = 0;
-            s_jump_last_angle = a;
+        } else if (have_notch) {
+            s_baseline_stable = 0;
+            s_baseline_last_angle = knob_deg;
         }
-        return;
+    } else if (have_notch) {
+        clicks = sfx_track(knob_deg);
     }
 
-    if (s_rebaseline_pending) {
-        if (motor_comm_get_status_generation() == s_rebaseline_generation) return;
-        motor_comm_get_angle_f(0, &s_entry_angle);
-        s_angle_slot = -1;
-        sfx_stable_angle_slot(s_entry_angle);
-        s_rebaseline_pending = false;
-        return;
-    }
-
-    float m0_deg = 0.0f;
-    motor_comm_get_angle_f(0, &m0_deg);  /* degrees [0, 360), 0.01° res */
-
-    /* Follow Board B's 360-detent active region. The extra 0.2° beyond
-     * each midpoint prevents a resting boundary from alternating slots. */
-    uint16_t previous_slot = (uint16_t)s_angle_slot;
-    uint16_t slot = sfx_stable_angle_slot(m0_deg);
-
-    if (slot != previous_slot) {
-        s_entry_angle = m0_deg;
-
-        /* Clamp into the active browse range (loader: 258..359) — the dial
-         * region below the range all reads as the first slot. */
-        if (slot < s_range_min)      slot = s_range_min;
-        else if (slot > s_range_max) slot = s_range_max;
-
+    if (clicks != 0) {
+        int32_t slot32 = (int32_t)s_fx_id + clicks;
+        if (slot32 < (int32_t)s_range_min) slot32 = s_range_min;
+        if (slot32 > (int32_t)s_range_max) slot32 = s_range_max;
+        uint16_t slot = (uint16_t)slot32;
+        ESP_LOGI(TAG, "SFX: M0 %+d click(s) → slot %u", clicks, (unsigned)slot);
         if (slot != s_fx_id) {
             s_fx_id = slot;
             if (s_apply) {
@@ -472,16 +447,6 @@ void sfx_mode_poll(void)
         }
     }
 
-    if (slot == previous_slot) return;
-
-    /* Diagnostic: log every ~2s */
-    static int poll_cnt = 0;
-    if (++poll_cnt >= 200) {
-        poll_cnt = 0;
-        ESP_LOGI(TAG, "SFX poll: M0=%.1f°  slot=%u/%u  %s",
-                 (double)m0_deg, (unsigned)s_fx_id, (unsigned)SFX_NUM_SLOTS - 1,
-                 sfx_get_patch_name(s_fx_id));
-    }
 }
 
 /* ═══════════════════════════════════════════════════
