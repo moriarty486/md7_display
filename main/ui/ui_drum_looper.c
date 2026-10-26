@@ -136,7 +136,7 @@ void sequencer_page_create(lv_obj_t *parent)
     lv_label_set_text(s_title_right, "Drum Looper");
     lv_obj_set_style_text_color(s_title_right, lv_color_hex(0x00FFCC), 0);
     lv_obj_set_style_text_font(s_title_right, &lv_font_montserrat_16, 0);
-    lv_obj_set_pos(s_title_right, 1, 2);
+    lv_obj_set_pos(s_title_right,0, 2);
 
     s_bpm_val_lbl = lv_label_create(parent);
     lv_label_set_text(s_bpm_val_lbl, "120");
@@ -144,7 +144,7 @@ void sequencer_page_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_bpm_val_lbl, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_align(s_bpm_val_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_bpm_val_lbl, 42);
-    lv_obj_set_pos(s_bpm_val_lbl, 226, 2);
+    lv_obj_set_pos(s_bpm_val_lbl, 232, 2);
 
     s_bpm_unit_lbl = lv_label_create(parent);
     lv_label_set_text(s_bpm_unit_lbl, "BPM");
@@ -222,7 +222,7 @@ void sequencer_page_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_step_lbl, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_align(s_step_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_step_lbl, 26);   /* fixed width → no shift */
-    lv_obj_set_pos(s_step_lbl, 316, 2);
+    lv_obj_set_pos(s_step_lbl, 320, 2);
 
     s_status_lbl = lv_label_create(parent);
     lv_label_set_text(s_status_lbl, "PAUSE");
@@ -230,7 +230,7 @@ void sequencer_page_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_align(s_status_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_status_lbl, 70);   /* fixed width → no shift */
-    lv_obj_set_pos(s_status_lbl, 350, 2);
+    lv_obj_set_pos(s_status_lbl, 345, 2);
 
 
 

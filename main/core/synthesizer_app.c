@@ -781,6 +781,35 @@ static void screen_capture_cmd_task(void *arg)
     }
 }
 
+/* TEMPORARY: 1 px white strip on the four screen edges.  Lives on the top
+ * layer so it stays visible over every page.  Delete edge_strips_create()
+ * (and its call below) to remove it. */
+static void edge_strips_create(void)
+{
+    static const lv_area_t edges[4] = {
+        { 0, 0, LCD_H_RES - 1, 0 },                        /* top    */
+        { 0, LCD_V_RES - 1, LCD_H_RES - 1, LCD_V_RES - 1 }, /* bottom */
+        { 0, 0, 0, LCD_V_RES - 1 },                        /* left   */
+        { LCD_H_RES - 1, 0, LCD_H_RES - 1, LCD_V_RES - 1 }, /* right  */
+    };
+    lv_obj_t *top = lv_layer_top();
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *o = lv_obj_create(top);
+        lv_obj_set_pos(o, edges[i].x1, edges[i].y1);
+        lv_obj_set_size(o, edges[i].x2 - edges[i].x1 + 1,
+                        edges[i].y2 - edges[i].y1 + 1);
+        lv_obj_set_style_bg_color(o, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(o, 0, 0);
+        lv_obj_set_style_outline_width(o, 0, 0);
+        lv_obj_set_style_radius(o, 0, 0);
+        lv_obj_set_style_pad_all(o, 0, 0);
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    }
+    ESP_LOGI(TAG, "edge strips: 1 px white frame on all four edges");
+}
+
 static void create_ui(lv_display_t *disp) {
     (void)disp;
 
@@ -1038,6 +1067,7 @@ static void create_ui(lv_display_t *disp) {
     mode_nav_page_create(s_page_objs[PAGE_MODE_NAV]);
     ESP_LOGI(TAG, "create_ui: mode nav");
 
+    //edge_strips_create();             /* TEMPORARY edge frame */
     s_current_page = PAGE_BOOT;
     ESP_LOGI(TAG, "create_ui: done");
     {
