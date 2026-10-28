@@ -277,11 +277,13 @@ static bool sfx_layout(void)
 void sfx_page_create(lv_obj_t *parent)
 {
     /* Title — same position/style as nav / drum looper */
+    /* Title geometry matches the Drum Looper page's title exactly
+     * (16 pt, teal, at x=0/y=2) so the pages read the same. */
     s_title_lbl = lv_label_create(parent);
     lv_label_set_text(s_title_lbl, "Sound FX");
-    lv_obj_set_style_text_color(s_title_lbl, lv_color_hex(C_TEXT_SEL), 0);
-    lv_obj_set_style_text_font(s_title_lbl, SFX_ROW_FONT, 0);
-    lv_obj_set_pos(s_title_lbl, 0, -2);
+    lv_obj_set_style_text_color(s_title_lbl, lv_color_hex(0x00FFCC), 0);
+    lv_obj_set_style_text_font(s_title_lbl, &lv_font_montserrat_16, 0);
+    lv_obj_set_pos(s_title_lbl, 0, 2);
 
     s_hint_lbl = lv_label_create(parent);
     lv_label_set_text(s_hint_lbl, "M0 select  AUX2 exit");
