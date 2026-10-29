@@ -1,4 +1,4 @@
-/* ui_dj_mixer.h — compact dual-deck DJ screen */
+/* ui_dj_mixer.h — single-deck Turntable screen */
 #pragma once
 
 #include "lvgl.h"
@@ -10,19 +10,19 @@ extern "C" {
 #endif
 
 typedef struct {
-	const char *selected[2];
-	const char *loaded[2];
-	uint8_t file_count;
+	const char *file;        /* loaded file, or the current selection    */
 	bool list_ready;
-	uint8_t cursor[2];
-	bool is_loaded[2];
-	bool is_loading[2];
-	bool is_playing[2];
-	uint32_t current_frame[2];
-	uint32_t total_frames[2];
-	uint8_t crossfader;
-	uint8_t master;
-	uint8_t eq_tilt;
+	bool is_loaded;
+	bool is_loading;
+	bool is_playing;
+	bool transport_on;
+	bool at_end;
+	uint8_t file_count;
+	uint8_t cursor;
+	int8_t pitch_pct;        /* -50 … +50                                 */
+	float platter_deg;       /* live M1 angle, 0 … 360                    */
+	uint32_t current_frame;
+	uint32_t total_frames;
 } dj_mixer_view_t;
 
 void dj_mixer_page_create(lv_obj_t *parent);

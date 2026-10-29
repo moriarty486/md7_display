@@ -54,7 +54,7 @@ static const synth_mode_t s_nav_modes[] = {
 
 static const char *const s_mode_names[SYNTH_MODE_COUNT] = {
     "Free Play", "Chord", "Drum Looper", "Beat & Sampler",
-    "Sequencer", "DJ Mixer", "Music Player", "Settings"
+    "Sequencer", "Turntable", "Music Player", "Settings"
 };
 
 static bool         s_active     = false;

@@ -139,17 +139,20 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=60,        .snap_on_enter=false },
         }
     },
-    /* ── DJ Mixer ──────────────────────────────── */
+    /* ── Turntable ─────────────────────────────── */
     [SYNTH_MODE_DJ_MIXER] = {
-        .mode_name = "DJ Mixer",
+        .mode_name = "Turntable",
         .track_octave = false,
         .on_angles = dj_mode_update_angles,
-        .on_notches = NULL,
+        .on_notches = dj_mode_handle_notches,
         .m = {
-            { .label="Deck A", .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=12, .snap_on_enter=false },
-            { .label="Deck B", .role=MOTOR_ROLE_DETENT_SELECTOR,
-              .detents=12, .snap_on_enter=false },
+            /* M0: ±50% pitch knob — 101 absolute detents, centre = 0% */
+            { .label="Pitch", .role=MOTOR_ROLE_DETENT_SELECTOR,
+              .detents=101, .snap_on_enter=false },
+            /* M1: motorised platter — velocity-driven while playing,
+             * free-spinning at rest and detented while browsing files. */
+            { .label="Platter", .role=MOTOR_ROLE_FREE_SPIN,
+              .detents=0, .snap_on_enter=false },
         }
     },
     /* ── Music Player ──────────────────────────── */

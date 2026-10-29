@@ -1,20 +1,48 @@
-/* ui_dj_mixer.c — compact dual-deck DJ screen */
+/* ui_dj_mixer.c — single-deck Turntable screen
+ *
+ * One WAV, one platter: the left panel is the live M1 record (progress ring,
+ * spinning marker), the right panel carries the file, transport state and the
+ * M0 ±50% pitch read-out. */
 #include "ui_dj_mixer.h"
 #include "esp_lvgl_port.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-#define DJ_A_COLOR 0x00DDC5
-#define DJ_B_COLOR 0xFF9A3D
-#define DJ_PANEL   0x11161C
-#define DJ_BORDER  0x2B333D
-#define DJ_MUTED   0x7D8996
+#define TT_ACCENT  0x00DDC5
+#define TT_NEG     0xFF9A3D
+#define TT_PANEL   0x11161C
+#define TT_BORDER  0x2B333D
+#define TT_MUTED   0x7D8996
+#define TT_TEXT    0xF2F5F7
+#define TT_BLUE    0x7DD3FF
+#define TT_WARN    0xFFCC44
+#define TT_DIM     0x42506A
 
-static lv_obj_t *s_platter[2];
-static lv_obj_t *s_file[2];
-static lv_obj_t *s_state[2];
-static lv_obj_t *s_xfade_fill;
-static lv_obj_t *s_master_fill;
-static lv_obj_t *s_mix_values;
+#define TT_PLATTER_SIZE  96
+#define TT_PITCH_SPAN    134   /* half of the 269 px pitch rail */
+#define TT_NAME_MAX      128
+
+/* Last painted values — the 30 fps platter refresh must only invalidate the
+ * needle, not re-lay-out every label on the page. */
+static int32_t s_last_arc       = -1;
+static int32_t s_last_rotation  = -1;
+static int32_t s_last_progress  = -1;
+static int8_t  s_last_playing   = -1;
+static int32_t s_last_pitch     = 1000;
+static char    s_last_state[16];
+static char    s_last_file[TT_NAME_MAX];
+static char    s_last_info[48];
+
+static lv_obj_t *s_arc;
+static lv_obj_t *s_needle;
+static lv_obj_t *s_state_deck;
+static lv_obj_t *s_state_head;
+static lv_obj_t *s_file;
+static lv_obj_t *s_info;
+static lv_obj_t *s_progress;
+static lv_obj_t *s_pitch_value;
+static lv_obj_t *s_pitch_fill;
 
 static lv_obj_t *make_panel(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
                             lv_coord_t w, lv_coord_t h)
@@ -22,165 +50,316 @@ static lv_obj_t *make_panel(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
     lv_obj_t *panel = lv_obj_create(parent);
     lv_obj_set_size(panel, w, h);
     lv_obj_set_pos(panel, x, y);
-    lv_obj_set_style_bg_color(panel, lv_color_hex(DJ_PANEL), 0);
+    lv_obj_set_style_bg_color(panel, lv_color_hex(TT_PANEL), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(panel, 1, 0);
-    lv_obj_set_style_border_color(panel, lv_color_hex(DJ_BORDER), 0);
+    lv_obj_set_style_border_color(panel, lv_color_hex(TT_BORDER), 0);
     lv_obj_set_style_radius(panel, 5, 0);
     lv_obj_set_style_pad_all(panel, 0, 0);
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE);
     return panel;
+}
+
+static lv_obj_t *make_circle(lv_obj_t *parent, lv_coord_t size,
+                             lv_coord_t x, lv_coord_t y,
+                             uint32_t background, uint32_t border,
+                             lv_coord_t border_width)
+{
+    lv_obj_t *circle = lv_obj_create(parent);
+    lv_obj_set_size(circle, size, size);
+    lv_obj_set_pos(circle, x, y);
+    lv_obj_set_style_radius(circle, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(circle, lv_color_hex((int)background), 0);
+    lv_obj_set_style_bg_opa(circle,
+        background == 0 ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(circle, border_width, 0);
+    lv_obj_set_style_border_color(circle, lv_color_hex((int)border), 0);
+    lv_obj_set_style_pad_all(circle, 0, 0);
+    lv_obj_clear_flag(circle, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(circle, LV_OBJ_FLAG_CLICKABLE);
+    return circle;
 }
 
 static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
                             lv_coord_t x, lv_coord_t y, lv_coord_t width,
-                            uint32_t color, lv_text_align_t align)
+                            lv_coord_t height, uint32_t color,
+                            const lv_font_t *font, lv_text_align_t align)
 {
     lv_obj_t *label = lv_label_create(parent);
     lv_label_set_text(label, text);
     lv_obj_set_pos(label, x, y);
     lv_obj_set_width(label, width);
+    if (height > 0) lv_obj_set_height(label, height);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(label, align, 0);
     lv_obj_set_style_text_color(label, lv_color_hex((int)color), 0);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(label, font, 0);
     return label;
 }
 
-static void create_deck(lv_obj_t *parent, uint8_t deck, lv_coord_t x,
-                        uint32_t color)
+/* ── Platter ─────────────────────────────────────
+ * Panel origin (5,16); the platter is a 96 px ring at (16,2) inside it, so
+ * the record centre in panel coordinates is (64,50).  The needle pivots on
+ * that exact point. */
+static void create_platter(lv_obj_t *deck)
 {
-    lv_obj_t *panel = make_panel(parent, x, 18, 124, 88);
-    make_label(panel, deck == 0 ? "A" : "B", 5, 1, 18, color,
-               LV_TEXT_ALIGN_LEFT);
+    s_arc = lv_arc_create(deck);
+    lv_obj_set_size(s_arc, TT_PLATTER_SIZE, TT_PLATTER_SIZE);
+    lv_obj_set_pos(s_arc, 16, 2);
+    lv_arc_set_rotation(s_arc, 270);
+    lv_arc_set_bg_angles(s_arc, 0, 360);
+    lv_arc_set_range(s_arc, 0, 359);
+    lv_arc_set_value(s_arc, 0);
+    lv_obj_remove_style(s_arc, NULL, LV_PART_KNOB);
+    lv_obj_clear_flag(s_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(s_arc, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_arc, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_arc, 0, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_arc, 4, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_arc, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(s_arc, true, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x29323A), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(s_arc, lv_color_hex(TT_ACCENT), LV_PART_INDICATOR);
 
-    s_file[deck] = make_label(panel, "NO WAV", 25, 1, 94, 0xF2F5F7,
-                              LV_TEXT_ALIGN_LEFT);
-    lv_label_set_long_mode(s_file[deck], LV_LABEL_LONG_SCROLL_CIRCULAR);
+    make_circle(deck, 84, 22, 8, 0x0B0F13, TT_BORDER, 1);
+    make_circle(deck, 70, 29, 15, 0, 0x1B232A, 1);
+    make_circle(deck, 58, 35, 21, 0, 0x1B232A, 1);
+    lv_obj_t *label = make_circle(deck, 32, 48, 34, 0x16232B, TT_BORDER, 1);
+    make_label(label, "33", 0, 8, 32, 16, TT_MUTED,
+               &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
 
-    s_platter[deck] = lv_arc_create(panel);
-    lv_obj_set_size(s_platter[deck], 54, 54);
-    lv_obj_set_pos(s_platter[deck], 8, 19);
-    lv_arc_set_rotation(s_platter[deck], 270);
-    lv_arc_set_bg_angles(s_platter[deck], 0, 360);
-    lv_arc_set_range(s_platter[deck], 0, 359);
-    lv_obj_remove_style(s_platter[deck], NULL, LV_PART_KNOB);
-    lv_obj_set_style_arc_width(s_platter[deck], 4, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(s_platter[deck], 4, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(s_platter[deck], lv_color_hex(0x29323A), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(s_platter[deck], lv_color_hex((int)color), LV_PART_INDICATOR);
+    s_needle = lv_obj_create(deck);
+    lv_obj_set_size(s_needle, 4, 42);
+    lv_obj_set_pos(s_needle, 62, 8);
+    lv_obj_set_style_bg_color(s_needle, lv_color_hex(0x5A6672), 0);
+    lv_obj_set_style_bg_opa(s_needle, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_needle, 0, 0);
+    lv_obj_set_style_radius(s_needle, 2, 0);
+    lv_obj_set_style_pad_all(s_needle, 0, 0);
+    lv_obj_set_style_transform_pivot_x(s_needle, 2, 0);
+    lv_obj_set_style_transform_pivot_y(s_needle, 42, 0);
+    lv_obj_clear_flag(s_needle, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(s_needle, LV_OBJ_FLAG_CLICKABLE);
 
-    s_state[deck] = make_label(panel, "SCANNING", 66, 45, 53, color,
-                               LV_TEXT_ALIGN_LEFT);
+    make_circle(deck, 6, 61, 47, TT_ACCENT, TT_ACCENT, 0);
 }
 
 void dj_mixer_page_create(lv_obj_t *parent)
 {
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
-    make_label(parent, "DJ MIXER", 5, -2, 90, 0xF2F5F7, LV_TEXT_ALIGN_LEFT);
-    make_label(parent, "AUX1 PLAY A  AUX2 FILES  AUX3 PLAY B", 128, -2, 295,
-               DJ_MUTED, LV_TEXT_ALIGN_RIGHT);
 
-    create_deck(parent, 0, 5, DJ_A_COLOR);
-    create_deck(parent, 1, 299, DJ_B_COLOR);
+    make_label(parent, "TURNTABLE", 5, -2, 110, 18, TT_ACCENT,
+               &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
+    make_label(parent, "M1 PLATTER    M0 PITCH    AUX2 FILES", 120, -2, 303, 18,
+               TT_MUTED, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
 
-    lv_obj_t *mix = make_panel(parent, 136, 18, 156, 88);
-    make_label(mix, "A", 5, 3, 16, DJ_A_COLOR, LV_TEXT_ALIGN_LEFT);
-    make_label(mix, "B", 135, 3, 16, DJ_B_COLOR, LV_TEXT_ALIGN_RIGHT);
+    lv_obj_t *deck = make_panel(parent, 5, 16, 128, 118);
+    create_platter(deck);
+    s_state_deck = make_label(deck, "SCANNING", 4, 100, 120, 16, TT_MUTED,
+                              &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
 
-    lv_obj_t *rail = make_panel(mix, 18, 12, 120, 7);
-    lv_obj_set_style_bg_color(rail, lv_color_hex(0x252D35), 0);
+    lv_obj_t *mix = make_panel(parent, 138, 16, 285, 118);
+
+    s_file = make_label(mix, "SCANNING SD...", 8, 1, 190, 18, TT_TEXT,
+                        &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
+    s_info = make_label(mix, "POS --", 8, 33, 269, 12, TT_MUTED,
+                        &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
+    s_state_head = make_label(mix, "SCANNING", 198, 2, 79, 18, TT_MUTED,
+                              &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
+
+    s_progress = lv_bar_create(mix);
+    lv_obj_set_size(s_progress, 269, 8);
+    lv_obj_set_pos(s_progress, 8, 23);
+    lv_bar_set_range(s_progress, 0, 1000);
+    lv_bar_set_value(s_progress, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_progress, lv_color_hex(0x161D24), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_progress, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_progress, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_progress, lv_color_hex(TT_ACCENT),
+                              LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_progress, 4, LV_PART_INDICATOR);
+
+    make_label(mix, "PITCH  (M0)", 8, 50, 110, 14, TT_MUTED,
+               &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
+    s_pitch_value = make_label(mix, "0%", 120, 38, 157, 0, TT_TEXT,
+                               &lv_font_montserrat_22, LV_TEXT_ALIGN_RIGHT);
+
+    lv_obj_t *rail = lv_obj_create(mix);
+    lv_obj_set_size(rail, 269, 10);
+    lv_obj_set_pos(rail, 8, 70);
+    lv_obj_set_style_bg_color(rail, lv_color_hex(0x161D24), 0);
+    lv_obj_set_style_bg_opa(rail, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(rail, 0, 0);
-    s_xfade_fill = lv_obj_create(rail);
-    lv_obj_set_size(s_xfade_fill, 60, 7);
-    lv_obj_set_pos(s_xfade_fill, 0, 0);
-    lv_obj_set_style_bg_color(s_xfade_fill, lv_color_hex(DJ_A_COLOR), 0);
-    lv_obj_set_style_bg_opa(s_xfade_fill, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_xfade_fill, 0, 0);
-    lv_obj_set_style_radius(s_xfade_fill, 3, 0);
+    lv_obj_set_style_radius(rail, 5, 0);
+    lv_obj_set_style_pad_all(rail, 0, 0);
+    lv_obj_clear_flag(rail, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(rail, LV_OBJ_FLAG_CLICKABLE);
 
-    make_label(mix, "MASTER", 6, 29, 68, DJ_MUTED, LV_TEXT_ALIGN_CENTER);
-    lv_obj_t *master_rail = make_panel(mix, 77, 34, 70, 7);
-    lv_obj_set_style_bg_color(master_rail, lv_color_hex(0x252D35), 0);
-    lv_obj_set_style_border_width(master_rail, 0, 0);
-    s_master_fill = lv_obj_create(master_rail);
-    lv_obj_set_size(s_master_fill, 56, 7);
-    lv_obj_set_pos(s_master_fill, 0, 0);
-    lv_obj_set_style_bg_color(s_master_fill, lv_color_hex(0xEAF0F3), 0);
-    lv_obj_set_style_bg_opa(s_master_fill, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_master_fill, 0, 0);
-    lv_obj_set_style_radius(s_master_fill, 3, 0);
+    s_pitch_fill = lv_obj_create(rail);
+    lv_obj_set_size(s_pitch_fill, 2, 6);
+    lv_obj_set_pos(s_pitch_fill, TT_PITCH_SPAN, 2);
+    lv_obj_set_style_bg_color(s_pitch_fill, lv_color_hex(TT_TEXT), 0);
+    lv_obj_set_style_bg_opa(s_pitch_fill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_pitch_fill, 0, 0);
+    lv_obj_set_style_radius(s_pitch_fill, 3, 0);
+    lv_obj_set_style_pad_all(s_pitch_fill, 0, 0);
+    lv_obj_clear_flag(s_pitch_fill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(s_pitch_fill, LV_OBJ_FLAG_CLICKABLE);
 
-    s_mix_values = make_label(mix, "XF 50  LV 80  EQ 0", 5, 55, 146,
-                              0xF2F5F7, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *mark = lv_obj_create(rail);
+    lv_obj_set_size(mark, 2, 10);
+    lv_obj_set_pos(mark, TT_PITCH_SPAN, 0);
+    lv_obj_set_style_bg_color(mark, lv_color_hex(0xEAF0F3), 0);
+    lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(mark, 0, 0);
+    lv_obj_set_style_radius(mark, 1, 0);
+    lv_obj_set_style_pad_all(mark, 0, 0);
+    lv_obj_clear_flag(mark, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE);
 
-    make_label(parent, "KICK  SNARE  HAT  OPEN  CRASH", 5, 109, 418,
-               DJ_MUTED, LV_TEXT_ALIGN_CENTER);
-    make_label(parent, "XF-  CENTER  XF+    LV-  LV+    EQ-  EQ+", 5, 125, 418,
-               0xC8D0D7, LV_TEXT_ALIGN_CENTER);
+    make_label(mix, "-50", 8, 82, 40, 12, TT_MUTED,
+               &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
+    make_label(mix, "0", 112, 82, 44, 12, TT_MUTED,
+               &lv_font_montserrat_10, LV_TEXT_ALIGN_CENTER);
+    make_label(mix, "+50", 229, 82, 48, 12, TT_MUTED,
+               &lv_font_montserrat_10, LV_TEXT_ALIGN_RIGHT);
+
+    make_label(mix, "AUX1 PLAY/STOP   AUX2 FILES   AUX3 NEXT", 8, 94, 269, 12,
+               TT_MUTED, &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
+    make_label(mix, "M1 PLATTER   M0 PITCH   E PITCH=0", 8, 105, 269, 12,
+               TT_DIM, &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
 }
 
 void dj_mixer_page_update(const dj_mixer_view_t *view)
 {
     if (!view || !lvgl_port_lock(0)) return;
-    for (uint8_t deck = 0; deck < 2; deck++) {
-        if (s_platter[deck]) {
-            uint32_t total = view->total_frames[deck];
-            uint32_t current = view->current_frame[deck];
-            int progress = total > 0
-                ? (int)(((uint64_t)current * 359U) / total) : 0;
-            if (progress > 359) progress = 359;
-            lv_arc_set_value(s_platter[deck], progress);
+
+    uint32_t total = view->total_frames;
+    uint32_t current = view->current_frame;
+    if (current > total) current = total;
+    int progress = total > 0 ? (int)(((uint64_t)current * 359U) / total) : 0;
+
+    if (s_arc && progress != s_last_arc) {
+        s_last_arc = progress;
+        lv_arc_set_value(s_arc, progress);
+    }
+
+    if (s_needle) {
+        int32_t rotation = (int32_t)(view->platter_deg * 10.0f) % 3600;
+        if (rotation < 0) rotation += 3600;
+        if (rotation != s_last_rotation) {
+            s_last_rotation = rotation;
+            lv_obj_set_style_transform_rotation(s_needle, rotation, 0);
         }
-        if (s_file[deck]) {
-            const char *name = view->is_loaded[deck] && view->loaded[deck][0]
-                ? view->loaded[deck] : view->selected[deck];
-            lv_label_set_text(s_file[deck], name && name[0] ? name : "NO WAV");
-        }
-        if (s_state[deck]) {
-            if (view->is_loading[deck]) {
-                lv_label_set_text(s_state[deck], "LOADING");
-            } else if (view->is_playing[deck]) {
-                uint32_t total = view->total_frames[deck];
-                uint32_t percent = total > 0
-                    ? (uint32_t)(((uint64_t)view->current_frame[deck] * 100U) / total)
-                    : 0;
-                if (percent > 100) percent = 100;
-                if (view->current_frame[deck] > 0 && percent == 0) {
-                    lv_label_set_text(s_state[deck], "PLAY <1%");
-                } else {
-                    lv_label_set_text_fmt(s_state[deck], "PLAY %lu%%",
-                                          (unsigned long)percent);
-                }
-            } else if (view->is_loaded[deck]) {
-                lv_label_set_text(s_state[deck], "CUE READY");
-            } else if (view->file_count > 0) {
-                lv_label_set_text_fmt(s_state[deck], "%u / %u",
-                                      view->cursor[deck] + 1, view->file_count);
-            } else if (view->list_ready) {
-                lv_label_set_text(s_state[deck], "NO WAV");
-            } else {
-                lv_label_set_text(s_state[deck], "SCANNING");
-            }
+        int8_t playing = view->is_playing ? 1 : 0;
+        if (playing != s_last_playing) {
+            s_last_playing = playing;
+            lv_obj_set_style_bg_color(s_needle,
+                lv_color_hex(playing ? TT_ACCENT : 0x5A6672), 0);
         }
     }
 
-    if (s_xfade_fill) {
-        lv_coord_t width = (lv_coord_t)((view->crossfader * 120U) / 100U);
-        lv_obj_set_width(s_xfade_fill, width > 0 ? width : 1);
-        lv_obj_set_style_bg_color(s_xfade_fill,
-            lv_color_hex(view->crossfader <= 50 ? DJ_A_COLOR : DJ_B_COLOR), 0);
+    if (s_file) {
+        const char *name = view->file;
+        if (!name || !name[0]) name = "NO WAV";
+        if (strcmp(s_last_file, name) != 0) {
+            strncpy(s_last_file, name, sizeof(s_last_file) - 1);
+            s_last_file[sizeof(s_last_file) - 1] = '\0';
+            lv_label_set_text(s_file, name);
+        }
     }
-    if (s_master_fill) {
-        lv_coord_t width = (lv_coord_t)((view->master * 70U) / 100U);
-        lv_obj_set_width(s_master_fill, width > 0 ? width : 1);
+
+    const char *state = "READY";
+    uint32_t state_color = TT_MUTED;
+    if (view->is_loading) {
+        state = "LOADING";  state_color = TT_WARN;
+    } else if (view->is_playing) {
+        state = "PLAYING";  state_color = TT_ACCENT;
+    } else if (view->at_end) {
+        state = "END";      state_color = TT_WARN;
+    } else if (view->is_loaded && !view->transport_on) {
+        state = current == 0 ? "CUED" : "PAUSED";
+        state_color = TT_BLUE;
+    } else if (view->is_loaded) {
+        /* Motor stopped but the deck is still live: the platter can be
+         * scratched by hand, like a turntable with the motor off. */
+        state = "LIVE";     state_color = TT_BLUE;
+    } else if (!view->list_ready) {
+        state = "SCANNING"; state_color = TT_MUTED;
+    } else if (view->file_count == 0) {
+        state = "NO WAV";   state_color = TT_MUTED;
     }
-    if (s_mix_values) {
-        int eq = (int)view->eq_tilt - 50;
-        lv_label_set_text_fmt(s_mix_values, "XF %u  LV %u  EQ %+d",
-                              view->crossfader, view->master, eq);
+    if (strcmp(s_last_state, state) != 0) {
+        strncpy(s_last_state, state, sizeof(s_last_state) - 1);
+        s_last_state[sizeof(s_last_state) - 1] = '\0';
+        if (s_state_head) {
+            lv_label_set_text(s_state_head, state);
+            lv_obj_set_style_text_color(s_state_head,
+                                        lv_color_hex((int)state_color), 0);
+        }
+        if (s_state_deck) {
+            lv_label_set_text(s_state_deck, state);
+            lv_obj_set_style_text_color(s_state_deck,
+                                        lv_color_hex((int)state_color), 0);
+        }
     }
+
+    uint32_t percent = total > 0
+        ? (uint32_t)(((uint64_t)current * 100U) / total) : 0;
+    if (s_progress) {
+        int32_t value = (int32_t)(percent * 10U);
+        if (value != s_last_progress) {
+            s_last_progress = value;
+            lv_bar_set_value(s_progress, value, LV_ANIM_OFF);
+        }
+    }
+    if (s_info) {
+        char info[48];
+        if (total > 0) {
+            snprintf(info, sizeof(info), "POS %lu%%   FRAME %lu / %lu",
+                     (unsigned long)percent,
+                     (unsigned long)current,
+                     (unsigned long)total);
+        } else if (view->file_count > 0) {
+            snprintf(info, sizeof(info), "FILE %u / %u   POS --",
+                     (unsigned)(view->cursor + 1),
+                     (unsigned)view->file_count);
+        } else {
+            snprintf(info, sizeof(info), "POS --");
+        }
+        if (strcmp(s_last_info, info) != 0) {
+            strncpy(s_last_info, info, sizeof(s_last_info) - 1);
+            s_last_info[sizeof(s_last_info) - 1] = '\0';
+            lv_label_set_text(s_info, info);
+        }
+    }
+
+    int pitch = view->pitch_pct;
+    if (pitch < -50) pitch = -50;
+    if (pitch > 50) pitch = 50;
+    if (pitch != s_last_pitch) {
+        s_last_pitch = pitch;
+        uint32_t color = pitch > 0 ? TT_ACCENT
+                       : (pitch < 0 ? TT_NEG : TT_TEXT);
+        if (s_pitch_value) {
+            if (pitch == 0) lv_label_set_text(s_pitch_value, "0%");
+            else lv_label_set_text_fmt(s_pitch_value, "%+d%%", pitch);
+            lv_obj_set_style_text_color(s_pitch_value,
+                                        lv_color_hex((int)color), 0);
+        }
+        if (s_pitch_fill) {
+            int width = abs(pitch) * TT_PITCH_SPAN / 50;
+            if (width < 2) width = 2;
+            int x = pitch >= 0 ? TT_PITCH_SPAN : TT_PITCH_SPAN - width;
+            lv_obj_set_pos(s_pitch_fill, x, 2);
+            lv_obj_set_width(s_pitch_fill, width);
+            lv_obj_set_style_bg_color(s_pitch_fill,
+                                      lv_color_hex((int)color), 0);
+        }
+    }
+
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
 }

@@ -1,3 +1,10 @@
+/*
+ * ui_dj_browser.h — single-list WAV picker for the Turntable page
+ *
+ * Pure view — all state lives in mode_dj_mixer.c.  The mode fills a
+ * dj_browser_view_t (a 7-row window over its WAV list) and calls
+ * dj_browser_page_update().
+ */
 #pragma once
 
 #include "lvgl.h"
@@ -8,12 +15,15 @@
 extern "C" {
 #endif
 
+#define DJ_BROWSER_ROWS 7
+
 typedef struct {
-    const char *rows[2][3];
-    uint8_t cursor[2];
-    uint8_t file_count;
-    bool loading[2];
-    bool confirmed[2];
+    const char *rows[DJ_BROWSER_ROWS]; /* window over the file names      */
+    uint8_t     cursor_row;            /* highlighted row 0..6            */
+    int8_t      loaded_row;            /* row holding the loaded file, -1 */
+    uint8_t     count;                 /* total WAV files found           */
+    bool        loading;               /* load request in flight          */
+    bool        loaded;                /* selected row is the loaded file */
 } dj_browser_view_t;
 
 void dj_browser_page_create(lv_obj_t *parent);

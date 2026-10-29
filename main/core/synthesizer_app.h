@@ -24,8 +24,8 @@ typedef enum {
     PAGE_SFX,          /* Sound FX browser overlay */
     PAGE_LOOPER,       /* Drum sequencer */
     PAGE_SEQUENCER,    /* Sequencer placeholder */
-    PAGE_DJ_MIXER,     /* DJ Mixer placeholder */
-    PAGE_DJ_BROWSER,   /* DJ dual-deck SD file browser */
+    PAGE_DJ_MIXER,     /* Turntable (single WAV scratch deck) */
+    PAGE_DJ_BROWSER,   /* Turntable SD file browser */
     PAGE_MUSIC_PLAYER, /* single-deck WAV music player */
     PAGE_BEAT_SAMPLER, /* 13-key kit map (Beat & Sampler) */
     PAGE_SD_BROWSER,   /* single-list SD file browser (Beat & Sampler) */
@@ -43,7 +43,7 @@ typedef enum {
     SYNTH_MODE_LOOPER,
     SYNTH_MODE_BEAT_SAMPLER,  /* merged Beat & Sampler */
     SYNTH_MODE_SEQUENCER,     /* placeholder page */
-    SYNTH_MODE_DJ_MIXER,      /* placeholder page */
+    SYNTH_MODE_DJ_MIXER,      /* Turntable (M1 platter / M0 pitch) */
     SYNTH_MODE_MUSIC_PLAYER,  /* single-deck WAV player, no Board B */
     SYNTH_MODE_SETTINGS,  /* always last for Fn-cycle wrap */
     SYNTH_MODE_COUNT

@@ -3,24 +3,31 @@
 
 # Hello World Example
 
-## MD-7 DJ Mixer
+## MD-7 Turntable
 
-DJ Mixer mode streams root-directory WAV files from Board C's SD card. `AUX2`
-toggles a dedicated dual-column file browser. In that browser M0 selects Deck
-A's file and M1 selects Deck B's file; `AUX1` and `AUX3` confirm those files.
-Back on the mixer page, `AUX1` starts/pauses Deck A and `AUX3` starts/pauses
-Deck B.
+Turntable mode is a single-deck digital scratch instrument: one root-directory
+WAV from Board C's SD card, one motorised platter. `AUX2` opens a single-column
+file browser; M1 scrolls it, `AUX1` loads and plays the highlighted file and
+`AUX2` backs out. Back on the platter page `AUX1` starts/stops the deck and
+`AUX3` loads the next WAV (auto-playing when the deck was running).
 
-Playing platters use Board B velocity control at 33 1/3 RPM rather than repeated
-position targets. Turning a playing platter faster clockwise fast-forwards;
-holding it back or turning counter-clockwise rewinds. Board C applies seeks in
-the AMY render task and reports exact source-frame progress. The circular deck
-arcs display audio progress, while filenames scroll beside the A/B labels.
+M1 is the platter. While playing, Board B drives it through its velocity loop
+at 33 1/3 RPM scaled by the pitch knob, and Board C's playback rate follows the
+measured disc speed, so dragging, holding or back-spinning the disc scrubs the
+audio. Turning it faster fast-forwards; holding it still freezes the stream;
+reverse plays backwards. The platter's travel is also sent as a position servo
+so forward and reverse retrace the same span of the file.
 
-The five black keys trigger kick, snare, closed hat, open hat, and crash. The
-seven white keys control crossfader left/center/right, master down/up, and EQ
-tilt down/up. The on-screen page shows both selected files, transport state,
-file progress, crossfader, master level, and EQ tilt.
+M0 is a ±50% pitch knob (101 absolute detents, centre detent = 0%). Turning it
+changes the platter's target speed, and because the audio rate follows the disc
+the pitch follows physically, like a pitch fader on a 33 1/3 RPM deck. The same
+disc is a menu wheel in the other modes, so Turntable re-centres it to 0% when
+it is entered; `E` re-centres it at any time. `C` mirrors `AUX1`, `C#` takes
+the deck fully offline, and `D` / `D#` step through the WAV list.
+
+Stopping the platter (AUX1 / `C`) only switches the motor off: the deck stays
+live at rate 0, so the free disc can still be scratched by hand like a
+turntable with its motor off.
 
 Starts a FreeRTOS task to print "Hello World".
 

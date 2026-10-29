@@ -378,6 +378,11 @@ static void screen_capture_cmd_task(void *arg)
             /* Sequencer remote-test commands (same paths as the buttons) */
             else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
             else if (strcmp(line, "lp") == 0) { ESP_LOGI(TAG, "SIM: mode -> LOOPER"); synthesizer_app_set_mode(SYNTH_MODE_LOOPER); }
+            else if (strcmp(line, "tt") == 0) { ESP_LOGI(TAG, "SIM: mode -> TURNTABLE"); synthesizer_app_set_mode(SYNTH_MODE_DJ_MIXER); }
+            /* Turntable remote-test commands (same paths as the buttons) */
+            else if (strcmp(line, "tj1") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX1"); dj_mode_handle_aux1(); }
+            else if (strcmp(line, "tj2") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX2"); dj_mode_handle_aux2(); }
+            else if (strcmp(line, "tj3") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX3"); dj_mode_handle_aux3(); }
             else if (strcmp(line, "la3") == 0) {
                 ESP_LOGI(TAG, "SIM: LOOPER AUX3");
                 /* looper_handle_aux3() routes to the sound menu by itself */
@@ -955,7 +960,7 @@ static void create_ui(lv_display_t *disp) {
     sequencer_mode_page_create(s_page_objs[PAGE_SEQUENCER]);
     ESP_LOGI(TAG, "create_ui: sequencer");
 
-    /* PAGE_DJ_MIXER — placeholder page */
+    /* PAGE_DJ_MIXER — Turntable (single WAV, M1 platter, M0 pitch) */
     s_page_objs[PAGE_DJ_MIXER] = lv_obj_create(scr);
     lv_obj_set_size(s_page_objs[PAGE_DJ_MIXER], LCD_H_RES, LCD_V_RES);
     lv_obj_set_pos(s_page_objs[PAGE_DJ_MIXER], 0, 0);
@@ -965,7 +970,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_DJ_MIXER], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_DJ_MIXER], LV_OBJ_FLAG_HIDDEN);
     dj_mixer_page_create(s_page_objs[PAGE_DJ_MIXER]);
-    ESP_LOGI(TAG, "create_ui: dj mixer");
+    ESP_LOGI(TAG, "create_ui: turntable");
 
     s_page_objs[PAGE_DJ_BROWSER] = lv_obj_create(scr);
     lv_obj_set_size(s_page_objs[PAGE_DJ_BROWSER], LCD_H_RES, LCD_V_RES);
@@ -1147,6 +1152,12 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
             led_refresh();
             return;
         }
+        if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
+            /* Turntable: C_HIGH mirrors C (play/stop) — never a MIDI note. */
+            dj_mode_handle_key(72, on);
+            led_refresh();
+            return;
+        }
         s_btn_c_high_pressed = on;
         int8_t oct = on ? s_synth_state.current_octave : s_btn_c_high_octave;
         if (on) s_btn_c_high_octave = oct;  /* save for matching note-off */
@@ -1212,7 +1223,7 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         return;
     }
 
-    /* ── DJ Mixer: black keys trigger drums, white keys control mix ── */
+    /* ── Turntable: keys mirror the transport / file / pitch controls ── */
     if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
         dj_mode_handle_key(note, on);
         led_refresh();
@@ -1495,7 +1506,7 @@ const char *synthesizer_app_mode_name(synth_mode_t mode) {
     case SYNTH_MODE_LOOPER:    return "Looper";
     case SYNTH_MODE_BEAT_SAMPLER: return "Beat & Sampler";
     case SYNTH_MODE_SEQUENCER: return "Sequencer";
-    case SYNTH_MODE_DJ_MIXER:  return "DJ Mixer";
+    case SYNTH_MODE_DJ_MIXER:  return "Turntable";
     case SYNTH_MODE_MUSIC_PLAYER: return "Music Player";
     case SYNTH_MODE_SETTINGS:  return "Settings";
     default:                   return "Unknown";
@@ -2231,8 +2242,8 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_SFX ? "SFX" :
              page == PAGE_LOOPER ? "Looper" :
              page == PAGE_SEQUENCER ? "Sequencer" :
-             page == PAGE_DJ_MIXER ? "DJ Mixer" :
-             page == PAGE_DJ_BROWSER ? "DJ Browser" :
+             page == PAGE_DJ_MIXER ? "Turntable" :
+             page == PAGE_DJ_BROWSER ? "Turntable Files" :
              page == PAGE_MUSIC_PLAYER ? "Music Player" :
              page == PAGE_BEAT_SAMPLER ? "Beat & Sampler" :
              page == PAGE_TRIM ? "Waveform Trim" :
@@ -2605,6 +2616,7 @@ esp_err_t synthesizer_app_init(void) {
         break;
     case SYNTH_MODE_DJ_MIXER:
         synthesizer_app_show_page(PAGE_DJ_MIXER);
+        dj_mode_enter();
         break;
     case SYNTH_MODE_MUSIC_PLAYER:
         synthesizer_app_show_page(PAGE_MUSIC_PLAYER);
