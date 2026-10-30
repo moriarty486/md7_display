@@ -58,6 +58,11 @@ static const char *TAG = "TURNTABLE";
  * wait for the nav restore to finish before claiming it back. */
 #define TT_PITCH_NAV_SETTLE_US   900000
 #define TT_UI_INTERVAL_US        33333   /* ~30 fps platter/progress       */
+/* Smallest platter movement worth a repaint.  Measured against the angle last
+ * PAINTED (not the per-frame delta) so a slow hand drag accumulates instead
+ * of never crossing the threshold: Board B reports ~50 Hz, so a 0.2°/frame
+ * gate silently demanded >10 °/s and the needle sat still below that. */
+#define TT_UI_MIN_DEG            0.05f
 
 /* Platter-master transport (unchanged from the DJ mixer):
  *   nominal 200 deg/s (33 1/3 RPM) = rate 1000
@@ -109,6 +114,7 @@ static uint32_t s_total_frames;
 static uint32_t s_progress_generation;
 static int64_t s_last_status_request_us;
 static int64_t s_last_ui_us;
+static float s_ui_angle;             /* platter angle last pushed to the UI */
 static int64_t s_platter_retarget_us;   /* pitched target after spin-up  */
 static bool s_ui_dirty;
 
@@ -478,6 +484,7 @@ void dj_mode_enter(void)
     s_last_pos_send_us = 0;
     s_last_angle_us = 0;
     s_last_ui_us = 0;
+    s_ui_angle = 0.0f;
     s_current_frame = 0;
     s_total_frames = 0;
     s_progress_generation = 0;
@@ -493,6 +500,7 @@ void dj_mode_enter(void)
     s_last_platter_angle = 0.0f;
     motor_comm_get_angle_f(TT_PLATTER_MOTOR, &s_last_platter_angle);
     s_platter_angle = s_last_platter_angle;
+    s_ui_angle = s_platter_angle;
 
     /* M0 is an absolute 101-detent knob, but the same disc is a menu wheel
      * in every other mode — including Settings, which parks it at 0°.  Start
@@ -548,6 +556,7 @@ void dj_mode_restore_motors(void)
      * rotation into a position-servo seek. */
     int64_t now_us = esp_timer_get_time();
     motor_comm_get_angle_f(TT_PLATTER_MOTOR, &s_last_platter_angle);
+    s_ui_angle = s_last_platter_angle;
     s_last_angle_us = 0;              /* swallow the first frame */
     s_disc_accum_cdeg = 0.0f;
     s_last_pos_send_us = 0;
@@ -721,10 +730,15 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
     s_last_angle_us = now_us;
 
     if (!s_browser_active && !mode_nav_is_active() &&
-        fabsf(delta) > 0.2f &&
         (now_us - s_last_ui_us) >= TT_UI_INTERVAL_US) {
-        s_last_ui_us = now_us;
-        refresh_ui();
+        float moved = m1_deg - s_ui_angle;
+        if (moved > 180.0f) moved -= 360.0f;
+        if (moved < -180.0f) moved += 360.0f;
+        if (fabsf(moved) >= TT_UI_MIN_DEG) {
+            s_last_ui_us = now_us;
+            s_ui_angle = m1_deg;
+            refresh_ui();
+        }
     }
 }
 

@@ -69,6 +69,7 @@ LV_FONT_DECLARE(md7_boot);
 #include "driver/spi_master.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "nvs_flash.h"
@@ -100,6 +101,9 @@ static const char *TAG = "SYNTH";
 
 /* ── UI objects for cross-task updates ─────────── */
 static lv_obj_t *s_status_bar = NULL;
+
+/* TEST HOOK: console "tfn"/"tfu" press/release Fn through the real path. */
+static volatile int s_sim_fn_req = 0;
 
 /* ── Per-key octave tracking for LED colours ───── */
 int8_t s_key_octave[NUM_KEYS];  /* non-static for board_led.c */
@@ -383,6 +387,8 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "tj1") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX1"); dj_mode_handle_aux1(); }
             else if (strcmp(line, "tj2") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX2"); dj_mode_handle_aux2(); }
             else if (strcmp(line, "tj3") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX3"); dj_mode_handle_aux3(); }
+            else if (strcmp(line, "tfn") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); s_sim_fn_req = 1; }
+            else if (strcmp(line, "tfu") == 0) { ESP_LOGI(TAG, "SIM: Fn UP"); s_sim_fn_req = 2; }
             else if (strcmp(line, "la3") == 0) {
                 ESP_LOGI(TAG, "SIM: LOOPER AUX3");
                 /* looper_handle_aux3() routes to the sound menu by itself */
@@ -492,8 +498,10 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned)motor_comm_m1_mode_cmds());
             }
             else if (strcmp(line, "mem") == 0) {                lv_mem_monitor_t mon; lv_mem_monitor(&mon);
-                ESP_LOGI(TAG, "LVGL pool: %u%% used, %u bytes free",
-                         (unsigned)mon.used_pct, (unsigned)mon.free_size);
+                ESP_LOGI(TAG, "LVGL pool: %u%% used, %u bytes free, biggest %u, frag %u%%",
+                         (unsigned)mon.used_pct, (unsigned)mon.free_size,
+                         (unsigned)mon.free_biggest_size, (unsigned)mon.frag_pct);
+                ESP_LOGI(TAG, "reset reason: %d", (int)esp_reset_reason());
                 ESP_LOGI(TAG, "PSRAM: %u KB free of %u KB",
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
@@ -739,7 +747,10 @@ static void screen_capture_cmd_task(void *arg)
              * dch   — simulate one C-High press (run/rerun current check)
              * dkeyN — simulate piano key N (0-9 → C..A)
              * dfn   — simulate one Fn press (cycles to the next check)
-             * dres  — re-print the last recorded results                */
+             * dres  — re-print the last recorded results
+             * tt    — switch to Turntable (tj1/tj2/tj3 = its AUX buttons)
+             * tfn/tfu — press/release Fn outside the diag page
+             * mem   — LVGL pool + reset reason                         */
             else if (strcmp(line, "diag") == 0) {
                 ESP_LOGI(TAG, "DIAG: open requested by harness");
                 diag_harness_open();
@@ -1373,6 +1384,12 @@ static void btn_gpio_poll(void) {
 static void fn_key_poll(void) {
     /* ── Read GPIOs first so edge detection sees freshest state ── */
     btn_gpio_poll();
+
+    int sim_fn = s_sim_fn_req;
+    if (sim_fn) {
+        s_sim_fn_req = 0;
+        s_btn_fn_pressed = (sim_fn == 1);
+    }
 
     static bool s_prev_fn = false;
 

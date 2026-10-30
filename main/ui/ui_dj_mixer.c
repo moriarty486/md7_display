@@ -5,6 +5,7 @@
  * M0 ±50% pitch read-out. */
 #include "ui_dj_mixer.h"
 #include "esp_lvgl_port.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,8 +24,16 @@
 #define TT_PITCH_SPAN    134   /* half of the 269 px pitch rail */
 #define TT_NAME_MAX      128
 
-/* Last painted values — the 30 fps platter refresh must only invalidate the
- * needle, not re-lay-out every label on the page. */
+/* Record centre inside the deck panel, and the needle it carries. */
+#define TT_PLATTER_CX    64
+#define TT_PLATTER_CY    50
+#define TT_DECK_W        128   /* deck panel size — the needle's fixed frame */
+#define TT_DECK_H        118
+#define TT_NEEDLE_LEN    37
+#define TT_NEEDLE_W      4
+
+/* Last painted values — the 30 fps platter refresh must only repaint the
+ * needle wedge, not re-lay-out every label on the page. */
 static int32_t s_last_arc       = -1;
 static int32_t s_last_rotation  = -1;
 static int32_t s_last_progress  = -1;
@@ -36,6 +45,8 @@ static char    s_last_info[48];
 
 static lv_obj_t *s_arc;
 static lv_obj_t *s_needle;
+static lv_point_precise_t s_needle_pts[2];   /* deck-local, caller-owned */
+static lv_point_precise_t s_needle_prev;     /* last drawn tip            */
 static lv_obj_t *s_state_deck;
 static lv_obj_t *s_state_head;
 static lv_obj_t *s_file;
@@ -100,8 +111,58 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
 
 /* ── Platter ─────────────────────────────────────
  * Panel origin (5,16); the platter is a 96 px ring at (16,2) inside it, so
- * the record centre in panel coordinates is (64,50).  The needle pivots on
- * that exact point. */
+ * the record centre in panel coordinates is (64,50).
+ *
+ * The needle is an lv_line over a caller-owned two-point array: LVGL draws
+ * the segment straight into the parent layer, so it costs one small draw
+ * task and no buffer.  Do NOT go back to a rotated widget — any
+ * transform_rotation makes LVGL classify the object as
+ * LV_LAYER_TYPE_TRANSFORM and render it through an off-screen layer
+ * allocated from the LVGL pool on every redraw; when that allocation fails
+ * (the pool sits at ~92 %) lv_refr's flush loop waits forever for a draw
+ * task the renderer keeps declining, and the watchdog resets the board.
+ *
+ * Only the swept wedge is invalidated, not the whole record. */
+static void needle_place(float deg)
+{
+    if (!s_needle) return;
+    float rad = (deg - 90.0f) * 0.017453293f;   /* 0° = 12 o'clock */
+    lv_coord_t tip_x = (lv_coord_t)lroundf(TT_PLATTER_CX +
+                                           cosf(rad) * TT_NEEDLE_LEN);
+    lv_coord_t tip_y = (lv_coord_t)lroundf(TT_PLATTER_CY +
+                                           sinf(rad) * TT_NEEDLE_LEN);
+
+    lv_coord_t x1 = LV_MIN(TT_PLATTER_CX, LV_MIN((lv_coord_t)s_needle_prev.x,
+                                                 tip_x));
+    lv_coord_t y1 = LV_MIN(TT_PLATTER_CY, LV_MIN((lv_coord_t)s_needle_prev.y,
+                                                 tip_y));
+    lv_coord_t x2 = LV_MAX(TT_PLATTER_CX, LV_MAX((lv_coord_t)s_needle_prev.x,
+                                                 tip_x));
+    lv_coord_t y2 = LV_MAX(TT_PLATTER_CY, LV_MAX((lv_coord_t)s_needle_prev.y,
+                                                 tip_y));
+
+    s_needle_pts[1].x = tip_x;
+    s_needle_pts[1].y = tip_y;
+    s_needle_prev = s_needle_pts[1];
+
+    lv_area_t coords;
+    lv_obj_get_coords(s_needle, &coords);
+    lv_area_t dirty = {
+        .x1 = coords.x1 + x1 - TT_NEEDLE_W,
+        .y1 = coords.y1 + y1 - TT_NEEDLE_W,
+        .x2 = coords.x1 + x2 + TT_NEEDLE_W,
+        .y2 = coords.y1 + y2 + TT_NEEDLE_W,
+    };
+    lv_obj_invalidate_area(s_needle, &dirty);
+}
+
+static void needle_color(bool playing)
+{
+    if (!s_needle) return;
+    lv_obj_set_style_line_color(s_needle,
+        lv_color_hex(playing ? TT_ACCENT : 0x5A6672), 0);
+}
+
 static void create_platter(lv_obj_t *deck)
 {
     s_arc = lv_arc_create(deck);
@@ -129,18 +190,20 @@ static void create_platter(lv_obj_t *deck)
     make_label(label, "33", 0, 8, 32, 16, TT_MUTED,
                &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
 
-    s_needle = lv_obj_create(deck);
-    lv_obj_set_size(s_needle, 4, 42);
-    lv_obj_set_pos(s_needle, 62, 8);
-    lv_obj_set_style_bg_color(s_needle, lv_color_hex(0x5A6672), 0);
-    lv_obj_set_style_bg_opa(s_needle, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_needle, 0, 0);
-    lv_obj_set_style_radius(s_needle, 2, 0);
-    lv_obj_set_style_pad_all(s_needle, 0, 0);
-    lv_obj_set_style_transform_pivot_x(s_needle, 2, 0);
-    lv_obj_set_style_transform_pivot_y(s_needle, 42, 0);
-    lv_obj_clear_flag(s_needle, LV_OBJ_FLAG_SCROLLABLE);
+    s_needle = lv_line_create(deck);
+    lv_obj_set_pos(s_needle, 0, 0);
+    lv_obj_set_size(s_needle, TT_DECK_W, TT_DECK_H);   /* fixed frame */
     lv_obj_clear_flag(s_needle, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(s_needle, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_line_width(s_needle, TT_NEEDLE_W, 0);
+    lv_obj_set_style_line_rounded(s_needle, true, 0);
+    lv_obj_set_style_line_color(s_needle, lv_color_hex(0x5A6672), 0);
+    s_needle_pts[0].x = TT_PLATTER_CX;
+    s_needle_pts[0].y = TT_PLATTER_CY;
+    s_needle_pts[1].x = TT_PLATTER_CX;
+    s_needle_pts[1].y = TT_PLATTER_CY - TT_NEEDLE_LEN;
+    s_needle_prev = s_needle_pts[1];
+    lv_line_set_points_mutable(s_needle, s_needle_pts, 2);
 
     make_circle(deck, 6, 61, 47, TT_ACCENT, TT_ACCENT, 0);
 }
@@ -246,19 +309,16 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
         lv_arc_set_value(s_arc, progress);
     }
 
-    if (s_needle) {
-        int32_t rotation = (int32_t)(view->platter_deg * 10.0f) % 3600;
-        if (rotation < 0) rotation += 3600;
-        if (rotation != s_last_rotation) {
-            s_last_rotation = rotation;
-            lv_obj_set_style_transform_rotation(s_needle, rotation, 0);
-        }
-        int8_t playing = view->is_playing ? 1 : 0;
-        if (playing != s_last_playing) {
-            s_last_playing = playing;
-            lv_obj_set_style_bg_color(s_needle,
-                lv_color_hex(playing ? TT_ACCENT : 0x5A6672), 0);
-        }
+    int32_t rotation = (int32_t)(view->platter_deg * 10.0f) % 3600;
+    if (rotation < 0) rotation += 3600;
+    if (rotation != s_last_rotation) {
+        s_last_rotation = rotation;
+        needle_place(view->platter_deg);
+    }
+    int8_t playing = view->is_playing ? 1 : 0;
+    if (playing != s_last_playing) {
+        s_last_playing = playing;
+        needle_color(playing);
     }
 
     if (s_file) {
