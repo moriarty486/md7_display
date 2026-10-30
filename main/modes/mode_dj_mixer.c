@@ -8,9 +8,9 @@
  *   M1      platter — playback rate follows the disc, so the groove can be
  *           dragged, held or spun backwards
  *   M0      pitch   — 101 absolute detents, centre detent = 0%
- *   AUX1    platter on / off       C key   mirrors AUX1
+ *   AUX3    platter on / off       C key   mirrors AUX3
  *   AUX2    WAV browser            C#      deck stop (transport off)
- *   AUX3    next WAV               D / D#  next / previous WAV
+ *   AUX1    next WAV               D / D#  next / previous WAV
  *                                  E       pitch → 0% (moves the knob)
  *
  * Stopping the platter leaves the deck live at rate 0: the disc is free and
@@ -111,6 +111,7 @@ static int64_t s_play_started_us;
 static uint32_t s_play_status_generation;
 static uint32_t s_current_frame;
 static uint32_t s_total_frames;
+static uint32_t s_sample_rate;      /* Hz, from Board C (0 = unknown)      */
 static uint32_t s_progress_generation;
 static int64_t s_last_status_request_us;
 static int64_t s_last_ui_us;
@@ -158,6 +159,10 @@ static void apply_platter_drive(void)
  * from rest at an off-nominal speed. */
 static void start_platter_spin(int64_t now_us)
 {
+    /* Re-assert the drive law before the velocity: the platter can be left in
+     * another mode (self-test open-loop drive, a Board B reboot) and a
+     * velocity command alone does not bring the driver back. */
+    motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_FREE_SPIN);
     motor_comm_set_velocity(TT_PLATTER_MOTOR,
                             (int16_t)lroundf(TT_NOMINAL_DEG_S * 100.0f));
     s_platter_retarget_us = s_pitch_pct != 0 ? now_us + 400000 : 0;
@@ -193,6 +198,7 @@ static void refresh_ui(void)
         .platter_deg = s_platter_angle,
         .current_frame = s_current_frame,
         .total_frames = s_total_frames,
+        .sample_rate = s_sample_rate,
     };
     dj_mixer_page_update(&view);
     s_ui_dirty = false;
@@ -301,6 +307,7 @@ static void reload_loaded(void)
     s_at_end = false;
     s_current_frame = 0;
     s_total_frames = 0;
+    s_sample_rate = 0;
     sound_comm_dj_load(TT_DECK, s_loaded_name);
     s_ui_dirty = true;
 }
@@ -321,6 +328,7 @@ static void load_selected(bool autoplay)
     s_at_end = false;
     s_current_frame = 0;
     s_total_frames = 0;
+    s_sample_rate = 0;
     sound_comm_dj_load(TT_DECK, s_loaded_name);
     ESP_LOGI(TAG, "Load %s (autoplay=%d)", s_loaded_name, (int)autoplay);
     s_ui_dirty = true;
@@ -487,6 +495,7 @@ void dj_mode_enter(void)
     s_ui_angle = 0.0f;
     s_current_frame = 0;
     s_total_frames = 0;
+    s_sample_rate = 0;
     s_progress_generation = 0;
     s_last_status_request_us = 0;
     s_ui_dirty = true;
@@ -580,14 +589,16 @@ void dj_mode_restore_motors(void)
 }
 
 /* ── Input ─────────────────────────────────────── */
+/* AUX1 = next WAV (also steps the file cursor in the browser). */
 void dj_mode_handle_aux1(void)
 {
     if (!s_active) return;
     if (s_browser_active) {
-        browser_load_and_play();
+        cursor_step(+1);
+        refresh_browser();
         return;
     }
-    play_pause();
+    step_file(+1);
     if (!mode_nav_is_active()) refresh_ui();
 }
 
@@ -598,15 +609,15 @@ void dj_mode_handle_aux2(void)
     else browser_open();
 }
 
+/* AUX3 = play / stop (loads and plays the highlighted file in the browser). */
 void dj_mode_handle_aux3(void)
 {
     if (!s_active) return;
     if (s_browser_active) {
-        cursor_step(+1);
-        refresh_browser();
+        browser_load_and_play();
         return;
     }
-    step_file(+1);
+    play_pause();
     if (!mode_nav_is_active()) refresh_ui();
 }
 
@@ -679,8 +690,14 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
     if (delta < -180.0f) delta += 360.0f;
     /* A jump this large in one 10-20 ms frame is a stale baseline (overlay
      * returned, Board B reconnected), never a hand scratch — re-seed it
-     * instead of servoing the audio by the artefact. */
-    bool discontinuity = fabsf(delta) > 45.0f;
+     * instead of servoing the audio by the artefact.  The bound has to grow
+     * with the disc speed: at +50 % pitch the disc covers the fixed 45 deg in
+     * 150 ms, so one late report would look stale, drop the update, and the
+     * stream would then have to be yanked back by a seek. */
+    float jump_limit = 3.0f * fabsf(s_platter_deg_s) * dt;
+    if (jump_limit < 45.0f) jump_limit = 45.0f;
+    if (jump_limit > 180.0f) jump_limit = 180.0f;
+    bool discontinuity = fabsf(delta) > jump_limit;
 
     if (s_transport_on && !s_browser_active && !discontinuity && dt > 0.0f &&
         (!s_playing ||
@@ -818,6 +835,7 @@ void dj_mode_poll(void)
             s_loaded = true;
             s_current_frame = 0;
             s_total_frames = 0;
+            s_sample_rate = 0;
             s_at_end = false;
             ESP_LOGI(TAG, "Loaded %s", s_loaded_name);
             /* Under the Fn overlay the app owns both motors — leave the
@@ -870,10 +888,12 @@ void dj_mode_poll(void)
     sound_comm_get_dj_progress(current, total, &progress_generation);
     if (progress_generation != s_progress_generation) {
         s_progress_generation = progress_generation;
+        uint32_t rate = sound_comm_get_dj_sample_rate(TT_DECK);
         if (current[TT_DECK] != s_current_frame ||
-            total[TT_DECK] != s_total_frames) {
+            total[TT_DECK] != s_total_frames || rate != s_sample_rate) {
             s_current_frame = current[TT_DECK];
             s_total_frames = total[TT_DECK];
+            s_sample_rate = rate;
             s_ui_dirty = true;
         }
     }

@@ -20,17 +20,24 @@
 #define TT_WARN    0xFFCC44
 #define TT_DIM     0x42506A
 
-#define TT_PLATTER_SIZE  96
-#define TT_PITCH_SPAN    134   /* half of the 269 px pitch rail */
 #define TT_NAME_MAX      128
 
-/* Record centre inside the deck panel, and the needle it carries. */
-#define TT_PLATTER_CX    64
-#define TT_PLATTER_CY    50
-#define TT_DECK_W        128   /* deck panel size — the needle's fixed frame */
-#define TT_DECK_H        118
-#define TT_NEEDLE_LEN    37
+/* Both panels fill the 428x142 page: 2 px side margins, a 14 px title strip,
+ * and the panel bottoms land exactly on the last row. */
+#define TT_INFO_X        2
+#define TT_INFO_Y        14
+#define TT_INFO_W        280
+#define TT_DECK_X        284
+#define TT_DECK_Y        14
+#define TT_DECK_W        142   /* also the needle's fixed frame */
+#define TT_DECK_H        128
+
+#define TT_PLATTER_SIZE  108   /* progress ring / record outline */
+#define TT_PLATTER_CX    71    /* record centre inside the deck panel */
+#define TT_PLATTER_CY    56
+#define TT_NEEDLE_LEN    41
 #define TT_NEEDLE_W      4
+#define TT_PITCH_SPAN    132   /* half of the 264 px pitch rail */
 
 /* Last painted values — the 30 fps platter refresh must only repaint the
  * needle wedge, not re-lay-out every label on the page. */
@@ -43,12 +50,38 @@ static char    s_last_state[16];
 static char    s_last_file[TT_NAME_MAX];
 static char    s_last_info[48];
 
+/* Frame count → m:ss, h:mm:ss past an hour.  `tenths` adds one decimal: a
+ * short sample would otherwise read 0:00 for its whole length. */
+static void fmt_time(char *out, size_t n, uint32_t frames, uint32_t rate,
+                     bool tenths)
+{
+    if (rate == 0) {
+        snprintf(out, n, "--:--");
+        return;
+    }
+    uint32_t secs = frames / rate;
+    if (secs >= 3600U) {
+        snprintf(out, n, "%lu:%02lu:%02lu",
+                 (unsigned long)(secs / 3600U),
+                 (unsigned long)((secs / 60U) % 60U),
+                 (unsigned long)(secs % 60U));
+    } else if (tenths) {
+        snprintf(out, n, "%lu:%02lu.%lu",
+                 (unsigned long)(secs / 60U),
+                 (unsigned long)(secs % 60U),
+                 (unsigned long)(((uint64_t)(frames % rate) * 10U) / rate));
+    } else {
+        snprintf(out, n, "%lu:%02lu",
+                 (unsigned long)(secs / 60U),
+                 (unsigned long)(secs % 60U));
+    }
+}
+
 static lv_obj_t *s_arc;
 static lv_obj_t *s_needle;
 static lv_point_precise_t s_needle_pts[2];   /* deck-local, caller-owned */
 static lv_point_precise_t s_needle_prev;     /* last drawn tip            */
 static lv_obj_t *s_state_deck;
-static lv_obj_t *s_state_head;
 static lv_obj_t *s_file;
 static lv_obj_t *s_info;
 static lv_obj_t *s_progress;
@@ -167,7 +200,8 @@ static void create_platter(lv_obj_t *deck)
 {
     s_arc = lv_arc_create(deck);
     lv_obj_set_size(s_arc, TT_PLATTER_SIZE, TT_PLATTER_SIZE);
-    lv_obj_set_pos(s_arc, 16, 2);
+    lv_obj_set_pos(s_arc, TT_PLATTER_CX - TT_PLATTER_SIZE / 2,
+                   TT_PLATTER_CY - TT_PLATTER_SIZE / 2);
     lv_arc_set_rotation(s_arc, 270);
     lv_arc_set_bg_angles(s_arc, 0, 360);
     lv_arc_set_range(s_arc, 0, 359);
@@ -183,12 +217,15 @@ static void create_platter(lv_obj_t *deck)
     lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x29323A), LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_arc, lv_color_hex(TT_ACCENT), LV_PART_INDICATOR);
 
-    make_circle(deck, 84, 22, 8, 0x0B0F13, TT_BORDER, 1);
-    make_circle(deck, 70, 29, 15, 0, 0x1B232A, 1);
-    make_circle(deck, 58, 35, 21, 0, 0x1B232A, 1);
-    lv_obj_t *label = make_circle(deck, 32, 48, 34, 0x16232B, TT_BORDER, 1);
-    make_label(label, "33", 0, 8, 32, 16, TT_MUTED,
-               &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+    /* Concentric record: outer disc, two grooves, label area, spindle. */
+    make_circle(deck, 94, TT_PLATTER_CX - 47, TT_PLATTER_CY - 47,
+                0x0B0F13, TT_BORDER, 1);
+    make_circle(deck, 78, TT_PLATTER_CX - 39, TT_PLATTER_CY - 39,
+                0, 0x1B232A, 1);
+    make_circle(deck, 64, TT_PLATTER_CX - 32, TT_PLATTER_CY - 32,
+                0, 0x1B232A, 1);
+    make_circle(deck, 36, TT_PLATTER_CX - 18, TT_PLATTER_CY - 18,
+                0x16232B, TT_BORDER, 1);
 
     s_needle = lv_line_create(deck);
     lv_obj_set_pos(s_needle, 0, 0);
@@ -205,7 +242,8 @@ static void create_platter(lv_obj_t *deck)
     s_needle_prev = s_needle_pts[1];
     lv_line_set_points_mutable(s_needle, s_needle_pts, 2);
 
-    make_circle(deck, 6, 61, 47, TT_ACCENT, TT_ACCENT, 0);
+    make_circle(deck, 8, TT_PLATTER_CX - 4, TT_PLATTER_CY - 4,
+                TT_ACCENT, TT_ACCENT, 0);
 }
 
 void dj_mixer_page_create(lv_obj_t *parent)
@@ -213,45 +251,41 @@ void dj_mixer_page_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
 
-    make_label(parent, "TURNTABLE", 5, -2, 110, 18, TT_ACCENT,
+    make_label(parent, "TURNTABLE", 2, -2, 110, 18, TT_ACCENT,
                &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
-    make_label(parent, "M1 PLATTER    M0 PITCH    AUX2 FILES", 120, -2, 303, 18,
-               TT_MUTED, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
+    make_label(parent, "AUX1 NEXT   AUX2 FILES   AUX3 PLAY/STOP", 112, -2,
+               314, 18, TT_MUTED, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
 
-    lv_obj_t *deck = make_panel(parent, 5, 16, 128, 118);
-    create_platter(deck);
-    s_state_deck = make_label(deck, "SCANNING", 4, 100, 120, 16, TT_MUTED,
-                              &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+    /* ── Info panel (left) ─────────────────────── */
+    lv_obj_t *info = make_panel(parent, TT_INFO_X, TT_INFO_Y, TT_INFO_W,
+                                TT_DECK_H);
 
-    lv_obj_t *mix = make_panel(parent, 138, 16, 285, 118);
-
-    s_file = make_label(mix, "SCANNING SD...", 8, 1, 190, 18, TT_TEXT,
+    s_file = make_label(info, "SCANNING SD...", 8, 4, 264, 18, TT_TEXT,
                         &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
-    s_info = make_label(mix, "POS --", 8, 33, 269, 12, TT_MUTED,
-                        &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
-    s_state_head = make_label(mix, "SCANNING", 198, 2, 79, 18, TT_MUTED,
-                              &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
 
-    s_progress = lv_bar_create(mix);
-    lv_obj_set_size(s_progress, 269, 8);
-    lv_obj_set_pos(s_progress, 8, 23);
+    s_progress = lv_bar_create(info);
+    lv_obj_set_size(s_progress, 264, 10);
+    lv_obj_set_pos(s_progress, 8, 30);
     lv_bar_set_range(s_progress, 0, 1000);
     lv_bar_set_value(s_progress, 0, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_progress, lv_color_hex(0x161D24), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_progress, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(s_progress, 4, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_progress, 5, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_progress, lv_color_hex(TT_ACCENT),
                               LV_PART_INDICATOR);
-    lv_obj_set_style_radius(s_progress, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_progress, 5, LV_PART_INDICATOR);
 
-    make_label(mix, "PITCH  (M0)", 8, 50, 110, 14, TT_MUTED,
+    s_info = make_label(info, "POS --", 8, 46, 264, 12, TT_MUTED,
+                        &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
+
+    make_label(info, "PITCH  (M0)", 8, 68, 110, 14, TT_MUTED,
                &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
-    s_pitch_value = make_label(mix, "0%", 120, 38, 157, 0, TT_TEXT,
+    s_pitch_value = make_label(info, "0%", 120, 56, 152, 0, TT_TEXT,
                                &lv_font_montserrat_22, LV_TEXT_ALIGN_RIGHT);
 
-    lv_obj_t *rail = lv_obj_create(mix);
-    lv_obj_set_size(rail, 269, 10);
-    lv_obj_set_pos(rail, 8, 70);
+    lv_obj_t *rail = lv_obj_create(info);
+    lv_obj_set_size(rail, 264, 10);
+    lv_obj_set_pos(rail, 8, 92);
     lv_obj_set_style_bg_color(rail, lv_color_hex(0x161D24), 0);
     lv_obj_set_style_bg_opa(rail, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(rail, 0, 0);
@@ -282,17 +316,20 @@ void dj_mixer_page_create(lv_obj_t *parent)
     lv_obj_clear_flag(mark, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE);
 
-    make_label(mix, "-50", 8, 82, 40, 12, TT_MUTED,
+    make_label(info, "-50", 8, 104, 40, 12, TT_MUTED,
                &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
-    make_label(mix, "0", 112, 82, 44, 12, TT_MUTED,
+    make_label(info, "0", 112, 104, 56, 12, TT_MUTED,
                &lv_font_montserrat_10, LV_TEXT_ALIGN_CENTER);
-    make_label(mix, "+50", 229, 82, 48, 12, TT_MUTED,
+    make_label(info, "+50", 224, 104, 48, 12, TT_MUTED,
                &lv_font_montserrat_10, LV_TEXT_ALIGN_RIGHT);
 
-    make_label(mix, "AUX1 PLAY/STOP   AUX2 FILES   AUX3 NEXT", 8, 94, 269, 12,
-               TT_MUTED, &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
-    make_label(mix, "M1 PLATTER   M0 PITCH   E PITCH=0", 8, 105, 269, 12,
-               TT_DIM, &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
+    /* ── Platter panel (right) ─────────────────── */
+    lv_obj_t *deck = make_panel(parent, TT_DECK_X, TT_DECK_Y, TT_DECK_W,
+                                TT_DECK_H);
+    create_platter(deck);
+    s_state_deck = make_label(deck, "SCANNING", 4, 112, TT_DECK_W - 8, 14,
+                              TT_MUTED, &lv_font_montserrat_12,
+                              LV_TEXT_ALIGN_CENTER);
 }
 
 void dj_mixer_page_update(const dj_mixer_view_t *view)
@@ -354,11 +391,6 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
     if (strcmp(s_last_state, state) != 0) {
         strncpy(s_last_state, state, sizeof(s_last_state) - 1);
         s_last_state[sizeof(s_last_state) - 1] = '\0';
-        if (s_state_head) {
-            lv_label_set_text(s_state_head, state);
-            lv_obj_set_style_text_color(s_state_head,
-                                        lv_color_hex((int)state_color), 0);
-        }
         if (s_state_deck) {
             lv_label_set_text(s_state_deck, state);
             lv_obj_set_style_text_color(s_state_deck,
@@ -368,6 +400,7 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
 
     uint32_t percent = total > 0
         ? (uint32_t)(((uint64_t)current * 100U) / total) : 0;
+    uint32_t rate = view->sample_rate;
     if (s_progress) {
         int32_t value = (int32_t)(percent * 10U);
         if (value != s_last_progress) {
@@ -376,12 +409,15 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
         }
     }
     if (s_info) {
-        char info[48];
-        if (total > 0) {
-            snprintf(info, sizeof(info), "POS %lu%%   FRAME %lu / %lu",
-                     (unsigned long)percent,
-                     (unsigned long)current,
-                     (unsigned long)total);
+        char info[32];
+        if (total > 0 && rate > 0) {
+            char elapsed[14], length[14];
+            bool tenths = (total / rate) < 10U;
+            fmt_time(elapsed, sizeof(elapsed), current, rate, tenths);
+            fmt_time(length, sizeof(length), total, rate, tenths);
+            snprintf(info, sizeof(info), "%s / %s", elapsed, length);
+        } else if (total > 0) {
+            snprintf(info, sizeof(info), "POS %lu%%", (unsigned long)percent);
         } else if (view->file_count > 0) {
             snprintf(info, sizeof(info), "FILE %u / %u   POS --",
                      (unsigned)(view->cursor + 1),

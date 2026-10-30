@@ -117,6 +117,8 @@ static volatile uint8_t s_board_c_dj_playing_mask = 0;
 static volatile uint32_t s_board_c_dj_status_generation = 0;
 static volatile uint32_t s_board_c_dj_current[2] = {0, 0};
 static volatile uint32_t s_board_c_dj_total[2] = {0, 0};
+/* Source sample rate per deck (Hz); 0 until the first status frame. */
+static volatile uint32_t s_board_c_dj_rate[2] = {0, 0};
 static volatile uint8_t s_vu_level = 0;   /* real VU level from Board C, 0-100 */
 /* Factory diagnostics (CMD_DIAG_CODEC / CMD_DIAG_TONE) */
 static volatile bool     s_diag_codec_ready = false;
@@ -666,6 +668,14 @@ static void sound_comm_rx_task(void *pvParameters)
                             ((uint32_t)buf[offset + 5] << 8) |
                             ((uint32_t)buf[offset + 6] << 16) |
                             ((uint32_t)buf[offset + 7] << 24);
+                        if (data_idx >= 26) {
+                            uint8_t roff = (uint8_t)(18 + deck * 4);
+                            s_board_c_dj_rate[deck] =
+                                (uint32_t)buf[roff] |
+                                ((uint32_t)buf[roff + 1] << 8) |
+                                ((uint32_t)buf[roff + 2] << 16) |
+                                ((uint32_t)buf[roff + 3] << 24);
+                        }
                     }
                     s_board_c_dj_status_generation++;
                 }
@@ -984,6 +994,11 @@ void sound_comm_get_dj_progress(uint32_t current_frame[2],
         if (total_frames) total_frames[deck] = s_board_c_dj_total[deck];
     }
     if (generation) *generation = s_board_c_dj_status_generation;
+}
+
+uint32_t sound_comm_get_dj_sample_rate(uint8_t deck)
+{
+    return (deck < 2) ? s_board_c_dj_rate[deck] : 0;
 }
 
 esp_err_t sound_comm_dj_request_status(void)

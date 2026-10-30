@@ -7,9 +7,9 @@
 
 Turntable mode is a single-deck digital scratch instrument: one root-directory
 WAV from Board C's SD card, one motorised platter. `AUX2` opens a single-column
-file browser; M1 scrolls it, `AUX1` loads and plays the highlighted file and
-`AUX2` backs out. Back on the platter page `AUX1` starts/stops the deck and
-`AUX3` loads the next WAV (auto-playing when the deck was running).
+file browser; M1 scrolls it, `AUX3` loads and plays the highlighted file and
+`AUX2` backs out. Back on the platter page `AUX3` starts/stops the deck and
+`AUX1` loads the next WAV (auto-playing when the deck was running).
 
 M1 is the platter. While playing, Board B drives it through its velocity loop
 at 33 1/3 RPM scaled by the pitch knob, and Board C's playback rate follows the
@@ -22,10 +22,10 @@ M0 is a ±50% pitch knob (101 absolute detents, centre detent = 0%). Turning it
 changes the platter's target speed, and because the audio rate follows the disc
 the pitch follows physically, like a pitch fader on a 33 1/3 RPM deck. The same
 disc is a menu wheel in the other modes, so Turntable re-centres it to 0% when
-it is entered; `E` re-centres it at any time. `C` mirrors `AUX1`, `C#` takes
+it is entered; `E` re-centres it at any time. `C` mirrors `AUX3`, `C#` takes
 the deck fully offline, and `D` / `D#` step through the WAV list.
 
-Stopping the platter (AUX1 / `C`) only switches the motor off: the deck stays
+Stopping the platter (AUX3 / `C`) only switches the motor off: the deck stays
 live at rate 0, so the free disc can still be scratched by hand like a
 turntable with its motor off.
 

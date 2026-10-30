@@ -11,9 +11,9 @@ extern "C" {
 void dj_mode_enter(void);
 void dj_mode_exit(void);
 void dj_mode_poll(void);
-void dj_mode_handle_aux1(void);   /* play / stop */
+void dj_mode_handle_aux1(void);   /* next WAV */
 void dj_mode_handle_aux2(void);   /* file browser */
-void dj_mode_handle_aux3(void);   /* next WAV */
+void dj_mode_handle_aux3(void);   /* play / stop */
 void dj_mode_handle_key(uint8_t note, bool on);
 void dj_mode_handle_notches(uint8_t m0_notch, uint8_t m1_notch);
 void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave);

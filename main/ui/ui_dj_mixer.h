@@ -23,6 +23,7 @@ typedef struct {
 	float platter_deg;       /* live M1 angle, 0 … 360                    */
 	uint32_t current_frame;
 	uint32_t total_frames;
+	uint32_t sample_rate;    /* Hz; 0 until the deck reports it          */
 } dj_mixer_view_t;
 
 void dj_mixer_page_create(lv_obj_t *parent);

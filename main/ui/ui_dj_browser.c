@@ -42,7 +42,7 @@ void dj_browser_page_create(lv_obj_t *parent)
     lv_obj_set_pos(title, 1, -3);
 
     lv_obj_t *hint = make_label(parent,
-        "M1 SCROLL   AUX1 LOAD+PLAY   AUX2 BACK", TT_MUTED,
+        "M1 SCROLL FILES", TT_MUTED,
         &lv_font_montserrat_12);
     lv_obj_set_pos(hint, 140, -2);
     lv_obj_set_width(hint, 285);
@@ -66,13 +66,13 @@ void dj_browser_page_create(lv_obj_t *parent)
     lv_obj_set_height(s_status, 15);
     lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
 
-    lv_obj_t *a1 = make_label(parent, "AUX1 LOAD+PLAY", TT_ACCENT,
+    lv_obj_t *a1 = make_label(parent, "AUX3 LOAD+PLAY", TT_ACCENT,
                               &lv_font_montserrat_10);
     lv_obj_set_pos(a1, 306, 74);
-    lv_obj_t *a2 = make_label(parent, "AUX2 BACK", TT_MUTED,
+    lv_obj_t *a2 = make_label(parent, "AUX1 NEXT", TT_MUTED,
                               &lv_font_montserrat_10);
     lv_obj_set_pos(a2, 306, 88);
-    lv_obj_t *a3 = make_label(parent, "D / D# STEP", TT_MUTED,
+    lv_obj_t *a3 = make_label(parent, "AUX2 BACK", TT_MUTED,
                               &lv_font_montserrat_10);
     lv_obj_set_pos(a3, 306, 102);
     lv_obj_t *a4 = make_label(parent, "C PLAY  C# BACK", TT_DIM,
