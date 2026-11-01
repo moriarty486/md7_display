@@ -29,6 +29,100 @@ Stopping the platter (AUX3 / `C`) only switches the motor off: the deck stays
 live at rate 0, so the free disc can still be scratched by hand like a
 turntable with its motor off.
 
+## Mode menu (Fn)
+
+Hold `Fn` to open the mode list. The overlay is **fully opaque** — a dark grey
+(`0x1A1A1E`) menu rather than a translucent HUD — so the page underneath does
+not show through, and a fully covered area also lets the renderer skip drawing
+what is behind it. M0 walks the list (one detent per entry) and the selection
+bar follows the disc's live angle, so it tracks the knob between detents instead
+of hopping row by row. M1 is the volume knob for the highlighted mode, and
+releasing `Fn` switches to it.
+
+The bar and the needle are driven by an LVGL timer at **10 ms**. That is the
+fastest an LVGL timer can fire on this port: its task sleeps in
+`CONFIG_FREERTOS_HZ` ticks (1 tick = 10 ms), so a 16 ms request is really served
+on 20 ms boundaries — roughly 50 updates/s. 10 ms gives ~94, which is the
+ceiling the task's own tick allows.
+
+The list is seven rows of Montserrat 22 starting at the top of the panel — the
+old `M0 mode / M1 volume` hint line used to own that space, and dropping it is
+what pays for the larger text. The font's line box (24 px) is taller than the
+row pitch (20 px), so the rows overlap in their empty leading while the ink
+still clears the neighbouring row.
+
+The right-hand side is a **needle volume dial**, drawn with the same ring /
+needle / hub idiom as the platter and the MIDI page's knobs. It uses the
+**full 360° scale**: 0 % is 12 o'clock and 100 % is one turn clockwise at 356°,
+because M1's 101 detents cover a whole turn — so the needle points exactly where
+the disc points.
+
+The ring is 116 px across — large enough to read as the main object on the
+page — centred on x 321, the middle of the 214..428 area the mode list does not
+use. One caption line sits under it: the output (`Speaker`, `Headphones` or
+`USB-Audio`) with its percentage beside it, e.g. `Speaker 24%`. Both parts are
+sized from their measured text widths, so the pair stays centred as the value
+changes (`Speaker 0%` is narrower than `Speaker 100%`) and a long name like
+`Headphones` stays on one line instead of wrapping. A mode with no volume shows
+a single greyed `-`.
+
+Because 100 % sits at 356° and 0 % at 0°/360°, the two ends are neighbours on
+the disc but opposite ends of the needle's travel. The needle's target is
+therefore unwrapped to whichever whole turn is nearest what is already drawn, so
+crossing between them **advances** the few degrees through the join instead of
+swinging a full turn. The per-tick step is capped, so a large volume change
+sweeps round the dial in a visible arc rather than a blur.
+
+**0 % and 100 % are hard ends**, enforced on **Board B** rather than by Board A.
+Board A only sends the boundaries with `CMD_SET_MOTOR_LIMITS` (motor, lo, hi in
+centidegrees; `lo == hi` disables) when the overlay opens and re-asserts them
+once a second, so a Board B reboot recovers. Board B then owns the spring: when
+the knob is pushed past either limit it replaces the detent torque with a
+position spring (25 V/rad, damped, capped at 2.5 V) that drives the disc back
+onto the limit, so the knob physically cannot be pushed above 100 % or below
+0 %. That runs at 1 kHz on an unwrapped position — the only place the direction
+past the shared 0°/360° seam is unambiguous — and is re-based whenever something
+else moves the disc (a snap), so a commanded move is never mistaken for a push.
+
+Two details make the ends read correctly rather than merely resist:
+
+- Board B **reports the limited position**. A knob held against an end is
+  reported at the limit, not at its overshoot, so a knob at 0 % can never be
+  read as 100 % through the shared 0°/360° seam. The unwrapped position says
+  which side it is on — a plain angle cannot (359° is either "just below 0" or
+  "just above 356").
+- The limits sit just past the first/last **detent centre** (101 detents put
+  them at 0° and 356.4°), so the detent law can still settle on the end and the
+  notch reads a clean 0 / 100 instead of a fraction short.
+
+With the disc unable to cross either end and the position reported clamped,
+Board A's side stays trivial: notch in, volume out.
+
+Engaging needs the knob to be **turning into** the end, not merely sitting past
+it: a commanded move (a mode change snapping the knob to its stored volume)
+crosses the same sliver on its way — snapping 0 % → 100 % travels 0° → 356°,
+i.e. *backwards* through it — and must not be mistaken for a push. That
+suppression lasts until the disc has actually arrived, not for a fixed time.
+Releasing is immediate as soon as the disc is back inside the usable arc, so a
+hand sliding back up sees 0 %, 1 %, 2 %, 3 % again rather than being frozen at
+the end. Nothing expires, so a shove that goes far past the end
+still springs back rather than giving up and adopting the wrapped position. The
+value is frozen throughout, so the volume can never be pushed above 100 % or
+below 0 %. Once the disc has settled home for 250 ms the stop lets go and
+normal tracking resumes — the settle window is what stops a finger that is still
+pushing from handing the knob back mid-shove. The
+needle takes the colour of the output it belongs to and eases toward each new
+level, so a fast M1 sweep reads as one motion rather than a few steps. A mode
+with no volume (e.g. MIDI / USB) parks the needle at zero and greys it.
+
+The needle is driven by **M1's own disc angle**, not by the whole notches that
+reach the volume handler, so it moves with the encoder rather than stepping once
+per detent. An angle parked a fraction short of 360° is treated as 0 % —
+otherwise the 0 % detent reads as 101 % and the needle swings past full volume.
+
+Each row's text is centred in the 20 px selection bar: Montserrat 16 reports a
+line box of 18, so the label sits one pixel inside the bar's border.
+
 ## MIDI / USB Out
 
 Replaces the old single-deck Music Player. The page configures where the

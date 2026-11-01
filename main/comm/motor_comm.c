@@ -418,6 +418,16 @@ esp_err_t motor_comm_set_detents(uint8_t motor_idx, uint16_t count)
     return motor_comm_send_frame(CMD_SET_MOTOR_DETENTS, data, sizeof(data));
 }
 
+esp_err_t motor_comm_set_limits(uint8_t motor_idx, uint16_t lo_cd, uint16_t hi_cd)
+{
+    uint8_t data[5] = {
+        motor_idx,
+        (uint8_t)(lo_cd >> 8), (uint8_t)(lo_cd & 0xFF),
+        (uint8_t)(hi_cd >> 8), (uint8_t)(hi_cd & 0xFF),
+    };
+    return motor_comm_send_frame(CMD_SET_MOTOR_LIMITS, data, sizeof(data));
+}
+
 esp_err_t motor_comm_get_angle(uint8_t motor_idx, uint16_t *angle_deg)
 {
     /* Return the cached angle from the most recent motor status

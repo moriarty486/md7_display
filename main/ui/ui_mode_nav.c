@@ -9,6 +9,8 @@
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
 
+#include <math.h>
+
 static const char *TAG = "MODE_NAV";
 
 /* Modes offered in the menu, in row order.  Chord mode keeps its enum
@@ -25,9 +27,37 @@ static const synth_mode_t s_nav_modes[] = {
 };
 #define NAV_MODE_COUNT ((int)(sizeof(s_nav_modes) / sizeof(s_nav_modes[0])))
 
-/* All rows must fit the 142 px screen: 14 + 7 x 18 = 140 px */
-#define NAV_ROW_H    18
-#define NAV_ROW_Y0   14
+/* All rows must fit the 142 px screen: 1 + 7 x 20 = 141 px.  The old
+ * "M0 mode / M1 volume" hint line used to own the top, so dropping it is what
+ * pays for the larger text. */
+#define NAV_ROW_H    20
+#define NAV_ROW_Y0   1
+#define NAV_ROW_W    190
+#define NAV_ROW_X    8
+/* Montserrat 22 — 7 rows still fit the panel at a 20 px pitch because the
+ * line box (24 px) only overhangs into empty leading. */
+#define NAV_ROW_FONT (&lv_font_montserrat_22)
+
+/* Right-hand volume dial, drawn with the same idiom as the turntable platter
+ * and the MIDI page's knobs: a ring, an lv_line needle and a hub.  It fills the
+ * free half of the panel: the ring is 116 px across (radius 58), which is the
+ * largest that still leaves a caption line with room for descenders underneath,
+ * centred on x 321 — the middle of the 214..428 area the mode list does not
+ * use. */
+#define VOL_CX         321
+#define VOL_CY         61
+#define VOL_R          58
+#define VOL_NEEDLE     46
+#define VOL_HUB        15
+/* One caption line under the circle: the output ("Speaker" / "Headphones" /
+ * "USB-Audio") with the percentage beside it. */
+#define VOL_FONT       (&lv_font_montserrat_14)
+#define VOL_LABEL_Y    (VOL_CY + VOL_R + 3)
+#define VOL_LABEL_GAP  7
+/* M1's 101 detents span a whole turn, so the needle uses the same full-scale
+ * representation: its angle IS the disc's angle.  nav_m1_snap() places the
+ * disc at 356 centideg per volume step, i.e. 3.56 degrees per percent. */
+#define VOL_DEG_PER_PCT 3.56f
 
 #define C_ROW_SEL_BG   0x123A2C   /* selection bar fill */
 #define C_ROW_SEL_BOR  0x00FFCC   /* selection bar border */
@@ -38,7 +68,11 @@ static const synth_mode_t s_nav_modes[] = {
  * moves with the disc between detents instead of hopping row by row; only
  * the wrap (last row -> first row) is animated, because the list is linear
  * on screen and a 6-row teleport would just look like a glitch. */
-#define NAV_GLIDE_PERIOD_MS  16
+/* The LVGL task sleeps in CONFIG_FREERTOS_HZ ticks (1 tick = 10 ms at 100 Hz),
+ * so a 16 ms request is served on 20 ms boundaries.  10 ms is the task's own
+ * tick: it is the fastest an LVGL timer can fire here, and it lifts the bar and
+ * the needle from ~50 to ~95 updates/s. */
+#define NAV_GLIDE_PERIOD_MS  10
 /* Row distance that can only be a wrap (never a real drag between frames) */
 #define NAV_WRAP_JUMP        ((float)NAV_MODE_COUNT * 0.5f)
 /* Wrap ("teleport" last row <-> first row): the list is linear on screen, so
@@ -116,9 +150,61 @@ int8_t mode_nav_index_of(synth_mode_t mode)
     return -1;
 }
 
-/* Right-side volume display (blank area next to the bars) */
-static lv_obj_t *s_vol_kind = NULL;  /* "SPK" / "HP" / "USB" */
-static lv_obj_t *s_vol_val  = NULL;  /* "80%" */
+/* Right-side volume dial */
+static lv_obj_t *s_vol_ring   = NULL;
+static lv_obj_t *s_vol_needle = NULL;
+static lv_obj_t *s_vol_hub    = NULL;
+static lv_obj_t *s_vol_kind   = NULL;  /* Speaker / Headphones / USB-Audio */
+static lv_obj_t *s_vol_val    = NULL;  /* "80%" */
+static lv_point_precise_t s_vol_pts[2];
+/* Needle angles in degrees from 12 o'clock; written by the poll task (a plain
+ * float hand-off, no lock) and chased by the glide timer inside the LVGL
+ * task, so a fast M1 sweep reads as one motion instead of discrete steps. */
+static bool  s_vol_track  = false;   /* the highlighted mode has a volume */
+static float s_vol_target = 0.0f;
+static float s_vol_drawn  = -1000.0f;
+
+/* Point the needle at `deg` (0 = straight up).  The line lives in a fixed
+ * dial-sized frame, and the ring is what gets invalidated: lv_line re-seats
+ * itself on its own point bounds, so invalidating a computed wedge from page
+ * coordinates would double-count the object offset and leave the needle
+ * stale. */
+static void vol_needle_place(float deg)
+{
+    if (!s_vol_needle) return;
+    float rad = deg * 0.017453293f;
+    s_vol_pts[1].x = (lv_coord_t)lroundf(VOL_R + sinf(rad) * VOL_NEEDLE);
+    s_vol_pts[1].y = (lv_coord_t)lroundf(VOL_R - cosf(rad) * VOL_NEEDLE);
+    lv_obj_invalidate(s_vol_ring);
+}
+
+/* Follow M1's own angle.  The nav disc maps volume to angle linearly
+ * (nav_m1_snap() drives vol * 356 centideg), so the needle can ride the
+ * encoder instead of waiting for the next whole notch — turning M1 then moves
+ * the needle the way the platter's bar follows M0. */
+/* Aim the needle at `deg` without letting it teleport across the dial.  100 %
+ * sits at 356° and 0 % at 0°/360°, so the two ends are neighbours on the disc
+ * but opposite ends of the needle's travel: taking the raw angle would swing
+ * the needle a full turn the instant the volume crossed between them.  The
+ * target is therefore unwrapped to whichever whole turn is nearest what is
+ * already drawn, so the needle advances through the join instead of jumping. */
+static void vol_aim(float deg)
+{
+    if (s_vol_drawn > -900.0f) {          /* not placed yet: nothing to unwrap */
+        while (deg - s_vol_drawn > 180.0f)  deg -= 360.0f;
+        while (deg - s_vol_drawn < -180.0f) deg += 360.0f;
+    }
+    s_vol_target = deg;
+}
+
+void mode_nav_track_volume_angle(float m1_deg)
+{
+    if (!s_vol_track || !(m1_deg >= 0.0f && m1_deg < 360.0f)) return;
+    /* 356 centideg per volume step, so 100 % sits at 356°.  The disc parks a
+     * fraction short of a full turn on the 0 % detent, so anything in the
+     * last few degrees is the 0 % end, not 101 %. */
+    vol_aim(m1_deg > 358.0f ? m1_deg - 360.0f : m1_deg);
+}
 
 /* ── Live selection bar ──
  *  Runs in the LVGL task (created by mode_nav_page_create), so it may touch
@@ -196,6 +282,38 @@ static void nav_glide_cb(lv_timer_t *timer)
     lv_obj_set_y(s_hl, NAV_ROW_Y0 +
                        (lv_coord_t)(s_glide_pos * NAV_ROW_H +
                                     (s_glide_pos >= 0.0f ? 0.5f : -0.5f)));
+
+    /* Volume needle: eases toward the latest level every tick, so it sweeps
+     * rather than jumping when M1 is turned quickly. */
+    if (s_vol_needle) {
+        if (s_vol_drawn < -900.0f) {
+            s_vol_drawn = s_vol_target;      /* first tick: land, don't sweep */
+            vol_needle_place(s_vol_drawn);
+        } else {
+            float d = s_vol_target - s_vol_drawn;
+            if (fabsf(d) < 0.2f) {
+                if (d != 0.0f) {
+                    s_vol_drawn = s_vol_target;
+                    vol_needle_place(s_vol_drawn);
+                }
+                /* Both angles are unwrapped, so they can accumulate whole
+                 * turns; fold them back once the needle is at rest. */
+                if (s_vol_drawn >= 360.0f || s_vol_drawn < 0.0f) {
+                    float t = s_vol_drawn >= 360.0f ? 360.0f : -360.0f;
+                    s_vol_drawn  -= t;
+                    s_vol_target -= t;
+                }
+            } else {
+                /* Cap the per-tick step so a big swing (crossing 100 %→0 %)
+                 * sweeps round the dial in a visible arc rather than a blur. */
+                float step = d * 0.45f;
+                if (step >  40.0f) step =  40.0f;
+                if (step < -40.0f) step = -40.0f;
+                s_vol_drawn += step;
+                vol_needle_place(s_vol_drawn);
+            }
+        }
+    }
 }
 
 /* ── Repaint row label colours for current selection ──
@@ -220,40 +338,94 @@ static void nav_refresh(void)
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
 }
 
+/* Lay the output name and the percentage out as one centred group under the
+ * dial.  Sizing each label from its measured text keeps the pair centred
+ * whatever the value reads ("0%" .. "100%") and keeps long names such as
+ * "Headphones" on one line — a fixed box would wrap them. */
+static void vol_labels_place(void)
+{
+    if (!s_vol_kind || !s_vol_val) return;
+
+    lv_point_t kt = { 0, 0 }, vt = { 0, 0 };
+    lv_txt_get_size(&kt, lv_label_get_text(s_vol_kind), VOL_FONT,
+                    0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_txt_get_size(&vt, lv_label_get_text(s_vol_val), VOL_FONT,
+                    0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+
+    lv_coord_t total = kt.x + VOL_LABEL_GAP + vt.x;
+    lv_coord_t x0    = VOL_CX - total / 2;
+
+    lv_obj_set_style_text_align(s_vol_kind, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_vol_kind, kt.x + 2);
+    lv_label_set_long_mode(s_vol_kind, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_pos(s_vol_kind, x0, VOL_LABEL_Y);
+
+    lv_obj_set_style_text_align(s_vol_val, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_vol_val, vt.x + 2);
+    lv_label_set_long_mode(s_vol_val, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_pos(s_vol_val, x0 + kt.x + VOL_LABEL_GAP, VOL_LABEL_Y);
+}
+
 void mode_nav_page_create(lv_obj_t *parent)
 {
     s_page = parent;
 
-    /* No page title: the top row is the hint, in the title slot. */
-    lv_obj_t *hint = lv_label_create(parent);
-    lv_label_set_text(hint, "M0 mode • M1 volume");
-    lv_obj_set_style_text_color(hint, lv_color_hex(C_TEXT_IDLE), 0);
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(hint, 1, -3);
+    /* ── Volume dial ──
+     * The level is a needle now, not a pair of text lines: ring, needle and
+     * hub, with the transport kind and percentage tucked to its left and
+     * "VOL" centred under the circle. */
+    s_vol_ring = lv_obj_create(parent);
+    lv_obj_set_size(s_vol_ring, VOL_R * 2, VOL_R * 2);
+    lv_obj_set_pos(s_vol_ring, VOL_CX - VOL_R, VOL_CY - VOL_R);
+    lv_obj_set_style_radius(s_vol_ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(s_vol_ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_vol_ring, 2, 0);
+    lv_obj_set_style_border_color(s_vol_ring, lv_color_hex(0x46505E), 0);
+    lv_obj_set_style_pad_all(s_vol_ring, 0, 0);
+    lv_obj_clear_flag(s_vol_ring, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(s_vol_ring, LV_SCROLLBAR_MODE_OFF);
 
-    /* Volume display — right-hand side, in the blank area */
-    lv_obj_t *vol_title = lv_label_create(parent);
-    lv_label_set_text(vol_title, "VOL");
-    lv_obj_set_style_text_color(vol_title, lv_color_hex(C_TEXT_IDLE), 0);
-    lv_obj_set_style_text_font(vol_title, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(vol_title, 330, -3);
+    s_vol_pts[0].x = VOL_R;
+    s_vol_pts[0].y = VOL_R;
+    s_vol_pts[1].x = VOL_R;
+    s_vol_pts[1].y = VOL_R - VOL_NEEDLE;
+
+    s_vol_needle = lv_line_create(parent);
+    lv_obj_set_pos(s_vol_needle, VOL_CX - VOL_R, VOL_CY - VOL_R);
+    lv_obj_set_size(s_vol_needle, VOL_R * 2, VOL_R * 2);
+    lv_obj_clear_flag(s_vol_needle, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(s_vol_needle, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_line_width(s_vol_needle, 4, 0);
+    lv_obj_set_style_line_rounded(s_vol_needle, true, 0);
+    lv_obj_set_style_line_color(s_vol_needle, lv_color_hex(C_TEXT_SEL), 0);
+    lv_line_set_points_mutable(s_vol_needle, s_vol_pts, 2);
+
+    s_vol_hub = lv_obj_create(parent);
+    lv_obj_set_size(s_vol_hub, VOL_HUB, VOL_HUB);
+    lv_obj_set_pos(s_vol_hub, VOL_CX - VOL_HUB / 2, VOL_CY - VOL_HUB / 2);
+    lv_obj_set_style_radius(s_vol_hub, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_vol_hub, lv_color_hex(C_TEXT_SEL), 0);
+    lv_obj_set_style_bg_opa(s_vol_hub, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_vol_hub, 0, 0);
+    lv_obj_set_style_pad_all(s_vol_hub, 0, 0);
+    lv_obj_clear_flag(s_vol_hub, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(s_vol_hub, LV_SCROLLBAR_MODE_OFF);
 
     s_vol_kind = lv_label_create(parent);
-    lv_label_set_text(s_vol_kind, "SPK");
+    lv_label_set_text(s_vol_kind, "Speaker");
     lv_obj_set_style_text_color(s_vol_kind, lv_color_hex(C_TEXT_SEL), 0);
-    lv_obj_set_style_text_font(s_vol_kind, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_vol_kind, 310, 16);
+    lv_obj_set_style_text_font(s_vol_kind, VOL_FONT, 0);
 
     s_vol_val = lv_label_create(parent);
     lv_label_set_text(s_vol_val, "80%");
     lv_obj_set_style_text_color(s_vol_val, lv_color_hex(0xCCCCCC), 0);
-    lv_obj_set_style_text_font(s_vol_val, &lv_font_montserrat_14, 0);
-    lv_obj_set_pos(s_vol_val, 310, 40);
+    lv_obj_set_style_text_font(s_vol_val, VOL_FONT, 0);
+    vol_labels_place();
 
     /* Selection bar first so it draws behind the row labels; it is the only
      * highlight — rows themselves are transparent text. */
     s_hl = lv_obj_create(parent);
-    lv_obj_set_size(s_hl, 140, NAV_ROW_H);
+    lv_obj_set_size(s_hl, NAV_ROW_W, NAV_ROW_H);
     lv_obj_set_pos(s_hl, 4, NAV_ROW_Y0);
     lv_obj_set_style_bg_color(s_hl, lv_color_hex(C_ROW_SEL_BG), 0);
     lv_obj_set_style_bg_opa(s_hl, LV_OPA_COVER, 0);
@@ -265,26 +437,28 @@ void mode_nav_page_create(lv_obj_t *parent)
     lv_obj_clear_flag(s_hl, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(s_hl, LV_SCROLLBAR_MODE_OFF);
 
-    for (int i = 0; i < NAV_MODE_COUNT; i++) {
-        lv_obj_t *row = lv_obj_create(parent);
-        lv_obj_set_size(row, 140, NAV_ROW_H);  /* 7×18 = 126px, fills to bottom */
-        lv_obj_set_pos(row, 4, NAV_ROW_Y0 + i * NAV_ROW_H);
-        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(row, 0, 0);
-        lv_obj_set_style_outline_width(row, 0, 0);
-        lv_obj_set_style_shadow_width(row, 0, 0);
-        lv_obj_set_style_pad_all(row, 0, 0);
-        lv_obj_set_style_radius(row, 0, 0);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
+    const lv_coord_t row_lh = lv_font_get_line_height(NAV_ROW_FONT);
 
-        s_labels[i] = lv_label_create(row);
+    /* Labels sit straight on the page, not in per-row containers: a row box
+     * would clip its label (the 16 px font's line box is taller than the row
+     * pitch), which cut the first and last entries in half.  Nothing draws a
+     * per-row background — the bar is the highlight — so the containers only
+     * ever cost pixels. */
+    for (int i = 0; i < NAV_MODE_COUNT; i++) {
+        s_labels[i] = lv_label_create(parent);
         lv_label_set_text(s_labels[i], s_mode_names[s_nav_modes[i]]);
         lv_obj_set_style_text_color(s_labels[i], lv_color_hex(C_TEXT_IDLE), 0);
-        lv_obj_set_style_text_font(s_labels[i], &lv_font_montserrat_14, 0);
-        lv_obj_align(s_labels[i], LV_ALIGN_LEFT_MID, 8, 0);
+        lv_obj_set_style_text_font(s_labels[i], NAV_ROW_FONT, 0);
+        lv_obj_clear_flag(s_labels[i], LV_OBJ_FLAG_CLICKABLE);
+        /* Centre the font's line box in the row band: Montserrat 16 reports
+         * line_height 18 against a 20 px bar, so the +1 offset is what keeps
+         * the text off the bar's top edge. */
+        lv_obj_set_pos(s_labels[i], NAV_ROW_X,
+                       NAV_ROW_Y0 + i * NAV_ROW_H + (NAV_ROW_H - row_lh) / 2);
     }
+
+    vol_needle_place(s_vol_target);
+    s_vol_drawn = s_vol_target;
 
     s_glide = lv_timer_create(nav_glide_cb, NAV_GLIDE_PERIOD_MS, NULL);
     lv_timer_pause(s_glide);
@@ -353,16 +527,28 @@ void mode_nav_set_selection(synth_mode_t mode)
 
 void mode_nav_update_volume(uint8_t vol, nav_volume_kind_t kind)
 {
+    if (kind > NAV_VOLUME_USB) kind = NAV_VOLUME_SPK;
+    if (vol > 100) vol = 100;
+
+    /* Hand the angle to the render timer first: no lock needed for the float,
+     * and a level that arrives while a frame is flushing is not dropped. */
+    s_vol_track = true;
+    vol_aim((float)vol * VOL_DEG_PER_PCT);
+
     if (!s_page || !s_vol_kind || !s_vol_val) return;
     if (!lvgl_port_lock(0)) return;
 
-    static const char *labels[] = { "SPK", "HP", "USB" };
+    static const char *labels[] = { "Speaker", "Headphones", "USB-Audio" };
     static const uint32_t colors[] = { C_TEXT_SEL, 0xFFAA00, 0x4DA6FF };
-    if (kind > NAV_VOLUME_USB) kind = NAV_VOLUME_SPK;
     lv_label_set_text(s_vol_kind, labels[kind]);
     lv_obj_set_style_text_color(s_vol_kind,
                                 lv_color_hex(colors[kind]), 0);
+    /* The needle carries the level, so it takes the same colour as the
+     * output the level belongs to. */
+    lv_obj_set_style_line_color(s_vol_needle, lv_color_hex(colors[kind]), 0);
+    lv_obj_set_style_bg_color(s_vol_hub, lv_color_hex(colors[kind]), 0);
     lv_label_set_text_fmt(s_vol_val, "%d%%", (int)vol);
+    vol_labels_place();          /* the group re-centres as the digits change */
 
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();
@@ -370,12 +556,22 @@ void mode_nav_update_volume(uint8_t vol, nav_volume_kind_t kind)
 
 void mode_nav_update_volume_none(void)
 {
+    /* No volume to show: park the needle at zero and grey it, so the dial
+     * reads as "nothing to report" rather than holding a stale level. */
+    s_vol_track = false;
+    vol_aim(0.0f);                /* 0 % is straight up on this scale */
+
     if (!s_page || !s_vol_kind || !s_vol_val) return;
     if (!lvgl_port_lock(0)) return;
 
     lv_label_set_text(s_vol_kind, "-");
     lv_obj_set_style_text_color(s_vol_kind, lv_color_hex(C_TEXT_IDLE), 0);
-    lv_label_set_text(s_vol_val, "-");
+    lv_obj_set_style_line_color(s_vol_needle, lv_color_hex(C_TEXT_IDLE), 0);
+    lv_obj_set_style_bg_color(s_vol_hub, lv_color_hex(C_TEXT_IDLE), 0);
+    /* One dash, not "<kind> <value>": there is no level to report, so the
+     * percentage slot is emptied instead of doubling the dash. */
+    lv_label_set_text(s_vol_val, "");
+    vol_labels_place();
 
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();

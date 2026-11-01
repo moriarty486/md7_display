@@ -46,6 +46,10 @@ int8_t mode_nav_index_of(synth_mode_t mode);
  *  continuously, snapped to a detent or not.  Call from the poll task. */
 void mode_nav_track_angle(float m0_deg);
 
+/* Live M1 disc angle (degrees, 0..360) for the volume needle.  Ignored while
+ * the highlighted mode has no volume, so the needle stays parked. */
+void mode_nav_track_volume_angle(float m1_deg);
+
 /** Harness hook: log the next `samples` selection-bar tracking updates. */
 void mode_nav_debug_glide(uint16_t samples);
 

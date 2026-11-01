@@ -105,6 +105,10 @@ static lv_obj_t *s_status_bar = NULL;
 
 /* TEST HOOK: console "tfn"/"tfu" press/release Fn through the real path. */
 static volatile int s_sim_fn_req = 0;
+/* 'tfh' keeps Fn down until 'tfu': a simulated press is consumed by the very
+ * next poll (the GPIO read overwrites it), which is too short to screenshot
+ * the nav overlay. */
+static volatile bool s_sim_fn_hold = false;
 
 /* ── Per-key octave tracking for LED colours ───── */
 int8_t s_key_octave[NUM_KEYS];  /* non-static for board_led.c */
@@ -241,6 +245,52 @@ void synthesizer_app_set_mic_vol(uint8_t vol)
     ESP_LOGI(TAG, "Mic input vol → %u%%", (unsigned)vol);
 }
 
+/* M1's volume scale runs 0 % at 0° to 100 % at 356°.  The ends are enforced on
+ * Board B: it springs the disc back whenever it is pushed past either limit, at
+ * 1 kHz, on its own unwrapped position — the only place the direction past the
+ * 0/360 seam is unambiguous.  Board A just hands over the boundaries, so the
+ * value here stays a plain notch read and cannot wrap. */
+/* 101 detents put the end centres at 0° and 356.4°.  The upper limit sits a
+ * hair past the last centre so the detent law can still settle on it — right
+ * at 356° the spring and the detent fight each other and the notch settles a
+ * fraction short, reading 99 % at full volume. */
+#define NAV_M1_LIMIT_LO_CD   0
+#define NAV_M1_LIMIT_HI_CD   35700
+
+static uint8_t  s_nav_m1_vol = 0;      /* last value applied */
+
+static void nav_m1_limits_enable(bool on)
+{
+    motor_comm_set_limits(1, on ? NAV_M1_LIMIT_LO_CD : 0,
+                             on ? NAV_M1_LIMIT_HI_CD : 0);
+}
+
+/* Apply a volume to the highlighted mode's active output. */
+static void nav_m1_apply_volume(uint8_t v)
+{
+    synth_mode_t sel = mode_nav_get_selection();
+    if (!mode_has_volume(sel)) return;
+    nav_volume_kind_t output = nav_active_volume_kind();
+    if (output == NAV_VOLUME_USB) {
+        s_synth_state.mode_usb_vol[sel] = v;
+        sound_comm_set_usb_vol(v);
+    } else if (output == NAV_VOLUME_HP) {
+        s_synth_state.mode_hp_vol[sel] = v;
+        sound_comm_set_hp_vol(v);
+    } else {
+        s_synth_state.mode_spk_vol[sel] = v;
+        sound_comm_set_speaker_vol(v);
+    }
+    synth_state_save_hw_settings(&s_synth_state);
+    mode_nav_update_volume(v, output);
+    s_nav_m1_vol       = v;
+    s_nav_shown_output = (uint8_t)output;
+    ESP_LOGI(TAG, "Nav volume [%s]: %s → %u%%",
+             synthesizer_app_mode_name(sel),
+             output == NAV_VOLUME_USB ? "USB" :
+             (output == NAV_VOLUME_HP ? "HP" : "SPK"), v);
+}
+
 /* Snap M1 once toward vol% and arm the release timer. */
 static void nav_m1_snap(uint8_t vol)
 {
@@ -248,6 +298,7 @@ static void nav_m1_snap(uint8_t vol)
     s_nav_m1_snap_pending  = true;
     s_nav_m1_snap_start_ms = esp_timer_get_time() / 1000;
     s_nav_last_m1_notch    = 0xFF;  /* discard in-flight notch frames */
+    s_nav_m1_vol           = vol;
 }
 
 /* Snap M0 once toward the given angle and arm the release timer. */
@@ -388,7 +439,8 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "tj2") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX2"); dj_mode_handle_aux2(); }
             else if (strcmp(line, "tj3") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX3"); dj_mode_handle_aux3(); }
             else if (strcmp(line, "tfn") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); s_sim_fn_req = 1; }
-            else if (strcmp(line, "tfu") == 0) { ESP_LOGI(TAG, "SIM: Fn UP"); s_sim_fn_req = 2; }
+            else if (strcmp(line, "tfh") == 0) { ESP_LOGI(TAG, "SIM: Fn HOLD"); s_sim_fn_hold = true; s_sim_fn_req = 1; }
+            else if (strcmp(line, "tfu") == 0) { ESP_LOGI(TAG, "SIM: Fn UP"); s_sim_fn_hold = false; s_sim_fn_req = 2; }
             /* MIDI / USB Out page hooks */
             else if (strcmp(line, "tfp") == 0) { ESP_LOGI(TAG, "SIM: mode -> FREE_PLAY"); synthesizer_app_set_mode(SYNTH_MODE_FREE_PLAY); }
             else if (strcmp(line, "tm") == 0) { ESP_LOGI(TAG, "SIM: mode -> MIDI"); synthesizer_app_set_mode(SYNTH_MODE_MIDI); }
@@ -770,6 +822,7 @@ static void screen_capture_cmd_task(void *arg)
              * dres  — re-print the last recorded results
              * tt    — switch to Turntable (tj1/tj2/tj3 = its AUX buttons)
              * tfn/tfu — press/release Fn outside the diag page
+             * tfh   — hold Fn down (keeps the nav overlay up for a capture)
              * tm/tma1/tma2/tma3/tmn/tmu/tms/tmc — MIDI / USB Out page:
              *                   enter, AUX1/AUX2/AUX3, row down/up,
              *                   status dump, cursor readout
@@ -1098,8 +1151,10 @@ static void create_ui(lv_display_t *disp) {
     s_page_objs[PAGE_MODE_NAV] = lv_obj_create(scr);
     lv_obj_set_size(s_page_objs[PAGE_MODE_NAV], LCD_H_RES, LCD_V_RES);
     lv_obj_set_pos(s_page_objs[PAGE_MODE_NAV], 0, 0);
-    lv_obj_set_style_bg_color(s_page_objs[PAGE_MODE_NAV], lv_color_hex(0x0a0a0e), 0);
-    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MODE_NAV], LV_OPA_90, 0);
+    /* Solid, not translucent: the overlay is a menu, not a HUD, and a fully
+     * covered page also lets LVGL skip drawing what is behind it. */
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_MODE_NAV], lv_color_hex(0x1A1A1E), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MODE_NAV], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_MODE_NAV], 0, 0);
     lv_obj_set_style_pad_all(s_page_objs[PAGE_MODE_NAV], 0, 0);
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MODE_NAV], LV_SCROLLBAR_MODE_OFF);
@@ -1421,6 +1476,7 @@ static void fn_key_poll(void) {
         s_sim_fn_req = 0;
         s_btn_fn_pressed = (sim_fn == 1);
     }
+    if (s_sim_fn_hold) s_btn_fn_pressed = true;
 
     static bool s_prev_fn = false;
 
@@ -1864,6 +1920,7 @@ static void fn_key_state_update(bool pressed) {
 
         s_nav_last_m1_notch = 0xFF;
         s_nav_vol_mode      = -1;
+        nav_m1_limits_enable(true);   /* Board B owns the spring at each end */
 
         /* Show the current mode's volume + snap M1 once (then release) */
         if (mode_has_volume(s_current_mode)) {
@@ -1921,6 +1978,7 @@ static void fn_key_state_update(bool pressed) {
         }
 
         /* Clear nav state last — new page is already in place underneath */
+        nav_m1_limits_enable(false);   /* the knob is free again outside nav */
         mode_nav_close();
 
         /* Restore M0 to the angle it had BEFORE entering nav: snap now,
@@ -2061,6 +2119,9 @@ static void synth_octave_poll_task(void *pvParameters)
             float m0_deg = 0.0f, m1_deg = 0.0f;
             if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
                 mode_nav_track_angle(m0_deg);
+                /* The volume needle rides M1's own angle, so it moves with
+                 * the encoder instead of stepping once per whole notch. */
+                mode_nav_track_volume_angle(m1_deg);
             }
 
             uint8_t m0_notch = 0, m1_notch = 0;
@@ -2080,28 +2141,22 @@ static void synth_octave_poll_task(void *pvParameters)
                     s_nav_last_m1_notch = m1_notch;
                 } else if (m1_notch != s_nav_last_m1_notch) {
                     s_nav_last_m1_notch = m1_notch;
-                    synth_mode_t sel_v = mode_nav_get_selection();
-                    if (mode_has_volume(sel_v)) {
-                        uint8_t v = m1_notch > 100 ? 100 : m1_notch;
-                        nav_volume_kind_t output = nav_active_volume_kind();
-                        if (output == NAV_VOLUME_USB) {
-                            s_synth_state.mode_usb_vol[sel_v] = v;
-                            sound_comm_set_usb_vol(v);
-                        } else if (output == NAV_VOLUME_HP) {
-                            s_synth_state.mode_hp_vol[sel_v] = v;
-                            sound_comm_set_hp_vol(v);
-                        } else {
-                            s_synth_state.mode_spk_vol[sel_v] = v;
-                            sound_comm_set_speaker_vol(v);
-                        }
-                        synth_state_save_hw_settings(&s_synth_state);
-                        mode_nav_update_volume(v, output);
-                        s_nav_shown_output = (uint8_t)output;
-                        ESP_LOGI(TAG, "Nav volume [%s]: %s → %u%%",
-                                 synthesizer_app_mode_name(sel_v),
-                                 output == NAV_VOLUME_USB ? "USB" :
-                                 (output == NAV_VOLUME_HP ? "HP" : "SPK"), v);
-                    }
+                    /* Board B keeps the disc inside 0..356°, so the notch
+                     * never wraps and needs no decoding here. */
+                    uint8_t v = m1_notch > 100 ? 100 : m1_notch;
+                    nav_m1_apply_volume(v);
+                }
+            }
+
+            /* ── Ends re-assert: Board B owns the spring, but it forgets the
+             *  limits if it reboots, so refresh them while the page is up. ── */
+            {
+                static uint32_t s_last_limit_ms = 0;
+                uint32_t now_lim = esp_timer_get_time() / 1000;
+                if (now_lim - s_last_limit_ms >= 1000) {
+                    s_last_limit_ms = now_lim;
+                    nav_m1_limits_enable(
+                        mode_has_volume(mode_nav_get_selection()));
                 }
             }
 
@@ -2145,6 +2200,8 @@ static void synth_octave_poll_task(void *pvParameters)
                     nav_m1_snap(v);  /* sync disc, then release */
                 } else {
                     mode_nav_update_volume_none();
+                    if (!mode_has_volume(mode_nav_get_selection()))
+                        nav_m1_limits_enable(false);
                 }
             }
         } else if (tbl->on_notches && !sfx_mode_is_active() &&

@@ -60,6 +60,18 @@ esp_err_t motor_comm_set_torque(uint8_t motor_idx, int8_t torque_signed);
  */
 esp_err_t motor_comm_set_angle(uint8_t motor_idx, uint16_t centideg);
 
+/**
+ * Give a knob soft ends.  Board B springs the disc back onto the limit when it
+ * is pushed past, so the knob physically cannot leave [lo, hi].  Board A only
+ * supplies the boundaries; the spring itself runs on Board B at 1 kHz.
+ *
+ * @param motor_idx 0 = M0, 1 = M1
+ * @param lo_cd     lower limit in centidegrees
+ * @param hi_cd     upper limit in centidegrees
+ * @return ESP_OK on success.  lo_cd >= hi_cd disables the limits.
+ */
+esp_err_t motor_comm_set_limits(uint8_t motor_idx, uint16_t lo_cd, uint16_t hi_cd);
+
 /* Diagnostics counters (M1 only). */
 uint32_t motor_comm_m1_cmds(void);
 uint32_t motor_comm_m1_mode_cmds(void);
