@@ -117,6 +117,15 @@ static volatile uint8_t s_board_c_dj_playing_mask = 0;
 static volatile uint32_t s_board_c_dj_status_generation = 0;
 static volatile uint32_t s_board_c_dj_current[2] = {0, 0};
 static volatile uint32_t s_board_c_dj_total[2] = {0, 0};
+/* MIDI / USB Out: last transport snapshot from Board C. */
+static volatile uint8_t  s_midi_flags;      /* bit0 ble, bit1 usb, bit2 adv,
+                                               bit3 conn, bit4 mounted */
+static volatile uint8_t  s_midi_channel = 1;
+static volatile uint16_t s_midi_notes;
+static volatile uint8_t  s_midi_stage;
+static volatile uint8_t  s_midi_err;
+static volatile uint32_t s_midi_generation;
+
 /* Source sample rate per deck (Hz); 0 until the first status frame. */
 static volatile uint32_t s_board_c_dj_rate[2] = {0, 0};
 static volatile uint8_t s_vu_level = 0;   /* real VU level from Board C, 0-100 */
@@ -679,6 +688,20 @@ static void sound_comm_rx_task(void *pvParameters)
                     }
                     s_board_c_dj_status_generation++;
                 }
+                else if (cmd == CMD_MIDI_STATUS && data_idx >= 9) {
+                    s_midi_flags = (uint8_t)((buf[1] ? 0x01 : 0) |
+                                             (buf[2] ? 0x02 : 0) |
+                                             (buf[3] ? 0x04 : 0) |
+                                             (buf[4] ? 0x08 : 0) |
+                                             (buf[5] ? 0x10 : 0));
+                    s_midi_channel = buf[6] ? buf[6] : 1;
+                    s_midi_notes = (uint16_t)(buf[7] | ((uint16_t)buf[8] << 8));
+                    if (data_idx >= 11) {
+                        s_midi_stage = buf[9];
+                        s_midi_err = buf[10];
+                    }
+                    s_midi_generation++;
+                }
                 else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
                     sound_comm_test_ack(seq);
@@ -999,6 +1022,46 @@ void sound_comm_get_dj_progress(uint32_t current_frame[2],
 uint32_t sound_comm_get_dj_sample_rate(uint8_t deck)
 {
     return (deck < 2) ? s_board_c_dj_rate[deck] : 0;
+}
+
+esp_err_t sound_comm_midi_cfg(uint8_t flags, uint8_t channel)
+{
+    uint8_t data[2] = { flags, channel };
+    return sound_comm_send_frame(CMD_MIDI_CFG, data, sizeof(data));
+}
+
+esp_err_t sound_comm_midi_cc(uint8_t cc, uint8_t value)
+{
+    uint8_t data[2] = { cc, value };
+    return sound_comm_send_frame_fast(CMD_MIDI_CC, data, sizeof(data));
+}
+
+esp_err_t sound_comm_midi_hid(uint8_t kind, int8_t dx, int8_t dy)
+{
+    uint8_t data[3] = { kind, (uint8_t)dx, (uint8_t)dy };
+    return sound_comm_send_frame_fast(CMD_MIDI_HID, data, sizeof(data));
+}
+
+esp_err_t sound_comm_midi_request_status(void)
+{
+    return sound_comm_send_frame_fast(CMD_MIDI_STATUS_REQ, NULL, 0);
+}
+
+void sound_comm_get_midi_status(sound_comm_midi_status_t *status,
+                                uint32_t *generation)
+{
+    if (!status) return;
+    uint8_t f = s_midi_flags;
+    status->ble_enabled     = (f & 0x01) != 0;
+    status->usb_enabled     = (f & 0x02) != 0;
+    status->ble_advertising = (f & 0x04) != 0;
+    status->ble_connected   = (f & 0x08) != 0;
+    status->usb_mounted     = (f & 0x10) != 0;
+    status->channel = s_midi_channel;
+    status->notes_sent = s_midi_notes;
+    status->ble_stage = s_midi_stage;
+    status->ble_error = s_midi_err;
+    if (generation) *generation = s_midi_generation;
 }
 
 esp_err_t sound_comm_dj_request_status(void)

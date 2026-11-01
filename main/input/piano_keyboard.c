@@ -8,6 +8,7 @@
 #include "input/piano_keyboard.h"
 #include "core/pin_config_a.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -38,6 +39,14 @@ static piano_key_callback_t s_callback = NULL;
 static void *s_cb_user_data = NULL;
 static int s_previous_state[NUM_SCAN_KEYS];
 static piano_bitmask_sender_t s_bitmask_sender = NULL;
+/* Modes that play notes one at a time (Free Play, Looper, Sequencer,
+ * Turntable) detach the bitmask sender, so Board C's key baseline goes stale
+ * while they run. Re-attaching it would then make every currently-held key
+ * look like a fresh press — the engine plays a note just because a mode was
+ * switched. So the first frames after an attach are sent as "no keys down",
+ * which resets Board C's baseline before real key data resumes. */
+static int64_t s_sender_settle_until_us = 0;
+#define SENDER_SETTLE_US 300000
 
 /* 1 FreeRTOS tick at 100 Hz = 10 ms.
  * Sub‑tick delays (e.g. 5 ms) produce vTaskDelay(0) and never yield —
@@ -64,7 +73,8 @@ static void scan_task(void *arg) {
          * Board C diffs locally — sending unconditionally ensures
          * no rapid press/release edges are ever missed. */
         if (s_bitmask_sender != NULL) {
-            s_bitmask_sender(mask);
+            s_bitmask_sender(esp_timer_get_time() < s_sender_settle_until_us
+                                 ? 0 : mask);
         }
 
         for (int i = 0; i < NUM_SCAN_KEYS; i++) {
@@ -134,6 +144,9 @@ uint8_t piano_keyboard_note_for_index(int index) {
 
 void piano_keyboard_set_bitmask_sender(piano_bitmask_sender_t sender)
 {
+    if (s_bitmask_sender == NULL && sender != NULL) {
+        s_sender_settle_until_us = esp_timer_get_time() + SENDER_SETTLE_US;
+    }
     s_bitmask_sender = sender;
 }
 

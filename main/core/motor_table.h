@@ -155,20 +155,22 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
               .detents=0, .snap_on_enter=false },
         }
     },
-    /* ── Music Player ──────────────────────────── */
-    [SYNTH_MODE_MUSIC_PLAYER] = {
-        .mode_name = "Music Player",
+    /* ── MIDI / USB Out ────────────────────────── */
+    [SYNTH_MODE_MIDI] = {
+        .mode_name = "MIDI / USB",
         .track_octave = false,
+        /* The page is keyboard/AUX driven; the knobs are the thing being
+         * configured, so they get the laws the page saved (applied on enter)
+         * and no notch callback. */
         .on_angles = NULL,
         .on_notches = NULL,
         .m = {
-            /* No Board B involvement — both discs stay free-spinning;
-             * playback is driven entirely by buttons/keys. */
-            { .label="--", .role=MOTOR_ROLE_FREE_SPIN, .detents=0, .snap_on_enter=false },
-            { .label="--", .role=MOTOR_ROLE_FREE_SPIN, .detents=0, .snap_on_enter=false },
+            { .label="M0 knob", .role=MOTOR_ROLE_FREE_SPIN,
+                            .detents=0,        .snap_on_enter=false },
+            { .label="M1 knob", .role=MOTOR_ROLE_FREE_SPIN,
+                            .detents=0,        .snap_on_enter=false },
         }
     },
-    /* ── Settings ──────────────────────────────── */
     [SYNTH_MODE_SETTINGS] = {
         .mode_name = "Settings",
         .track_octave = false,

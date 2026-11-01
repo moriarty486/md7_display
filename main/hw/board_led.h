@@ -58,6 +58,11 @@ void led_strip_test_pattern(uint8_t pattern);
 /** End the test — normal led_refresh() output resumes on the next scan. */
 void led_strip_test_pattern_off(void);
 
+/** Key guidance overlay for the MIDI / USB Out page: lights only the keys that
+ *  do something there (C/C# = value, D/D# = row) so the mapping is visible on
+ *  the instrument instead of only on the screen. Cleared on mode exit. */
+void led_midi_hint(bool on);
+
 /** Log the last colours pushed to each LED (bench check; the strip itself
  *  cannot be read back). */
 void board_led_debug_dump(void);

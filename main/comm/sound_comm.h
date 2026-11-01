@@ -542,6 +542,39 @@ esp_err_t sound_comm_drums_off(void);
 /** Restore drum voice allocation on Board C (after drums_off). */
 esp_err_t sound_comm_drums_on(void);
 
+/* ── MIDI / USB Out ──────────────────────────────── */
+/** Transport state as reported by Board C. */
+typedef struct {
+    bool ble_enabled;
+    bool usb_enabled;
+    bool ble_advertising;
+    bool ble_connected;
+    bool usb_mounted;
+    uint8_t channel;
+    uint16_t notes_sent;
+    uint8_t ble_stage;      /* Board C BLE bring-up progress */
+    uint8_t ble_error;      /* last esp_err_t / GATT status  */
+} sound_comm_midi_status_t;
+
+/** Enable/disable the MIDI transports on Board C (bit0 BLE, bit1 USB) and
+ *  set the MIDI channel (1..16). Enabling USB reboots Board C into USB-device
+ *  mode, which the page warns about. */
+esp_err_t sound_comm_midi_cfg(uint8_t flags, uint8_t channel);
+
+/** Send a MIDI control-change to whichever transports Board C has enabled. */
+esp_err_t sound_comm_midi_cc(uint8_t cc, uint8_t value);
+
+/** Relative knob motion to Board C for the HID transport.
+ *  kind 0 = wheel/pan scroll, 1 = pointer move. */
+esp_err_t sound_comm_midi_hid(uint8_t kind, int8_t dx, int8_t dy);
+
+/** Ask Board C for a fresh transport snapshot. */
+esp_err_t sound_comm_midi_request_status(void);
+
+/** Read the cached snapshot; `generation` bumps on every new frame. */
+void sound_comm_get_midi_status(sound_comm_midi_status_t *status,
+                                uint32_t *generation);
+
 /** UART packet loss test: send a numbered packet to Board C. */
 esp_err_t sound_comm_test_send_c(uint16_t seq, uint8_t payload_len);
 void sound_comm_test_stats_c(uint32_t *sent, uint32_t *recv);

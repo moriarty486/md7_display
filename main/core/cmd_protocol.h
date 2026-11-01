@@ -97,6 +97,14 @@
                                       * big-endian) — platter travel since the
                                       * last message; the audio position is
                                       * servoed onto the accumulated angle */
+/* ── MIDI / USB Out (Board A ⇄ C) ──────────────── */
+#define CMD_MIDI_CC            0x62  /* + cc(1) + value(1) — CC to the hosts    */
+#define CMD_MIDI_CFG           0x7C  /* + flags(1): bit0 BLE, bit1 USB + channel(1) */
+#define CMD_MIDI_HID           0x7D  /* + kind(1) + dx(1,signed) + dy(1,signed) */
+#define CMD_MIDI_STATUS_REQ    0x7E  /* A→C: request a status frame               */
+#define CMD_MIDI_STATUS        0x7F  /* C→A: + ble(1)+usb(1)+adv(1)+conn(1)+
+                                        mounted(1)+ch(1)+notes(2)               */
+
 #define CMD_USB_HEADSET_REPORT 0x5A  /* Board C→A: len(1)+raw HID report+USB volume(1) */
 #define CMD_VU_STREAM          0x5C  /* Board A→C: + enabled(1) — start/stop the 30 Hz VU feed */
 #define CMD_VU_LEVEL           0x5D  /* Board C→A: + level(1): AMY output peak 0-100 (log-mapped) */

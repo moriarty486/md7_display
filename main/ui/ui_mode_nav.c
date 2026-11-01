@@ -20,7 +20,7 @@ static const synth_mode_t s_nav_modes[] = {
     SYNTH_MODE_BEAT_SAMPLER,
     SYNTH_MODE_SEQUENCER,
     SYNTH_MODE_DJ_MIXER,
-    SYNTH_MODE_MUSIC_PLAYER,
+    SYNTH_MODE_MIDI,
     SYNTH_MODE_SETTINGS,
 };
 #define NAV_MODE_COUNT ((int)(sizeof(s_nav_modes) / sizeof(s_nav_modes[0])))
@@ -54,7 +54,7 @@ static const synth_mode_t s_nav_modes[] = {
 
 static const char *const s_mode_names[SYNTH_MODE_COUNT] = {
     "Free Play", "Chord", "Drum Looper", "Beat & Sampler",
-    "Sequencer", "Turntable", "Music Player", "Settings"
+    "Sequencer", "Turntable", "MIDI / USB", "Settings"
 };
 
 static bool         s_active     = false;

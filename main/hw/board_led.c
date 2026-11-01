@@ -75,6 +75,14 @@ static uint8_t s_dbg_px[LED_STRIP_NUM_LEDS][3];
 /* Factory test pattern (Settings → Diagnostics), −1 = inactive. */
 static int16_t s_test_pattern = -1;
 
+/* MIDI / USB Out page: light the control keys only (WS2812 guideline). */
+static bool s_midi_hint = false;
+
+void led_midi_hint(bool on)
+{
+    s_midi_hint = on;
+}
+
 static inline void led_set_scaled(uint8_t idx, uint8_t r, uint8_t g, uint8_t b) {
     led_strip_set_pixel(s_led_strip, idx,
         (uint8_t)((uint16_t)r * s_brightness / 100),
@@ -208,6 +216,23 @@ void led_refresh(void)
     if (s_test_pattern >= 0) {
         if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
         led_test_render_locked();
+        if (s_led_mutex) xSemaphoreGive(s_led_mutex);
+        return;
+    }
+
+    /* MIDI / USB Out: the page is driven by four keys, so light just those.
+     * Blue = row -/+, teal = value -/+; everything else stays dark so the
+     * guidance reads at a glance. */
+    if (s_midi_hint) {
+        if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+        for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
+            led_set_scaled((uint8_t)i, 0, 0, 0);
+        led_set_scaled((uint8_t)s_key_led_index[0], 0,  95, 210);  /* C  row -   */
+        led_set_scaled((uint8_t)s_key_led_index[1], 0,  95, 210);  /* C# row +   */
+        led_set_scaled((uint8_t)s_key_led_index[2], 0, 190, 160);  /* D  value - */
+        led_set_scaled((uint8_t)s_key_led_index[3], 0, 190, 160);  /* D# value + */
+        led_strip_refresh(s_led_strip);
+        ets_delay_us(300);
         if (s_led_mutex) xSemaphoreGive(s_led_mutex);
         return;
     }

@@ -25,7 +25,7 @@
 #include "modes/mode_sfx.h"
 #include "modes/mode_drum_looper.h"
 #include "modes/mode_dj_mixer.h"
-#include "modes/mode_music_player.h"
+#include "modes/mode_midi.h"
 #include "modes/mode_sequencer.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
@@ -34,6 +34,7 @@
 #include "ui/ui_sequencer_mode.h"
 #include "ui/ui_dj_mixer.h"
 #include "ui/ui_dj_browser.h"
+#include "ui/ui_midi_page.h"
 #include "ui/ui_sd_browser.h"
 #include "ui/ui_beat_sampler.h"
 #include "ui/ui_trim.h"
@@ -175,8 +176,7 @@ static bool mode_has_volume(synth_mode_t m)
            m == SYNTH_MODE_LOOPER ||
            m == SYNTH_MODE_BEAT_SAMPLER ||
            m == SYNTH_MODE_SEQUENCER ||
-           m == SYNTH_MODE_DJ_MIXER ||
-           m == SYNTH_MODE_MUSIC_PLAYER;
+           m == SYNTH_MODE_DJ_MIXER;
 }
 
 static nav_volume_kind_t nav_active_volume_kind(void)
@@ -389,6 +389,26 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "tj3") == 0) { ESP_LOGI(TAG, "SIM: TURNTABLE AUX3"); dj_mode_handle_aux3(); }
             else if (strcmp(line, "tfn") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); s_sim_fn_req = 1; }
             else if (strcmp(line, "tfu") == 0) { ESP_LOGI(TAG, "SIM: Fn UP"); s_sim_fn_req = 2; }
+            /* MIDI / USB Out page hooks */
+            else if (strcmp(line, "tfp") == 0) { ESP_LOGI(TAG, "SIM: mode -> FREE_PLAY"); synthesizer_app_set_mode(SYNTH_MODE_FREE_PLAY); }
+            else if (strcmp(line, "tm") == 0) { ESP_LOGI(TAG, "SIM: mode -> MIDI"); synthesizer_app_set_mode(SYNTH_MODE_MIDI); }
+            else if (strcmp(line, "tma1") == 0) { ESP_LOGI(TAG, "SIM: MIDI AUX1 (test note)"); midi_mode_handle_aux1(); }
+            else if (strcmp(line, "tma3") == 0) { ESP_LOGI(TAG, "SIM: MIDI AUX3 (toggle)"); midi_mode_handle_aux3(); }
+            else if (strcmp(line, "tmn") == 0) { ESP_LOGI(TAG, "SIM: MIDI row down"); midi_mode_handle_aux1(); }
+            else if (strcmp(line, "tmu") == 0) { ESP_LOGI(TAG, "SIM: MIDI row up"); midi_mode_handle_aux2(); }
+            else if (strcmp(line, "tmu1") == 0) { ESP_LOGW(TAG, "SIM: MIDI USB ON (reboots Board C)"); midi_mode_set_usb(true); }
+            else if (strcmp(line, "tmu0") == 0) { ESP_LOGW(TAG, "SIM: MIDI USB OFF"); midi_mode_set_usb(false); }
+            else if (strcmp(line, "tmc") == 0) { ESP_LOGI(TAG, "MIDI cursor=%d", midi_mode_cursor()); }
+            else if (strcmp(line, "tms") == 0) {
+                sound_comm_midi_status_t st; uint32_t gen = 0;
+                sound_comm_get_midi_status(&st, &gen);
+                ESP_LOGI(TAG, "MIDI status: ble=%d usb=%d adv=%d conn=%d "
+                         "mounted=%d ch=%u notes=%u stage=%u err=%u gen=%lu",
+                         st.ble_enabled, st.usb_enabled, st.ble_advertising,
+                         st.ble_connected, st.usb_mounted, st.channel,
+                         st.notes_sent, st.ble_stage, st.ble_error,
+                         (unsigned long)gen);
+            }
             else if (strcmp(line, "la3") == 0) {
                 ESP_LOGI(TAG, "SIM: LOOPER AUX3");
                 /* looper_handle_aux3() routes to the sound menu by itself */
@@ -750,6 +770,10 @@ static void screen_capture_cmd_task(void *arg)
              * dres  — re-print the last recorded results
              * tt    — switch to Turntable (tj1/tj2/tj3 = its AUX buttons)
              * tfn/tfu — press/release Fn outside the diag page
+             * tm/tma1/tma2/tma3/tmn/tmu/tms/tmc — MIDI / USB Out page:
+             *                   enter, AUX1/AUX2/AUX3, row down/up,
+             *                   status dump, cursor readout
+             * tfp           — switch to Free Play (mode-switch testing)
              * mem   — LVGL pool + reset reason                         */
             else if (strcmp(line, "diag") == 0) {
                 ESP_LOGI(TAG, "DIAG: open requested by harness");
@@ -995,18 +1019,18 @@ static void create_ui(lv_display_t *disp) {
     dj_browser_page_create(s_page_objs[PAGE_DJ_BROWSER]);
     ESP_LOGI(TAG, "create_ui: dj browser");
 
-    /* PAGE_MUSIC_PLAYER — single-deck WAV player (no Board B) */
-    s_page_objs[PAGE_MUSIC_PLAYER] = lv_obj_create(scr);
-    lv_obj_set_size(s_page_objs[PAGE_MUSIC_PLAYER], LCD_H_RES, LCD_V_RES);
-    lv_obj_set_pos(s_page_objs[PAGE_MUSIC_PLAYER], 0, 0);
-    lv_obj_set_style_bg_color(s_page_objs[PAGE_MUSIC_PLAYER], lv_color_hex(0x0a0a0e), 0);
-    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MUSIC_PLAYER], LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_page_objs[PAGE_MUSIC_PLAYER], 0, 0);
-    lv_obj_set_style_pad_all(s_page_objs[PAGE_MUSIC_PLAYER], 0, 0);
-    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MUSIC_PLAYER], LV_SCROLLBAR_MODE_OFF);
-    lv_obj_add_flag(s_page_objs[PAGE_MUSIC_PLAYER], LV_OBJ_FLAG_HIDDEN);
-    music_player_page_create(s_page_objs[PAGE_MUSIC_PLAYER]);
-    ESP_LOGI(TAG, "create_ui: music player");
+    /* PAGE_MIDI — MIDI / USB Out (transports + M0/M1 behaviour) */
+    s_page_objs[PAGE_MIDI] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_MIDI], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_MIDI], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_MIDI], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_MIDI], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_MIDI], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_MIDI], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MIDI], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_MIDI], LV_OBJ_FLAG_HIDDEN);
+    midi_page_create(s_page_objs[PAGE_MIDI]);
+    ESP_LOGI(TAG, "create_ui: midi/usb out");
 
     /* PAGE_BEAT_SAMPLER — 13-key kit map (Beat & Sampler) */
     s_page_objs[PAGE_BEAT_SAMPLER] = lv_obj_create(scr);
@@ -1139,7 +1163,8 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
      * Scanned with the keyboard so it triggers as promptly as every
      * other key. In Chord mode it opens/closes the octave-range window
      * (M0 = MIN, M1 = MAX), in Sequencer it is the 13th key, and on the
-     * Drum Looper it is inert (that page's seven voices are C4..B4).
+     * Drum Looper it is inert (that page's seven voices are C4..B4), and on
+     * MIDI / USB Out it is inert too (every key there is a page control).
      * Everywhere else it plays C5 (72 + octave) and, in Free Play, joins
      * the disc's held-note set like a normal key.
      * Scan sends velocity 100/0. */
@@ -1167,6 +1192,12 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
             /* Turntable: C_HIGH mirrors C (play/stop) — never a MIDI note. */
             dj_mode_handle_key(72, on);
             led_refresh();
+            return;
+        }
+        if (s_current_mode == SYNTH_MODE_MIDI) {
+            /* MIDI / USB Out: every key is a page control, C_HIGH included —
+             * falling through would send a raw C5 to the sound engine and it
+             * would come out of the speaker and the 3.5 mm jack. */
             return;
         }
         s_btn_c_high_pressed = on;
@@ -1227,9 +1258,9 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         return;
     }
 
-    /* ── Music Player: keys are transport controls, no notes ── */
-    if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) {
-        music_player_handle_key(note, on);
+    /* ── MIDI / USB Out: keys play notes and leave the board as MIDI ── */
+    if (s_current_mode == SYNTH_MODE_MIDI) {
+        midi_mode_handle_key(note, on);
         led_refresh();
         return;
     }
@@ -1352,7 +1383,7 @@ static void btn_gpio_poll(void) {
         else if (m == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux1();
         else if (m == SYNTH_MODE_SEQUENCER)    seq_aux1_press();   /* tap=role, hold=len */
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
-        else if (m == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux1();
+        else if (m == SYNTH_MODE_MIDI) midi_mode_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_handle_aux1();
         else if (m == SYNTH_MODE_FREE_PLAY) freeplay_cycle_disc_mode();
     }
@@ -1370,7 +1401,7 @@ static void btn_gpio_poll(void) {
         else if (m3 == SYNTH_MODE_SEQUENCER) seq_aux3_press();
         else if (m3 == SYNTH_MODE_CHORD) chord_handle_aux3();
         else if (m3 == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux3();
-        else if (m3 == SYNTH_MODE_MUSIC_PLAYER) music_player_handle_aux3();
+        else if (m3 == SYNTH_MODE_MIDI) midi_mode_handle_aux3();
         else if (m3 == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_handle_aux3();
     }
 
@@ -1459,8 +1490,8 @@ static void fn_key_poll(void) {
                     }   /* end !pitch-tune-back path */
                 } else if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
                     dj_mode_handle_aux2();
-                } else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) {
-                    music_player_handle_aux2();
+                } else if (s_current_mode == SYNTH_MODE_MIDI) {
+                    midi_mode_handle_aux2();
                 } else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
                     /* Kit page: open the assign picker ("Assign Patch to
                      * Keys"); SD picker: back to the loader */
@@ -1524,7 +1555,7 @@ const char *synthesizer_app_mode_name(synth_mode_t mode) {
     case SYNTH_MODE_BEAT_SAMPLER: return "Beat & Sampler";
     case SYNTH_MODE_SEQUENCER: return "Sequencer";
     case SYNTH_MODE_DJ_MIXER:  return "Turntable";
-    case SYNTH_MODE_MUSIC_PLAYER: return "Music Player";
+    case SYNTH_MODE_MIDI: return "MIDI / USB";
     case SYNTH_MODE_SETTINGS:  return "Settings";
     default:                   return "Unknown";
     }
@@ -1625,8 +1656,10 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     if (s_current_mode == SYNTH_MODE_DJ_MIXER && mode != SYNTH_MODE_DJ_MIXER) {
         dj_mode_exit();
     }
-    if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER && mode != SYNTH_MODE_MUSIC_PLAYER) {
-        music_player_mode_exit();
+    if (s_current_mode == SYNTH_MODE_MIDI && mode != SYNTH_MODE_MIDI) {
+        midi_mode_exit();
+        /* Hand the keyboard back to the sound engine for the next mode. */
+        piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
     }
     if (s_current_mode == SYNTH_MODE_SEQUENCER && mode != SYNTH_MODE_SEQUENCER) {
         seq_mode_exit();   /* stop clock, clear schedule */
@@ -1716,9 +1749,13 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         synthesizer_app_show_page(PAGE_DJ_MIXER);
         dj_mode_enter();
         break;
-    case SYNTH_MODE_MUSIC_PLAYER:
-        synthesizer_app_show_page(PAGE_MUSIC_PLAYER);
-        music_player_mode_enter();
+    case SYNTH_MODE_MIDI:
+        synthesizer_app_show_page(PAGE_MIDI);
+        /* The page is driven by the keys, so they must not also play notes:
+         * drop the bitmask sender (Board C would otherwise sound them) and
+         * route presses through kb_note_handler → midi_mode_handle_key. */
+        piano_keyboard_set_bitmask_sender(NULL);
+        midi_mode_enter();
         break;
     case SYNTH_MODE_SETTINGS:
         /* Show page FIRST so user sees the settings UI while motors snap */
@@ -2137,10 +2174,14 @@ static void synth_octave_poll_task(void *pvParameters)
         }
 
         /* ── Dispatch angles via table callback (skip during SFX/nav) ── */
-        if (tbl->on_angles && !sfx_mode_is_active() && !mode_nav_is_active()) {
+        if (!sfx_mode_is_active() && !mode_nav_is_active()) {
             float m0_deg, m1_deg;
             if (motor_comm_poll_angles(&m0_deg, &m1_deg)) {
-                tbl->on_angles(m0_deg, m1_deg, s_synth_state.current_octave);
+                if (tbl->on_angles) {
+                    tbl->on_angles(m0_deg, m1_deg, s_synth_state.current_octave);
+                }
+                /* M0/M1 as a PC scroll wheel / trackpad, in every mode. */
+                midi_mode_hid_pump(m0_deg, m1_deg);
             }
         }
 
@@ -2190,7 +2231,7 @@ static void synth_octave_poll_task(void *pvParameters)
 
         /* ── Poll the active SD-backed mode; the response queue is shared. ── */
         if (s_current_mode == SYNTH_MODE_DJ_MIXER) dj_mode_poll();
-        else if (s_current_mode == SYNTH_MODE_MUSIC_PLAYER) music_player_poll();
+        else if (s_current_mode == SYNTH_MODE_MIDI) midi_mode_poll();
         else if (s_current_mode == SYNTH_MODE_CHORD) chord_mode_poll();
         else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) beat_sampler_poll();
         else if (s_current_mode == SYNTH_MODE_SEQUENCER) seq_poll();
@@ -2261,7 +2302,7 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_SEQUENCER ? "Sequencer" :
              page == PAGE_DJ_MIXER ? "Turntable" :
              page == PAGE_DJ_BROWSER ? "Turntable Files" :
-             page == PAGE_MUSIC_PLAYER ? "Music Player" :
+             page == PAGE_MIDI ? "MIDI / USB Out" :
              page == PAGE_BEAT_SAMPLER ? "Beat & Sampler" :
              page == PAGE_TRIM ? "Waveform Trim" :
              page == PAGE_MIC ? "USB Mic" :
@@ -2635,9 +2676,13 @@ esp_err_t synthesizer_app_init(void) {
         synthesizer_app_show_page(PAGE_DJ_MIXER);
         dj_mode_enter();
         break;
-    case SYNTH_MODE_MUSIC_PLAYER:
-        synthesizer_app_show_page(PAGE_MUSIC_PLAYER);
-        music_player_mode_enter();
+    case SYNTH_MODE_MIDI:
+        synthesizer_app_show_page(PAGE_MIDI);
+        /* The page is driven by the keys, so they must not also play notes:
+         * drop the bitmask sender (Board C would otherwise sound them) and
+         * route presses through kb_note_handler → midi_mode_handle_key. */
+        piano_keyboard_set_bitmask_sender(NULL);
+        midi_mode_enter();
         break;
     case SYNTH_MODE_SETTINGS:
         synthesizer_app_show_page(PAGE_SETTINGS);
