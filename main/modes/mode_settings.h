@@ -45,8 +45,12 @@ bool settings_handle_fn_short_press(void);
 /** Handle C_HIGH key in settings mode (start calibration). */
 void settings_handle_c_high(void);
 
-/** Handle the C# piano key in settings mode (toggle selected binary item). */
+/** Handle C# piano key in settings mode (alias for the row action). */
 void settings_handle_c_sharp(void);
+
+/** Handle AUX1 — the page's one action button: toggles a switch row or opens
+ *  the highlighted sub-page (Disc Notch Zero / Diagnostics). */
+void settings_handle_aux1(void);
 
 /** Returns true if calibration is currently active. */
 bool settings_is_calibrating(void);

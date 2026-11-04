@@ -1163,14 +1163,14 @@ esp_err_t sound_comm_stop_chord_notes(uint8_t base_note, const int8_t *intervals
 
 esp_err_t sound_comm_set_speaker_vol(uint8_t pct)
 {
-    ESP_LOGI(TAG, "SET_SPEAKER_VOL %u%%", pct);
+    ESP_LOGD(TAG, "SET_SPEAKER_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_SPEAKER_VOL, data, sizeof(data));
 }
 
 esp_err_t sound_comm_set_hp_vol(uint8_t pct)
 {
-    ESP_LOGI(TAG, "SET_HP_VOL %u%%", pct);
+    ESP_LOGD(TAG, "SET_HP_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_HP_VOL, data, sizeof(data));
 }
@@ -1178,7 +1178,7 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct)
 esp_err_t sound_comm_set_usb_vol(uint8_t pct)
 {
     if (pct > 100) pct = 100;
-    ESP_LOGI(TAG, "SET_USB_VOL %u%%", pct);
+    ESP_LOGD(TAG, "SET_USB_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_USB_VOL, data, sizeof(data));
 }

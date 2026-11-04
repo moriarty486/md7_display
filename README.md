@@ -45,11 +45,21 @@ fastest an LVGL timer can fire on this port: its task sleeps in
 on 20 ms boundaries — roughly 50 updates/s. 10 ms gives ~94, which is the
 ceiling the task's own tick allows.
 
-The list is seven rows of Montserrat 22 starting at the top of the panel — the
+The list is seven rows of Montserrat 22 flush with the top of the panel — the
 old `M0 mode / M1 volume` hint line used to own that space, and dropping it is
 what pays for the larger text. The font's line box (24 px) is taller than the
 row pitch (20 px), so the rows overlap in their empty leading while the ink
 still clears the neighbouring row.
+
+Two details decide whether the menu looks edge-to-edge:
+
+- the page must set **`radius 0`** — the default theme rounds every object by
+  7 px, which cuts black arcs into all four corners of a full-screen page;
+- the first row must start at **y = 0** — at y = 1 there is one row of
+  background above the selection bar, which reads as a black border.
+
+7 x 20 = 140 px of rows in a 142 px panel, so the 2 px that remain sit at the
+bottom, under the last row's descenders.
 
 The right-hand side is a **needle volume dial**, drawn with the same ring /
 needle / hub idiom as the platter and the MIDI page's knobs. It uses the
@@ -72,6 +82,45 @@ therefore unwrapped to whichever whole turn is nearest what is already drawn, so
 crossing between them **advances** the few degrees through the join instead of
 swinging a full turn. The per-tick step is capped, so a large volume change
 sweeps round the dial in a visible arc rather than a blur.
+
+### Needle framerate
+
+Three things used to cap the needle's update rate; all three are gone, and each
+is measurable with the probes below.
+
+- **Repaint area.** `lv_line` re-seats itself on its own point bounds when its
+  points change, so it never invalidates the pixels it is leaving. The original
+  code worked around that by invalidating the whole ring — 116×116 px, 22 % of
+  the panel — on every tick. It now invalidates only the box containing the old
+  tip, the new tip and the pivot (plus 3 px for the 4 px stroke and its AA),
+  which is a few hundred px. Measured on the panel: **10 ms → 6 ms** per needle
+  frame.
+- **The step cap.** 40°/tick made the old-tip/new-tip box span most of the dial,
+  so the fastest frames were also the most expensive. 15°/tick keeps each box
+  small and still crosses a full turn in ~0.25 s.
+- **NVS on the hot path.** `nav_m1_apply_volume()` used to call
+  `synth_state_save_hw_settings()` on every notch: nine `nvs_set_*` plus a
+  commit, and a commit that has to erase a page blocks for tens of
+  milliseconds. The level is still applied live (audio and dial follow the
+  knob), but the flash write waits until the knob has been still for 600 ms
+  (`NAV_VOL_SAVE_MS`) or until the overlay closes. The per-notch volume logs
+  moved to `DEBUG` for the same reason the note path did: two INFO lines per
+  notch is ~8 ms of 115200-baud console.
+
+Budget on the real panel: a refresh pass costs ~2.7 ms fixed (five SPI driver
+transactions per flush, ~0.6 ms each) plus ~0.5 µs/px, so the floor for a
+needle frame is ~6 ms. With the 10 ms glide timer the overlay runs at **85-90
+needle updates/s when nothing else is going on**, and ~45-50/s while M1 is
+physically sweeping (the rest of that drop is in the motor path — it is
+reproducible with the needle parked).
+
+Two probes make this checkable from the console:
+
+- `nl<n>` — log one summary line after `n` glide ticks: updates/s and worst
+  interval. It deliberately accumulates rather than logging per tick; a log
+  line costs ~4 ms of console UART and would dominate what it measures.
+- `kn`/`kh<note>` — tap/hold a key, for pages that need sound (see the
+  screenshot section below).
 
 **0 % and 100 % are hard ends**, enforced on **Board B** rather than by Board A.
 Board A only sends the boundaries with `CMD_SET_MOTOR_LIMITS` (motor, lo, hi in
@@ -248,6 +297,71 @@ GATT/esp_err_t in `err`, which is what the `tms` console hook prints.
 Starts a FreeRTOS task to print "Hello World".
 
 (See the README.md file in the upper level 'examples' directory for more information about examples.)
+
+## UI screenshots as SVG
+
+`scripts/ui_svg.py` redraws the live UI as vector graphics instead of tracing a
+bitmap. Board A has a debug hook for it:
+
+```
+python3 scripts/ui_svg.py --port /dev/cu.usbmodem2101 -o page.svg \
+        --png page.png --compare
+```
+
+`tre` (typed on the console) walks the active screen and prints one record per
+object — class (`O` obj, `L` label, `N` line, `A` arc, `B` bar), absolute
+geometry, radius, border/background colour and opacity, font, text colour and
+alignment, the text itself, plus class extras (arc angles and rotation, line
+points, bar value). `--png` captures the same instant through `capture_now.py`,
+and `--compare` renders the SVG with headless Chrome and prints a pixel diff.
+The host needs `pyserial`, `fonttools`, `brotli` and `pillow`:
+
+```
+python3 -m venv .venv && .venv/bin/pip install pyserial fonttools brotli pillow
+```
+
+Why generate instead of trace: a tracer turns glyphs into blob outlines, so
+text comes out soft and unselectable. The tree dump knows the real string, the
+real font and the real baseline, so the SVG uses `<text>` with an embedded
+Montserrat subset (~11 KB WOFF2) — sharp at any zoom, and 15x smaller than a
+traced page (~20-30 KB per page).
+
+Details the renderer must mirror, all easy to get wrong:
+
+- `lv_text_align_t` starts at `AUTO` (`0`), then `LEFT`, `CENTER`, `RIGHT` — so
+  `1` is left, `2` is centre;
+- an arc's drawn angles are its `angle_start/end` **plus** its `rotation`, and
+  `arc_opa` on `LV_PART_MAIN` is how a page hides the background track;
+- `clip_corner` makes a parent crop its children to its *rounded* corners. The
+  Free Play VU meter draws 22 square rows and relies on this for its rounded
+  fill, so the clip path has to carry the radius too (a plain rectangular clip
+  renders it with sharp corners).
+
+Children are clipped to their parent's box the way LVGL clips them, so a
+scrolled list shows the same rows and the same cut-off row as the panel.
+
+### Capturing a page that needs input or sound
+
+Some pages only show their content while something is happening — Free Play's
+scope and VU meter need a note sounding on Board C. Three console hooks cover
+that:
+
+| command | effect |
+|---|---|
+| `kn<note>` | tap a key (press, 80 ms, release) |
+| `kh<note>` / `kx<note>` | hold / release a key, so a capture runs while it sounds |
+| `lk?` | A↔C link health: pong alive, wave frames, checksum errors, VU, HP sense |
+
+`<note>` is a MIDI note (1-3 digits), so `kh060` holds C4 and `kh072` holds
+`C_HIGH`. `oc<±n>` sets the global octave, so `oc0` + `kh060` is C4.
+
+```
+python3 scripts/ui_svg.py --port /dev/cu.usbmodem2101 -o free_play.svg \
+        --png free_play.png --compare
+```
+
+The scope is fed at ~15 Hz, so the SVG's trace is a later frame than the PNG's
+— same shape, different phase. Everything else is captured from the same state.
 
 ## How to use example
 

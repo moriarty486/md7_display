@@ -240,9 +240,41 @@ void synthesizer_app_set_mic_vol(uint8_t vol)
     if (vol > 100) vol = 100;
     if (vol == s_synth_state.mic_vol) return;
     s_synth_state.mic_vol = vol;
-    synth_state_save_hw_settings(&s_synth_state);
+    synthesizer_app_save_hw_deferred();
     sound_comm_set_mic_vol(vol);
     ESP_LOGI(TAG, "Mic input vol → %u%%", (unsigned)vol);
+}
+
+/* ── Debounced hardware-settings save ────────────────────────────
+ * Values driven by a knob change once per detent, and a commit is nine NVS
+ * keys plus a possible page erase — tens of milliseconds of stall, several
+ * times per turn, plus flash wear.  Mark the state dirty and let the poll
+ * task write it once the knob has been still for HW_SAVE_SETTLE_MS. */
+#define HW_SAVE_SETTLE_MS 600
+static volatile bool    s_hw_dirty    = false;
+static volatile int64_t s_hw_dirty_us = 0;
+
+void synthesizer_app_save_hw_deferred(void)
+{
+    s_hw_dirty    = true;
+    s_hw_dirty_us = esp_timer_get_time();
+}
+
+/* Write now if a deferred save is still pending (mode changes, shutdown). */
+void synthesizer_app_save_hw_flush(void)
+{
+    if (!s_hw_dirty) return;
+    s_hw_dirty = false;
+    synth_state_save_hw_settings(&s_synth_state);
+}
+
+/* Called from the 50 Hz poll task. */
+static void hw_save_poll(void)
+{
+    if (!s_hw_dirty) return;
+    if (esp_timer_get_time() - s_hw_dirty_us <
+        (int64_t)HW_SAVE_SETTLE_MS * 1000) return;
+    synthesizer_app_save_hw_flush();
 }
 
 /* M1's volume scale runs 0 % at 0° to 100 % at 356°.  The ends are enforced on
@@ -258,6 +290,22 @@ void synthesizer_app_set_mic_vol(uint8_t vol)
 #define NAV_M1_LIMIT_HI_CD   35700
 
 static uint8_t  s_nav_m1_vol = 0;      /* last value applied */
+
+/* Persisting on every notch made a fast M1 turn stutter: a volume step wrote
+ * nine NVS keys plus a commit, and a commit that has to erase a page blocks
+ * for tens of milliseconds.  The level itself is applied live (so audio and
+ * the dial follow the knob immediately); the flash write waits until the knob
+ * has been still for NAV_VOL_SAVE_MS, or until nav closes. */
+#define NAV_VOL_SAVE_MS  600
+static bool     s_nav_vol_dirty    = false;
+static uint32_t s_nav_vol_dirty_ms = 0;
+
+static void nav_vol_save_now(void)
+{
+    if (!s_nav_vol_dirty) return;
+    s_nav_vol_dirty = false;
+    synth_state_save_hw_settings(&s_synth_state);
+}
 
 static void nav_m1_limits_enable(bool on)
 {
@@ -281,11 +329,15 @@ static void nav_m1_apply_volume(uint8_t v)
         s_synth_state.mode_spk_vol[sel] = v;
         sound_comm_set_speaker_vol(v);
     }
-    synth_state_save_hw_settings(&s_synth_state);
+    s_nav_vol_dirty    = true;
+    s_nav_vol_dirty_ms = esp_timer_get_time() / 1000;
     mode_nav_update_volume(v, output);
     s_nav_m1_vol       = v;
     s_nav_shown_output = (uint8_t)output;
-    ESP_LOGI(TAG, "Nav volume [%s]: %s → %u%%",
+    /* DEBUG only: this runs once per M1 notch while the knob is turned, and
+     * two INFO lines per notch (~8 ms of 115200-baud console) visibly
+     * stuttered the overlay.  Same reason as the note path above. */
+    ESP_LOGD(TAG, "Nav volume [%s]: %s → %u%%",
              synthesizer_app_mode_name(sel),
              output == NAV_VOLUME_USB ? "USB" :
              (output == NAV_VOLUME_HP ? "HP" : "SPK"), v);
@@ -373,9 +425,191 @@ static void screen_capture_dump(void)
     lvgl_port_unlock();
 }
 
+/* ── UI tree export (debug hook, kept permanently) ───────────────
+ * "tre" prints the live LVGL tree as one record per object:
+ *
+ *   #O|idx|parent|cls|x1|y1|x2|y2|rad|bw|bc|bopa|bg|bgopa|opa|font|tcol|talign|extras|text
+ *
+ * cls is O=obj L=label N=line A=arc B=bar; numbers are decimal, colours
+ * RRGGBB.  "extras" is comma-separated and class-specific:
+ *   N: npt,x0,y0,x1,y1,...   A: ast,aen,bast,baen,awd,acol
+ *   B: val,min,max,incol
+ * Records are emitted parent-first, which is also LVGL's paint order, so a
+ * host script can rebuild the page as vectors with real text instead of
+ * tracing a screenshot.  Geometry is absolute screen space. */
+static volatile bool s_tree_req = false;
+
+static void tree_uart(const char *s)
+{
+    write(1, s, strlen(s));
+}
+
+static const char *tree_font_name(const lv_font_t *f)
+{
+#if LV_FONT_MONTSERRAT_10
+    if (f == &lv_font_montserrat_10) return "m10";
+#endif
+#if LV_FONT_MONTSERRAT_12
+    if (f == &lv_font_montserrat_12) return "m12";
+#endif
+#if LV_FONT_MONTSERRAT_14
+    if (f == &lv_font_montserrat_14) return "m14";
+#endif
+#if LV_FONT_MONTSERRAT_16
+    if (f == &lv_font_montserrat_16) return "m16";
+#endif
+#if LV_FONT_MONTSERRAT_18
+    if (f == &lv_font_montserrat_18) return "m18";
+#endif
+#if LV_FONT_MONTSERRAT_20
+    if (f == &lv_font_montserrat_20) return "m20";
+#endif
+#if LV_FONT_MONTSERRAT_22
+    if (f == &lv_font_montserrat_22) return "m22";
+#endif
+#if LV_FONT_MONTSERRAT_24
+    if (f == &lv_font_montserrat_24) return "m24";
+#endif
+#if LV_FONT_MONTSERRAT_28
+    if (f == &lv_font_montserrat_28) return "m28";
+#endif
+    return "?";
+}
+
+static uint32_t tree_rgb(lv_color_t c)
+{
+    return ((uint32_t)c.red << 16) | ((uint32_t)c.green << 8) | (uint32_t)c.blue;
+}
+
+/* Label text can hold any byte; keep the record parseable. */
+static void tree_text(char *dst, size_t n, const char *src)
+{
+    size_t i = 0;
+    if (!src) src = "";
+    for (; src[i] && i + 1 < n; i++) {
+        char c = src[i];
+        dst[i] = (c == '|' || c == '\n' || c == '\r') ? ' ' : c;
+    }
+    dst[i] = '\0';
+}
+
+static void tree_emit(int idx, int parent, lv_obj_t *o)
+{
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+
+    char cls = 'O';
+    if (lv_obj_has_class(o, &lv_label_class))      cls = 'L';
+    else if (lv_obj_has_class(o, &lv_line_class))  cls = 'N';
+    else if (lv_obj_has_class(o, &lv_arc_class))   cls = 'A';
+    else if (lv_obj_has_class(o, &lv_bar_class))   cls = 'B';
+
+    const lv_font_t *f = lv_obj_get_style_text_font(o, LV_PART_MAIN);
+    char extras[512] = "";
+    char text[256]   = "";
+
+    if (cls == 'N') {
+        uint32_t npt = lv_line_get_point_count(o);
+        snprintf(extras, sizeof(extras), "%u,%d,%06lx,%d,%d",
+                 (unsigned)npt,
+                 (int)lv_obj_get_style_line_width(o, LV_PART_MAIN),
+                 (unsigned long)tree_rgb(lv_obj_get_style_line_color(o, LV_PART_MAIN)),
+                 (int)lv_obj_get_style_line_rounded(o, LV_PART_MAIN),
+                 (int)lv_obj_get_style_line_opa(o, LV_PART_MAIN));
+    } else if (cls == 'A') {
+        snprintf(extras, sizeof(extras), "%d,%d,%d,%d,%d,%d,%06lx,%d,%d,%06lx,%d",
+                 (int)lv_arc_get_angle_start(o), (int)lv_arc_get_angle_end(o),
+                 (int)lv_arc_get_bg_angle_start(o), (int)lv_arc_get_bg_angle_end(o),
+                 (int)lv_arc_get_rotation(o),
+                 (int)lv_obj_get_style_arc_width(o, LV_PART_INDICATOR),
+                 (unsigned long)tree_rgb(lv_obj_get_style_arc_color(o, LV_PART_INDICATOR)),
+                 (int)lv_obj_get_style_arc_opa(o, LV_PART_INDICATOR),
+                 (int)lv_obj_get_style_arc_width(o, LV_PART_MAIN),
+                 (unsigned long)tree_rgb(lv_obj_get_style_arc_color(o, LV_PART_MAIN)),
+                 (int)lv_obj_get_style_arc_opa(o, LV_PART_MAIN));
+    } else if (cls == 'B') {
+        snprintf(extras, sizeof(extras), "%d,%d,%d,%06lx",
+                 (int)lv_bar_get_value(o),
+                 (int)lv_bar_get_min_value(o), (int)lv_bar_get_max_value(o),
+                 (unsigned long)tree_rgb(lv_obj_get_style_bg_color(o, LV_PART_INDICATOR)));
+        if (lv_bar_get_mode(o) == LV_BAR_MODE_SYMMETRICAL) {
+            size_t l = strlen(extras);
+            snprintf(extras + l, sizeof(extras) - l, ",sym");
+        }
+    } else if (cls == 'L') {
+        tree_text(text, sizeof(text), lv_label_get_text(o));
+    }
+
+    char line[1024];
+    snprintf(line, sizeof(line),
+             "#O|%d|%d|%c|%d|%d|%d|%d|%d|%d|%06lx|%d|%06lx|%d|%d|%s|%06lx|%d|%d|%s|%s\n",
+             idx, parent, cls,
+             (int)a.x1, (int)a.y1, (int)a.x2, (int)a.y2,
+             (int)lv_obj_get_style_radius(o, LV_PART_MAIN),
+             (int)lv_obj_get_style_border_width(o, LV_PART_MAIN),
+             (unsigned long)tree_rgb(lv_obj_get_style_border_color(o, LV_PART_MAIN)),
+             (int)lv_obj_get_style_border_opa(o, LV_PART_MAIN),
+             (unsigned long)tree_rgb(lv_obj_get_style_bg_color(o, LV_PART_MAIN)),
+             (int)lv_obj_get_style_bg_opa(o, LV_PART_MAIN),
+             (int)lv_obj_get_style_opa(o, LV_PART_MAIN),
+             tree_font_name(f),
+             (unsigned long)tree_rgb(lv_obj_get_style_text_color(o, LV_PART_MAIN)),
+             (int)lv_obj_get_style_text_align(o, LV_PART_MAIN),
+             /* clip_corner: children are cropped to this object's rounded
+              * corners (the VU meter relies on it for its lit fill). */
+             (int)lv_obj_get_style_clip_corner(o, LV_PART_MAIN),
+             extras, text);
+    tree_uart(line);
+
+    /* Polyline points ride in their own records so the per-record buffer
+     * stays small (the scope trace is ~45 points). */
+    if (cls == 'N') {
+        const lv_point_precise_t *pt = lv_line_get_points(o);
+        uint32_t npt = lv_line_get_point_count(o);
+        for (uint32_t i = 0; pt && i < npt; i += 12) {
+            char pl[512];
+            int pos = snprintf(pl, sizeof(pl), "#P|%d", idx);
+            for (uint32_t k = i; k < npt && k < i + 12; k++) {
+                pos += snprintf(pl + pos, sizeof(pl) - pos, ",%d,%d",
+                                (int)pt[k].x, (int)pt[k].y);
+            }
+            snprintf(pl + pos, sizeof(pl) - pos, "\n");
+            tree_uart(pl);
+        }
+    }
+}
+
+static void tree_walk(lv_obj_t *o, int parent, int *idx)
+{
+    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return;
+    int me = (*idx)++;
+    tree_emit(me, parent, o);
+    uint32_t n = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < n; i++) {
+        tree_walk(lv_obj_get_child(o, (int32_t)i), me, idx);
+    }
+}
+
+static void ui_tree_dump(void)
+{
+    if (!lvgl_port_lock(0)) return;
+    int idx = 0;
+    tree_uart("\n#TREE\n");
+    tree_walk(lv_screen_active(), -1, &idx);
+    char tail[48];
+    snprintf(tail, sizeof(tail), "#ENDTREE %d\n", idx);
+    tree_uart(tail);
+    lvgl_port_unlock();
+}
+
 static void screen_capture_poll_cb(lv_timer_t *t)
 {
     (void)t;
+    if (s_tree_req) {
+        s_tree_req = false;
+        ui_tree_dump();
+        return;
+    }
     if (!s_capture_req) return;
     s_capture_req = false;
     screen_capture_dump();
@@ -422,6 +656,11 @@ static void screen_capture_cmd_task(void *arg)
                 } else {
                     ESP_LOGI(TAG, "capture: too early, try again");
                 }
+            }
+            /* tre = dump the live LVGL tree (host: scripts/ui_svg.py) */
+            else if (strcmp(line, "tre") == 0) {
+                s_tree_req = true;
+                ESP_LOGI(TAG, "SIM: dump UI tree");
             }
             /* DEBUG commands (kept for remote testing): k1/k2/k3 simulate
              * the Beat & Sampler AUX buttons, bs? probes state, sdb dumps
@@ -488,15 +727,25 @@ static void screen_capture_cmd_task(void *arg)
             }
             else if (strcmp(line, "lt") == 0) { looper_debug_trace(); }
             /* kn<note> = inject a key press through kb_note_handler, the same
-             * path the key matrix uses, so routing can be tested remotely. */
-            else if (line[0] == 'k' && line[1] == 'n' &&
-                     line[2] >= '0' && line[2] <= '9' &&
-                     line[3] >= '0' && line[3] <= '9' && line[4] == '\0') {
+             * path the key matrix uses, so routing can be tested remotely.
+             * kh<note> / kx<note> hold and release it, so a capture can be
+             * taken while the note is still sounding (waveform + VU).
+             * <note> is a MIDI note (1-3 digits): 60 = C4, 72 = C_HIGH. */
+            else if (line[0] == 'k' && (line[1] == 'n' || line[1] == 'h' ||
+                                        line[1] == 'x') &&
+                     line[2] >= '0' && line[2] <= '9') {
                 int kn = atoi(&line[2]);
-                ESP_LOGI(TAG, "SIM: key %d", kn);
-                synthesizer_app_simulate_key((uint8_t)kn, 100, true);
-                vTaskDelay(pdMS_TO_TICKS(80));
-                synthesizer_app_simulate_key((uint8_t)kn, 100, false);
+                if (kn > 127) kn = 127;
+                bool down = (line[1] != 'x');
+                if (line[1] == 'n') {
+                    ESP_LOGI(TAG, "SIM: key %d", kn);
+                    synthesizer_app_simulate_key((uint8_t)kn, 100, true);
+                    vTaskDelay(pdMS_TO_TICKS(80));
+                    synthesizer_app_simulate_key((uint8_t)kn, 100, false);
+                } else {
+                    ESP_LOGI(TAG, "SIM: key %d %s", kn, down ? "DOWN" : "UP");
+                    synthesizer_app_simulate_key((uint8_t)kn, 100, down);
+                }
             }
             /* lh0/lh1 = replay Board B's M0 grip edge (hold end / hold start)
              * so the pause/resume path can be exercised from the console. */
@@ -711,6 +960,15 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "mv100") == 0) { ESP_LOGI(TAG, "SIM: mic vol -> 100"); synthesizer_app_set_mic_vol(100); }
             else if (strcmp(line, "vu") == 0) { sound_comm_set_vu_stream(true); ESP_LOGI(TAG, "SIM: VU stream ON"); }
             else if (strcmp(line, "vu?") == 0) { ESP_LOGI(TAG, "vu? level=%u", (unsigned)sound_comm_get_vu_level()); }
+            /* lk? = A<->C link health: pong freshness, wave frames, csum errors */
+            else if (strcmp(line, "lk?") == 0) {
+                ESP_LOGI(TAG, "lk? alive=%d wave_gen=%lu csum_err=%lu vu=%u hp=%d",
+                         (int)sound_comm_is_alive(),
+                         (unsigned long)sound_comm_get_wave_gen(),
+                         (unsigned long)sound_comm_get_csum_errors(),
+                         (unsigned)sound_comm_get_vu_level(),
+                         (int)s_hp_plugged);
+            }
             /* vuf<n> = pin the VU meter at n bars (0 = live audio) */
             else if (line[0] == 'v' && line[1] == 'u' && line[2] == 'f') {
                 int n = atoi(&line[3]);
@@ -796,6 +1054,13 @@ static void screen_capture_cmd_task(void *arg)
                 ESP_LOGI(TAG, "SIM: trace menu bar");
                 mode_nav_debug_glide(60);
             }
+            /* nl<n> = log n needle ticks (interval + angle), for framerate work */
+            else if (line[0] == 'n' && line[1] == 'l' &&
+                     line[2] >= '0' && line[2] <= '9') {
+                int n = atoi(&line[2]);
+                ESP_LOGI(TAG, "SIM: trace needle (%d samples)", n);
+                mode_nav_debug_needle((uint16_t)(n > 0 ? n : 1));
+            }
             /* nv<n> = simulate M0 picking menu row n (bar still follows
              * the disc, so this only changes the mode Fn-up selects) */
             else if (line[0] == 'n' && line[1] == 'v' &&
@@ -810,6 +1075,11 @@ static void screen_capture_cmd_task(void *arg)
             }
             else if (strcmp(line, "nf0") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); fn_key_state_update(true); }
             else if (strcmp(line, "nf1") == 0) { ESP_LOGI(TAG, "SIM: Fn UP");   fn_key_state_update(false); }
+            /* sx1 = the Settings page's AUX1 action on the highlighted row */
+            else if (strcmp(line, "sx1") == 0) {
+                ESP_LOGI(TAG, "SIM: SETTINGS AUX1 (row %d)", s_settings_cursor);
+                settings_handle_aux1();
+            }
             /* ── Factory diag harness (host-driven self-test) ──
              * diag  — switch to Settings and open the Diagnostics page
              * dfake — simulated first self-test (12 keys) + record result
@@ -1003,7 +1273,11 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_SETTINGS], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_SETTINGS], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_SETTINGS], 0, 0);
-    lv_obj_set_style_pad_all(s_page_objs[PAGE_SETTINGS], 4, 0);
+    /* Square corners and no padding, like the Fn overlay: the default theme
+     * rounds every object by 7 px (black arcs in the corners) and a 4 px pad
+     * would shift every row off the panel edge. */
+    lv_obj_set_style_radius(s_page_objs[PAGE_SETTINGS], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_SETTINGS], 0, 0);
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_SETTINGS], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_SETTINGS], LV_OBJ_FLAG_HIDDEN);
     settings_page_create(s_page_objs[PAGE_SETTINGS]);
@@ -1156,6 +1430,10 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_MODE_NAV], lv_color_hex(0x1A1A1E), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_MODE_NAV], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_MODE_NAV], 0, 0);
+    /* Square corners: the default theme rounds every object by 7 px, which
+     * leaves a black arc in all four corners of a full-screen page — on this
+     * overlay it reads as black padding around the menu. */
+    lv_obj_set_style_radius(s_page_objs[PAGE_MODE_NAV], 0, 0);
     lv_obj_set_style_pad_all(s_page_objs[PAGE_MODE_NAV], 0, 0);
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_MODE_NAV], LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(s_page_objs[PAGE_MODE_NAV], LV_OBJ_FLAG_HIDDEN);
@@ -1440,6 +1718,7 @@ static void btn_gpio_poll(void) {
         else if (m == SYNTH_MODE_DJ_MIXER) dj_mode_handle_aux1();
         else if (m == SYNTH_MODE_MIDI) midi_mode_handle_aux1();
         else if (m == SYNTH_MODE_CHORD)  chord_handle_aux1();
+        else if (m == SYNTH_MODE_SETTINGS) settings_handle_aux1();
         else if (m == SYNTH_MODE_FREE_PLAY) freeplay_cycle_disc_mode();
     }
 
@@ -1682,6 +1961,10 @@ void synthesizer_app_restore_mode_motors(void)
 void synthesizer_app_set_mode(synth_mode_t mode) {
     if (mode == s_current_mode) return;
     if (mode >= SYNTH_MODE_COUNT) return;
+
+    /* A knob may have left a deferred settings write pending — commit it
+     * before the mode that owns it goes away. */
+    synthesizer_app_save_hw_flush();
 
     /* SFX is an overlay, not a mode. It must release motor ownership before
      * any destination mode configures its own controls. */
@@ -1979,6 +2262,7 @@ static void fn_key_state_update(bool pressed) {
 
         /* Clear nav state last — new page is already in place underneath */
         nav_m1_limits_enable(false);   /* the knob is free again outside nav */
+        nav_vol_save_now();            /* flush a volume still waiting to settle */
         mode_nav_close();
 
         /* Restore M0 to the angle it had BEFORE entering nav: snap now,
@@ -2049,6 +2333,7 @@ static void synth_octave_poll_task(void *pvParameters)
 
     for (;;) {
         s_oct_poll_count++;
+        hw_save_poll();          /* commit a deferred NVS write once settled */
         /* Remote-test VU peak probe (5 s armed window) */
         if (s_vu_probe_active) {
             uint8_t v = sound_comm_get_vu_level();
@@ -2157,6 +2442,12 @@ static void synth_octave_poll_task(void *pvParameters)
                     s_last_limit_ms = now_lim;
                     nav_m1_limits_enable(
                         mode_has_volume(mode_nav_get_selection()));
+                }
+                /* Persist the volume once the knob has settled (see
+                 * NAV_VOL_SAVE_MS). */
+                if (s_nav_vol_dirty &&
+                    now_lim - s_nav_vol_dirty_ms >= NAV_VOL_SAVE_MS) {
+                    nav_vol_save_now();
                 }
             }
 

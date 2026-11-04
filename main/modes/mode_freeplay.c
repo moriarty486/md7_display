@@ -784,7 +784,9 @@ static void fp_md_panel_create(void)
         lv_obj_set_width(lab, 16);
         lv_obj_set_style_text_align(lab, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_height(lab, 15);       /* same band as the VIB 0 chip */
-        lv_obj_set_pos(lab, cx + 2, 127);
+        /* Centre the 16 px label box on the 8 px track (cx+4 .. cx+11) so the
+         * letter sits under its fader; cx+2 left it 2 px right of centre. */
+        lv_obj_set_pos(lab, cx, 127);
         s_md_fader_lbl[i] = lab;
     }
 

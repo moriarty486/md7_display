@@ -53,6 +53,9 @@ void mode_nav_track_volume_angle(float m1_deg);
 /** Harness hook: log the next `samples` selection-bar tracking updates. */
 void mode_nav_debug_glide(uint16_t samples);
 
+/** Harness hook: log the next `samples` needle ticks (interval + angle). */
+void mode_nav_debug_needle(uint16_t samples);
+
 /** Set the highlighted mode directly (absolute M0 notch mapping). */
 void mode_nav_set_selection(synth_mode_t mode);
 

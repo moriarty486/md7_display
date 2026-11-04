@@ -8,6 +8,7 @@
 #include "ui_mode_nav.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include <math.h>
 
@@ -27,11 +28,13 @@ static const synth_mode_t s_nav_modes[] = {
 };
 #define NAV_MODE_COUNT ((int)(sizeof(s_nav_modes) / sizeof(s_nav_modes[0])))
 
-/* All rows must fit the 142 px screen: 1 + 7 x 20 = 141 px.  The old
- * "M0 mode / M1 volume" hint line used to own the top, so dropping it is what
- * pays for the larger text. */
+/* All rows must fit the 142 px screen: 7 x 20 = 140 px, so the list starts at
+ * the very top edge and the 2 px that remain fall at the bottom, under the
+ * last row's descenders where they cannot read as padding.  Starting at y=1
+ * left one row of page background above the selection bar, which looks like a
+ * black border around the menu. */
 #define NAV_ROW_H    20
-#define NAV_ROW_Y0   1
+#define NAV_ROW_Y0   0
 #define NAV_ROW_W    190
 #define NAV_ROW_X    8
 /* Montserrat 22 — 7 rows still fit the panel at a 20 px pitch because the
@@ -58,6 +61,11 @@ static const synth_mode_t s_nav_modes[] = {
  * representation: its angle IS the disc's angle.  nav_m1_snap() places the
  * disc at 356 centideg per volume step, i.e. 3.56 degrees per percent. */
 #define VOL_DEG_PER_PCT 3.56f
+/* Biggest needle step per tick.  A larger step means a bigger box to repaint
+ * (the old tip, the new tip and the pivot), and paint cost scales with that
+ * box: 40 deg peaked at 70 ms/frame (~15 fps) while 15 deg holds 15 ms
+ * (~65 fps) and still covers a whole turn in ~0.25 s. */
+#define VOL_NEEDLE_MAX_STEP 15.0f
 
 #define C_ROW_SEL_BG   0x123A2C   /* selection bar fill */
 #define C_ROW_SEL_BOR  0x00FFCC   /* selection bar border */
@@ -110,12 +118,29 @@ static float        s_wrap_to      = 0.0f;
 static uint32_t     s_wrap_start   = 0;      /* lv_tick_get() at wrap start */
 static uint32_t     s_wrap_ms      = NAV_WRAP_MIN_MS;
 static uint16_t     s_glide_log    = 0;      /* harness: samples left to log */
+static uint16_t     s_needle_log   = 0;      /* harness: needle timing samples */
+static uint16_t     s_needle_n     = 0;      /* updates in the current window */
+static uint32_t     s_needle_prev  = 0;      /* lv_tick_get() of the last tick */
+static uint32_t     s_needle_start = 0;      /* lv_tick_get() of the first sample */
+static uint32_t     s_needle_max_dt = 0;
+static uint32_t     s_bar_moves    = 0;      /* bar repositioning inside window */
 
 /* Harness hook (Board A console `nv<n>`): log the next `samples` updates so
  * the tracking can be verified without turning M0 by hand. */
 void mode_nav_debug_glide(uint16_t samples)
 {
     s_glide_log = samples;
+}
+
+/* Harness hook (`nl<n>`): log the next `samples` glide ticks as
+ * "needle dt=<ms> deg=<angle>" so the needle's real update rate can be
+ * measured on the panel. */
+void mode_nav_debug_needle(uint16_t samples)
+{
+    if (samples < 2) samples = 2;
+    s_needle_n     = 0;
+    s_bar_moves    = 0;
+    s_needle_log   = samples;
 }
 
 /* Live position of the M0 disc (degrees, 0..360).  Called ~50 Hz from the
@@ -164,17 +189,61 @@ static bool  s_vol_track  = false;   /* the highlighted mode has a volume */
 static float s_vol_target = 0.0f;
 static float s_vol_drawn  = -1000.0f;
 
-/* Point the needle at `deg` (0 = straight up).  The line lives in a fixed
- * dial-sized frame, and the ring is what gets invalidated: lv_line re-seats
- * itself on its own point bounds, so invalidating a computed wedge from page
- * coordinates would double-count the object offset and leave the needle
- * stale. */
+/* Point the needle at `deg` (0 = straight up).
+ *
+ * Only the pixels the needle leaves and enters are invalidated.  Repainting
+ * the whole dial every tick meant invalidating 116x116 px — 22 % of the
+ * panel — and with the 80 MHz blocking flush the LVGL task could only manage
+ * one needle frame per 55-80 ms (~15 fps), which is what made the sweep look
+ * frozen.  The union of the old tip, the new tip and the pivot is a few
+ * hundred px, and the ring underneath is only redrawn inside that box.
+ *
+ * Coordinates are absolute: this page is created at (0,0) and fills the
+ * screen, so dial-local + (VOL_CX - VOL_R, VOL_CY - VOL_R) is page space. */
+#define VOL_NEEDLE_PAD  3   /* 4 px stroke (2 px each side) + 1 px AA */
+
+static lv_coord_t s_tip_x = VOL_R;             /* last drawn tip, local */
+static lv_coord_t s_tip_y = VOL_R - VOL_NEEDLE;
+
 static void vol_needle_place(float deg)
 {
     if (!s_vol_needle) return;
+
     float rad = deg * 0.017453293f;
-    s_vol_pts[1].x = (lv_coord_t)lroundf(VOL_R + sinf(rad) * VOL_NEEDLE);
-    s_vol_pts[1].y = (lv_coord_t)lroundf(VOL_R - cosf(rad) * VOL_NEEDLE);
+    lv_coord_t tip_x = (lv_coord_t)lroundf(VOL_R + sinf(rad) * VOL_NEEDLE);
+    lv_coord_t tip_y = (lv_coord_t)lroundf(VOL_R - cosf(rad) * VOL_NEEDLE);
+
+    lv_coord_t x0 = LV_MIN(VOL_R, LV_MIN(tip_x, s_tip_x));
+    lv_coord_t x1 = LV_MAX(VOL_R, LV_MAX(tip_x, s_tip_x));
+    lv_coord_t y0 = LV_MIN(VOL_R, LV_MIN(tip_y, s_tip_y));
+    lv_coord_t y1 = LV_MAX(VOL_R, LV_MAX(tip_y, s_tip_y));
+
+    lv_area_t a;
+    a.x1 = VOL_CX - VOL_R + x0 - VOL_NEEDLE_PAD;
+    a.y1 = VOL_CY - VOL_R + y0 - VOL_NEEDLE_PAD;
+    a.x2 = VOL_CX - VOL_R + x1 + VOL_NEEDLE_PAD;
+    a.y2 = VOL_CY - VOL_R + y1 + VOL_NEEDLE_PAD;
+    lv_obj_invalidate_area(s_page, &a);
+
+    s_tip_x = tip_x;
+    s_tip_y = tip_y;
+    s_vol_pts[1].x = tip_x;
+    s_vol_pts[1].y = tip_y;
+    /* set_points invalidates the line's own (shrunken) bounds; the area above
+     * covers the pixels it is vacating. */
+    lv_line_set_points_mutable(s_vol_needle, s_vol_pts, 2);
+}
+
+/* Point the needle at `deg` without touching existing pixels (first paint). */
+static void vol_needle_seat(float deg)
+{
+    if (!s_vol_needle) return;
+    float rad = deg * 0.017453293f;
+    s_tip_x = (lv_coord_t)lroundf(VOL_R + sinf(rad) * VOL_NEEDLE);
+    s_tip_y = (lv_coord_t)lroundf(VOL_R - cosf(rad) * VOL_NEEDLE);
+    s_vol_pts[1].x = s_tip_x;
+    s_vol_pts[1].y = s_tip_y;
+    lv_line_set_points_mutable(s_vol_needle, s_vol_pts, 2);
     lv_obj_invalidate(s_vol_ring);
 }
 
@@ -279,16 +348,19 @@ static void nav_glide_cb(lv_timer_t *timer)
     }
     /* Rounded, not truncated: rows are 18 px apart, so integer positions
      * would bias the bar one pixel towards the top. */
-    lv_obj_set_y(s_hl, NAV_ROW_Y0 +
+    lv_coord_t bar_y = NAV_ROW_Y0 +
                        (lv_coord_t)(s_glide_pos * NAV_ROW_H +
-                                    (s_glide_pos >= 0.0f ? 0.5f : -0.5f)));
+                                    (s_glide_pos >= 0.0f ? 0.5f : -0.5f));
+    if (s_needle_log && lv_obj_get_y(s_hl) != bar_y) s_bar_moves++;
+    lv_obj_set_y(s_hl, bar_y);
 
     /* Volume needle: eases toward the latest level every tick, so it sweeps
      * rather than jumping when M1 is turned quickly. */
     if (s_vol_needle) {
+        uint32_t tick_now = lv_tick_get();
         if (s_vol_drawn < -900.0f) {
             s_vol_drawn = s_vol_target;      /* first tick: land, don't sweep */
-            vol_needle_place(s_vol_drawn);
+            vol_needle_seat(s_vol_drawn);
         } else {
             float d = s_vol_target - s_vol_drawn;
             if (fabsf(d) < 0.2f) {
@@ -305,14 +377,39 @@ static void nav_glide_cb(lv_timer_t *timer)
                 }
             } else {
                 /* Cap the per-tick step so a big swing (crossing 100 %→0 %)
-                 * sweeps round the dial in a visible arc rather than a blur. */
+                 * sweeps round the dial in a visible arc rather than a blur,
+                 * and so each frame only repaints a small box. */
                 float step = d * 0.45f;
-                if (step >  40.0f) step =  40.0f;
-                if (step < -40.0f) step = -40.0f;
+                if (step >  VOL_NEEDLE_MAX_STEP) step =  VOL_NEEDLE_MAX_STEP;
+                if (step < -VOL_NEEDLE_MAX_STEP) step = -VOL_NEEDLE_MAX_STEP;
                 s_vol_drawn += step;
                 vol_needle_place(s_vol_drawn);
             }
         }
+        /* Framerate probe: accumulate, then log ONE line.  Logging per tick
+         * would itself cost ~4 ms of console UART per sample and dominate
+         * what it is trying to measure. */
+        if (s_needle_log) {
+            uint32_t dt = tick_now - s_needle_prev;
+            if (s_needle_n == 0) {
+                s_needle_start = tick_now - dt;   /* cover this interval */
+                s_needle_max_dt = 0;
+            }
+            if (dt > s_needle_max_dt) s_needle_max_dt = dt;
+            s_needle_n++;
+            if (--s_needle_log == 0) {
+                uint32_t span = tick_now - s_needle_start;
+                uint32_t rate10 = span ? (s_needle_n * 10000ul / span) : 0;
+                ESP_LOGI(TAG, "needle: %lu updates in %lu ms (%lu.%01lu/s), "
+                         "worst dt %lu ms, bar moves %lu",
+                         (unsigned long)s_needle_n, (unsigned long)span,
+                         (unsigned long)(rate10 / 10),
+                         (unsigned long)(rate10 % 10),
+                         (unsigned long)s_needle_max_dt,
+                         (unsigned long)s_bar_moves);
+            }
+        }
+        s_needle_prev = tick_now;
     }
 }
 

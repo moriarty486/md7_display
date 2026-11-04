@@ -89,6 +89,14 @@ uint8_t synthesizer_app_current_nav_output(void);
 uint8_t synthesizer_app_get_mic_vol(void);
 void synthesizer_app_set_mic_vol(uint8_t vol);
 
+/** Mark the hardware settings dirty and let the poll task commit them once the
+ *  knob has been still for 600 ms.  Use this instead of calling
+ *  synth_state_save_hw_settings() directly from a per-notch path. */
+void synthesizer_app_save_hw_deferred(void);
+
+/** Commit immediately if a deferred save is still pending. */
+void synthesizer_app_save_hw_flush(void);
+
 #ifdef __cplusplus
 }
 #endif
