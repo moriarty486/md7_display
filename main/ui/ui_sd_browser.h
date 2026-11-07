@@ -2,8 +2,8 @@
  * ui_sd_browser.h — single-list SD file picker page (FX loader flow)
  *
  * Pure view — all state lives in mode_beat_sampler.c.  The mode fills an
- * sd_browser_view_t (a 7-row window over its file list) and calls
- * sd_browser_page_update().
+ * sd_browser_view_t (a 6-row window over its dir+file list) and calls
+ * sd_browser_page_update().  Folders navigate (enter/exit layers).
  */
 #pragma once
 
@@ -15,15 +15,16 @@
 extern "C" {
 #endif
 
-#define BS_BROWSER_ROWS 7
+#define BS_BROWSER_ROWS 6
 
 typedef struct {
-    const char *rows[BS_BROWSER_ROWS]; /* window over the file names      */
-    uint8_t     cursor_row;            /* highlighted row 0..6            */
-    uint16_t    count;                 /* total WAV files found           */
+    const char *rows[BS_BROWSER_ROWS]; /* window over the names           */
+    uint8_t     cursor_row;            /* highlighted row 0..5            */
+    uint16_t    count;                 /* total items found               */
     bool        loading;               /* load request in flight          */
     bool        failed;                /* last load attempt failed        */
     uint16_t    slot;                  /* target slot (title "LOAD → #n") */
+    const char *path;                  /* current dir ("" = card root)    */
 } sd_browser_view_t;
 
 /** Create the SD picker page under `parent` (called once from create_ui). */

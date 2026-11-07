@@ -59,6 +59,9 @@ void chord_handle_aux1(void);
 /** AUX3 press edge — toggle auto-strum. */
 void chord_handle_aux3(void);
 
+/** LED guidance: is the auto-strum currently sweeping? */
+bool chord_auto_strum_active(void);
+
 /** C_HIGH press edge — open/close the octave-range window (M0 = MIN
  *  octave, M1 = MAX octave; both wheels turn into 5-detent knobs while
  *  the window is open). */

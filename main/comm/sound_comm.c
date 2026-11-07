@@ -1343,13 +1343,23 @@ void sound_comm_sd_discard_responses(void)
     s_mic_pending = false;
 }
 
-esp_err_t sound_comm_sd_request_list(void)
+esp_err_t sound_comm_sd_request_list(const char *path)
 {
-    ESP_LOGI(TAG, "SD_LIST request → Board C");
+    ESP_LOGI(TAG, "SD_LIST request -> Board C (/%s)", path ? path : "");
     s_sd_resp_count       = 0;
     s_sd_resp_total       = 0;
     s_sd_resp_header_rcvd = false;
-    return sound_comm_send_frame(CMD_SD_LIST, NULL, 0);
+    /* Payload: [path_len(1)][path(N)]; empty path = card root. */
+    uint8_t data[96];
+    uint8_t pl = 0;
+    if (path && path[0]) {
+        pl = (uint8_t)strlen(path);
+        if (pl > 90) pl = 90;
+        data[0] = pl;
+        memcpy(&data[1], path, pl);
+    }
+    return sound_comm_send_frame(CMD_SD_LIST, pl ? data : NULL,
+                                 pl ? (uint8_t)(pl + 1) : 0);
 }
 
 esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_idx)

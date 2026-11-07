@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #ifndef SETTINGS_ITEM_COUNT
-#define SETTINGS_ITEM_COUNT 5
+#define SETTINGS_ITEM_COUNT 4
 #endif
 
 /* ── Shared state (extern for synthesizer_app.c + board_led.c) ── */

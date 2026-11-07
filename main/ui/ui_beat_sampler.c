@@ -1,12 +1,11 @@
 /*
  * ui_beat_sampler.c — Beat & Sampler page: 13-key kit map
  *
- * Layout mirrors the Figma mock ("Beat & Sampler — PLAY"):
- *   header row  ·  cursor detail line  ·  piano pads (7 white + 5 black
- *   + the C-HIGH key flush after B, same width as the whites)  ·  bottom
- *   action hint.  Each pad shows its slot NUMBER (#259) at the key bottom.
- *
- * Palette matches ui_sfx.c / ui_mode_nav.c.
+ * Layout: title row ("BEAT & SAMPLER") · AUX1/AUX2 description line ·
+ * piano keyboard (7 white + 5 real black keys + the C-HIGH white key
+ * flush after B) · bottom cursor detail line (slot #, name, format).
+ * Each pad shows its slot NAME at the key bottom; whites are real white
+ * keys (dark labels), blacks real black keys (light labels).
  */
 #include "ui_beat_sampler.h"
 #include "esp_lvgl_port.h"
@@ -14,13 +13,25 @@
 #include <stdio.h>
 #include <string.h>
 
-#define C_ROW_BG       0x14161C
-#define C_ROW_SEL_BG   0x123A2C
-#define C_ROW_BORDER   0x2A2E38
-#define C_SEL_BORDER   0x00FFCC
 #define C_TEXT_IDLE    0x7A7F8C
 #define C_TEXT_DIM     0x42506A
 #define C_ACCENT       0x00FFCC
+#define C_SEL_BORDER   0x00FFCC
+
+/* Real piano colors: whites = ivory with dark labels, blacks = near-black
+ * with light labels.  Selection keeps the teal accent (border + tint). */
+#define C_WHITE_BG     0xFFFDF6
+#define C_WHITE_BORDER 0x8C919D
+#define C_WHITE_SEL_BG 0xC9FBEE
+#define C_WHITE_TEXT   0x23272F
+#define C_WHITE_DIM    0x9AA0AC
+#define C_WHITE_ACCENT 0x00A184
+#define C_BLACK_BG     0x0B0D12
+#define C_BLACK_BORDER 0x000000
+#define C_BLACK_SEL_BG 0x11382E
+#define C_BLACK_TEXT   0xE8ECF4
+#define C_BLACK_DIM    0x66707F
+#define C_BLACK_ACCENT 0x00FFCC
 
 typedef struct { int16_t x, y, w, h; } bs_geom_t;
 
@@ -54,7 +65,6 @@ static lv_obj_t *s_num[BS_KEY_COUNT]  = { NULL };  /* slot-name label */
 static lv_obj_t *s_detail      = NULL;   /* "#258" or "-"        */
 static lv_obj_t *s_detail_name = NULL;   /* patch name / - EMPTY - */
 static lv_obj_t *s_fmt         = NULL;   /* "44.1k STEREO 0.28s"  */
-static lv_obj_t *s_oct         = NULL;   /* "OCT +0"              */
 
 static lv_obj_t *bs_label(lv_obj_t *parent, const char *txt, uint32_t color)
 {
@@ -73,16 +83,18 @@ static void bs_create_pad(lv_obj_t *parent, int i)
     s_pad[i] = pad;
     lv_obj_set_size(pad, g->w, g->h);
     lv_obj_set_pos(pad, g->x, g->y);
-    lv_obj_set_style_bg_color(pad, lv_color_hex(C_ROW_BG), 0);
+    lv_obj_set_style_bg_color(pad,
+        lv_color_hex(s_is_black[i] ? C_BLACK_BG : C_WHITE_BG), 0);
     lv_obj_set_style_bg_opa(pad, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(pad, 1, 0);
-    lv_obj_set_style_border_color(pad, lv_color_hex(C_ROW_BORDER), 0);
+    lv_obj_set_style_border_color(pad,
+        lv_color_hex(s_is_black[i] ? C_BLACK_BORDER : C_WHITE_BORDER), 0);
     lv_obj_set_style_radius(pad, 3, 0);
     lv_obj_set_style_pad_all(pad, 0, 0);
     lv_obj_clear_flag(pad, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(pad, LV_SCROLLBAR_MODE_OFF);
 
-    s_num[i] = bs_label(pad, "-", C_TEXT_DIM);
+    s_num[i] = bs_label(pad, "-", s_is_black[i] ? C_BLACK_DIM : C_WHITE_DIM);
     /* Font 12 + a FIXED single-line height: LVGL's LONG_DOT only clips
      * (and dots) when the label height is constrained — with auto height
      * a long name wraps into a tall column and spills over the pad. */
@@ -100,20 +112,26 @@ void beat_sampler_page_create(lv_obj_t *parent)
     lv_obj_t *title = bs_label(parent, "BEAT & SAMPLER", C_ACCENT);
     lv_obj_set_pos(title, 1, -3);
 
-    lv_obj_t *hint = bs_label(parent, "M0=CURSOR", C_TEXT_IDLE);
-    lv_obj_set_pos(hint, 150, -3);
+    /* AUX action description — between the title and the keyboard. */
+    lv_obj_t *hint2 = bs_label(parent,
+        "AUX1: Load WAV to Patch  AUX2: Assign Patch to Keys", C_TEXT_IDLE);
+    /* Font 12 + single-line DOT: the wording fits (~315 px) and the cap
+     * keeps it from ever wrapping. */
+    lv_obj_set_style_text_font(hint2, &lv_font_montserrat_12, 0);
+    lv_obj_set_pos(hint2, 6, 17);
+    lv_obj_set_width(hint2, 416);
+    lv_obj_set_height(hint2, 15);
+    lv_label_set_long_mode(hint2, LV_LABEL_LONG_DOT);
 
-    s_oct = bs_label(parent, "OCT +0", C_TEXT_IDLE);
-    lv_obj_set_pos(s_oct, 330, -3);
-
+    /* Cursor detail line — moved to the bottom row. */
     s_detail = bs_label(parent, "-", C_ACCENT);
-    lv_obj_set_pos(s_detail, 6, 17);
+    lv_obj_set_pos(s_detail, 6, 124);
     lv_obj_set_width(s_detail, 102);
     lv_obj_set_height(s_detail, 16);
     lv_label_set_long_mode(s_detail, LV_LABEL_LONG_DOT);
 
     s_detail_name = bs_label(parent, "- EMPTY -", C_TEXT_DIM);
-    lv_obj_set_pos(s_detail_name, 110, 17);
+    lv_obj_set_pos(s_detail_name, 110, 124);
     lv_obj_set_width(s_detail_name, 156);
     lv_obj_set_height(s_detail_name, 16);
     lv_label_set_long_mode(s_detail_name, LV_LABEL_LONG_DOT);
@@ -121,7 +139,7 @@ void beat_sampler_page_create(lv_obj_t *parent)
     /* Sample format + trimmed length for the cursor key (from Board C) */
     s_fmt = bs_label(parent, "-", C_TEXT_DIM);
     lv_obj_set_style_text_font(s_fmt, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(s_fmt, 272, 18);
+    lv_obj_set_pos(s_fmt, 272, 125);
     lv_obj_set_width(s_fmt, 150);
     lv_obj_set_height(s_fmt, 15);
     lv_label_set_long_mode(s_fmt, LV_LABEL_LONG_DOT);
@@ -133,16 +151,6 @@ void beat_sampler_page_create(lv_obj_t *parent)
     for (int i = 0; i < BS_KEY_COUNT; i++) {
         if (s_is_black[i]) bs_create_pad(parent, i);
     }
-
-    lv_obj_t *hint2 = bs_label(parent,
-        "AUX1: Load WAV to Patch  AUX2: Assign Patch to Keys", C_TEXT_IDLE);
-    /* Font 12 + single-line DOT: the longer wording still fits (≈315 px),
-     * and the cap keeps it from ever wrapping. */
-    lv_obj_set_style_text_font(hint2, &lv_font_montserrat_12, 0);
-    lv_obj_set_pos(hint2, 6, 124);
-    lv_obj_set_width(hint2, 416);
-    lv_obj_set_height(hint2, 15);
-    lv_label_set_long_mode(hint2, LV_LABEL_LONG_DOT);
 }
 
 void beat_sampler_page_update(const beat_sampler_view_t *view)
@@ -167,14 +175,17 @@ void beat_sampler_page_update(const beat_sampler_view_t *view)
             snprintf(s_trim[i], sizeof(s_trim[i]), "%s", lab);
         }
 
-        lv_obj_set_style_bg_color(s_pad[i],
-            lv_color_hex(sel ? C_ROW_SEL_BG : C_ROW_BG), 0);
-        lv_obj_set_style_border_color(s_pad[i],
-            lv_color_hex(sel ? C_SEL_BORDER : C_ROW_BORDER), 0);
+        lv_obj_set_style_bg_color(s_pad[i], lv_color_hex(s_is_black[i]
+            ? (sel ? C_BLACK_SEL_BG : C_BLACK_BG)
+            : (sel ? C_WHITE_SEL_BG : C_WHITE_BG)), 0);
+        lv_obj_set_style_border_color(s_pad[i], lv_color_hex(sel
+            ? C_SEL_BORDER
+            : (s_is_black[i] ? C_BLACK_BORDER : C_WHITE_BORDER)), 0);
 
         lv_label_set_text(s_num[i], s_trim[i]);
-        lv_obj_set_style_text_color(s_num[i],
-            lv_color_hex(empty ? C_TEXT_DIM : C_ACCENT), 0);
+        lv_obj_set_style_text_color(s_num[i], lv_color_hex(empty
+            ? (s_is_black[i] ? C_BLACK_DIM : C_WHITE_DIM)
+            : (s_is_black[i] ? C_BLACK_ACCENT : C_WHITE_ACCENT)), 0);
     }
 
     /* Cursor detail line — slot number + full name (no note letter) */
@@ -195,10 +206,6 @@ void beat_sampler_page_update(const beat_sampler_view_t *view)
         lv_color_hex(view->fmt_trimmed ? 0xFFB300
                      : (view->fmt && view->fmt[0] != '-') ? C_TEXT_IDLE
                                                           : C_TEXT_DIM), 0);
-
-    char ob[16];
-    snprintf(ob, sizeof(ob), "OCT %+d", (int)view->octave);
-    lv_label_set_text(s_oct, ob);
 
     lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
     lvgl_port_unlock();

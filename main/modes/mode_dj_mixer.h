@@ -14,6 +14,11 @@ void dj_mode_poll(void);
 void dj_mode_handle_aux1(void);   /* next WAV */
 void dj_mode_handle_aux2(void);   /* file browser */
 void dj_mode_handle_aux3(void);   /* play / stop */
+
+/* LED guidance state (extra LEDs 14-17): is the file browser open and is
+ * the deck currently playing? */
+bool dj_led_browser_active(void);
+bool dj_led_playing(void);
 void dj_mode_handle_key(uint8_t note, bool on);
 void dj_mode_handle_notches(uint8_t m0_notch, uint8_t m1_notch);
 void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave);

@@ -1,9 +1,9 @@
 /*
  * ui_sd_browser.c — single-list SD file picker page (FX loader flow)
  *
- * Mirrors the "FX Loader — SD file picker" mock:
- *   title "LOAD → #<slot>"  ·  hint  ·  right-hand file column  ·
- *   7 file rows with the selected one highlighted teal.
+ * Title "LOAD -> #<slot>" · hint · right-hand info column ·
+ * 6 rows (folder/file items, font 16) with the selected one highlighted.
+ * Folders end with '/' and navigate on AUX1; AUX2 goes up a level.
  */
 #include "ui/ui_sd_browser.h"
 #include "esp_lvgl_port.h"
@@ -71,8 +71,8 @@ void sd_browser_page_create(lv_obj_t *parent)
     for (int i = 0; i < BS_BROWSER_ROWS; i++) {
         lv_obj_t *row = lv_obj_create(parent);
         s_row[i] = row;
-        lv_obj_set_size(row, 300, 18);
-        lv_obj_set_pos(row, 3, 15 + i * 18);
+        lv_obj_set_size(row, 300, 21);
+        lv_obj_set_pos(row, 3, 15 + i * 21);
         lv_obj_set_style_bg_color(row, lv_color_hex(C_ROW_BG), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(row, 1, 0);
@@ -83,8 +83,9 @@ void sd_browser_page_create(lv_obj_t *parent)
         lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
 
         s_name[i] = sb_label(row, "", C_TEXT_IDLE);
+        lv_obj_set_style_text_font(s_name[i], &lv_font_montserrat_16, 0);
         lv_obj_set_width(s_name[i], 284);
-        lv_obj_set_height(s_name[i], 16);      /* single line — DOT clips */
+        lv_obj_set_height(s_name[i], 19);      /* single line — DOT clips */
         lv_label_set_long_mode(s_name[i], LV_LABEL_LONG_DOT);
         lv_obj_align(s_name[i], LV_ALIGN_LEFT_MID, 8, 0);
     }
@@ -118,7 +119,7 @@ void sd_browser_page_update(const sd_browser_view_t *view)
     }
 
     char abuf[28];
-    snprintf(abuf, sizeof(abuf), "AUX1 = LOAD FILE");
+    snprintf(abuf, sizeof(abuf), "AUX1 = OPEN");
     lv_label_set_text(s_action1, abuf);
 
     if (view->loading) {
@@ -127,11 +128,15 @@ void sd_browser_page_update(const sd_browser_view_t *view)
     } else if (view->failed) {
         lv_label_set_text(s_count, "LOAD FAILED");
         lv_obj_set_style_text_color(s_count, lv_color_hex(C_ERROR), 0);
+    } else if (view->path && view->path[0]) {
+        /* Inside a folder — show where we are */
+        lv_label_set_text_fmt(s_count, "/%s", view->path);
+        lv_obj_set_style_text_color(s_count, lv_color_hex(C_ACCENT), 0);
     } else if (view->count > 0) {
-        lv_label_set_text_fmt(s_count, "%u FILES  FROM SD", (unsigned)view->count);
+        lv_label_set_text_fmt(s_count, "%u ITEMS  FROM SD", (unsigned)view->count);
         lv_obj_set_style_text_color(s_count, lv_color_hex(C_TEXT_IDLE), 0);
     } else {
-        lv_label_set_text(s_count, "0 FILES  FROM SD");
+        lv_label_set_text(s_count, "0 ITEMS  FROM SD");
         lv_obj_set_style_text_color(s_count, lv_color_hex(C_TEXT_DIM), 0);
     }
 

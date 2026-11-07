@@ -106,12 +106,71 @@ void board_led_debug_dump(void)
                  (unsigned)s_dbg_px[i][2]);
 }
 
-/* TEMP (2026-09-16): the four new extra LEDs are held white so their
- * wiring / colour order can be verified on hardware.  Remove this and
- * give them their real function when defined. */
-static void led_set_extras_white(void) {
-    for (int i = LED_EXTRA_FIRST; i < LED_STRIP_NUM_LEDS; i++)
-        led_set_scaled(i, 255, 255, 255);
+/* ── AUX button guidance (extra LEDs 14-17) ──
+ * Physical order: [14] AUX1 [15] AUX2 [16] AUX3 [17].  There is no physical
+ * divider between the LEDs, so shared "aura" LEDs made an idle neighbour
+ * look active — each LED now has EXACTLY ONE owner:
+ *   14 = AUX1 · 15+16 = AUX2 (both flanks) · 17 = AUX3
+ * IDLE availability is DIM WHITE; real indications (play/stop/rec/attention)
+ * run at MAX brightness and ignore the global brightness scaling so they
+ * stand out.  ATTN/REC blink and a hold gesture dims/brightens (breathes)
+ * the colour so tap vs hold reads without a legend. */
+static uint8_t s_aux_hint[3]  = { LED_AUX_OFF, LED_AUX_OFF, LED_AUX_OFF };
+static uint8_t s_aux_hold_mask = 0;   /* bit0/1/2 = hold action available */
+
+void led_aux_hints(uint8_t h1, uint8_t h2, uint8_t h3, uint8_t hold_mask)
+{
+    s_aux_hint[0]  = h1;
+    s_aux_hint[1]  = h2;
+    s_aux_hint[2]  = h3;
+    s_aux_hold_mask = hold_mask;
+}
+
+static void aux_hint_rgb(uint8_t aux, int64_t t_us, uint8_t rgb[3])
+{
+    rgb[0] = rgb[1] = rgb[2] = 0;
+    switch (s_aux_hint[aux]) {
+    case LED_AUX_TAP:  rgb[0] = 40; rgb[1] = 40; rgb[2] = 40;    break; /* dim white      */
+    case LED_AUX_GO:   rgb[1] = 255; rgb[2] = 100;               break; /* green  MAX     */
+    case LED_AUX_STOP: rgb[0] = 255; rgb[1] = 40; rgb[2] = 40;   break; /* red    MAX     */
+    case LED_AUX_REC:                                            /* red 2.5 Hz MAX */
+        if ((t_us / 200000) & 1) { rgb[0] = 255; rgb[1] = 30; rgb[2] = 40; }
+        break;
+    case LED_AUX_ATTN:                                           /* amber ~1.5 Hz  */
+        if ((t_us / 330000) & 1) { rgb[0] = 255; rgb[1] = 180; }
+        break;
+    default:
+        return;
+    }
+    if (s_aux_hold_mask & (1u << aux)) {
+        /* Hold action available → breathe (2 s cycle, 35..100 %) */
+        float ph = (float)(t_us % 2000000) / 2000000.0f;
+        float sc = 0.35f + 0.65f * (0.5f - 0.5f * cosf(ph * 6.2831853f));
+        rgb[0] = (uint8_t)((float)rgb[0] * sc);
+        rgb[1] = (uint8_t)((float)rgb[1] * sc);
+        rgb[2] = (uint8_t)((float)rgb[2] * sc);
+    }
+}
+
+/* Called with the strip mutex held (inside led_refresh branches).  Writes
+ * the extras RAW — no global-brightness scaling — so idle dim white stays
+ * dim and indications hit full intensity regardless of the LED setting. */
+static void led_aux_render_locked(void)
+{
+    int64_t t_us = esp_timer_get_time();
+    uint8_t c[3][3];
+    for (int a = 0; a < 3; a++) aux_hint_rgb((uint8_t)a, t_us, c[a]);
+
+    /* Exclusive owner of each of the four LEDs (no merging) */
+    static const int8_t owner[4] = { 0, 1, 1, 2 };
+    for (int l = 0; l < 4; l++) {
+        const uint8_t *src = c[owner[l]];
+        led_strip_set_pixel(s_led_strip, (uint8_t)(LED_EXTRA_FIRST + l),
+                            src[0], src[1], src[2]);
+        s_dbg_px[LED_EXTRA_FIRST + l][0] = src[0];
+        s_dbg_px[LED_EXTRA_FIRST + l][1] = src[1];
+        s_dbg_px[LED_EXTRA_FIRST + l][2] = src[2];
+    }
 }
 
 /* ── Public API ─────────────────────────────────── */
@@ -231,6 +290,7 @@ void led_refresh(void)
         led_set_scaled((uint8_t)s_key_led_index[1], 0,  95, 210);  /* C# row +   */
         led_set_scaled((uint8_t)s_key_led_index[2], 0, 190, 160);  /* D  value - */
         led_set_scaled((uint8_t)s_key_led_index[3], 0, 190, 160);  /* D# value + */
+        led_aux_render_locked();   /* AUX hints survive the key-only mask */
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
         if (s_led_mutex) xSemaphoreGive(s_led_mutex);
@@ -250,15 +310,15 @@ void led_refresh(void)
     /* Settings mode: special LED states */
     if (s_current_mode == 5 /* SYNTH_MODE_SETTINGS */) {
         if (s_led_mutex && xSemaphoreTake(s_led_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
-        if (s_settings_cursor == 1 && !s_calibration_active) {
+        if (s_settings_cursor == 0 && !s_calibration_active) {
             for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
                 led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
             led_strip_set_pixel(s_led_strip, s_key_led_index[1], 0, 255, 204);
-        } else if (s_settings_cursor == 2 && !s_calibration_active) {
+        } else if (s_settings_cursor == 1 && !s_calibration_active) {
             uint8_t b = s_setting_brightness * 255 / 100;
             for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
                 led_strip_set_pixel(s_led_strip, i, b, b, b);
-        } else if (s_settings_cursor == 3 && !s_calibration_active) {
+        } else if (s_settings_cursor == 2 && !s_calibration_active) {
             for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
                 led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
             led_strip_set_pixel(s_led_strip, LED_BTN_C_HIGH, 255, 255, 0);
@@ -266,7 +326,7 @@ void led_refresh(void)
             for (int i = 0; i < LED_STRIP_NUM_LEDS; i++)
                 led_strip_set_pixel(s_led_strip, i, 0, 0, 0);
         }
-        led_set_extras_white();   /* TEMP test */
+        led_aux_render_locked();
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
         if (s_led_mutex) xSemaphoreGive(s_led_mutex);
@@ -323,7 +383,7 @@ void led_refresh(void)
             /* led_set_scaled keeps the debug dump honest (lx) */
             led_set_scaled((uint8_t)i, 0, 0, 0);
         }
-        led_set_extras_white();   /* TEMP test */
+        led_aux_render_locked();
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
         if (s_led_mutex) xSemaphoreGive(s_led_mutex);
@@ -353,7 +413,7 @@ void led_refresh(void)
         else if (grey & cbit) led_set_scaled(LED_BTN_C_HIGH, 72, 78, 92);
         else                  led_set_scaled(LED_BTN_C_HIGH, 0, 0, 0);
         led_set_scaled(LED_BTN_FN, 30, 5, 0);
-        led_set_extras_white();   /* TEMP test */
+        led_aux_render_locked();
         led_strip_refresh(s_led_strip);
         ets_delay_us(300);
         if (s_led_mutex) xSemaphoreGive(s_led_mutex);
@@ -387,7 +447,7 @@ void led_refresh(void)
         led_set_scaled(LED_BTN_C_HIGH, cur_r, cur_g, cur_b);
     }
 
-    led_set_extras_white();   /* TEMP test */
+    led_aux_render_locked();
     led_strip_refresh(s_led_strip);
     ets_delay_us(300);
     if (s_led_mutex) xSemaphoreGive(s_led_mutex);

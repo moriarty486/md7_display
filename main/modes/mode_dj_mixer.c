@@ -315,7 +315,7 @@ static void reload_loaded(void)
 static void load_selected(bool autoplay)
 {
     if (s_file_count == 0) {
-        sound_comm_sd_request_list();
+        sound_comm_sd_request_list(NULL);
         return;
     }
     if (s_loading) return;          /* one load in flight at a time */
@@ -343,7 +343,7 @@ static void play_pause(void)
     if (s_loading) return;
     if (!s_loaded) {
         if (s_file_count > 0) load_selected(true);
-        else sound_comm_sd_request_list();
+        else sound_comm_sd_request_list(NULL);
         return;
     }
     if (s_at_end) {
@@ -356,7 +356,7 @@ static void play_pause(void)
 static void cursor_step(int dir)
 {
     if (s_file_count == 0) {
-        sound_comm_sd_request_list();
+        sound_comm_sd_request_list(NULL);
         return;
     }
     int cursor = (int)s_cursor + dir;
@@ -369,7 +369,7 @@ static void cursor_step(int dir)
 static void step_file(int dir)
 {
     if (s_file_count == 0) {
-        sound_comm_sd_request_list();
+        sound_comm_sd_request_list(NULL);
         return;
     }
     if (s_loading) return;
@@ -455,7 +455,7 @@ static void browser_close(void)
 static void browser_load_and_play(void)
 {
     if (s_file_count == 0) {
-        sound_comm_sd_request_list();
+        sound_comm_sd_request_list(NULL);
         return;
     }
     load_selected(true);
@@ -525,7 +525,7 @@ void dj_mode_enter(void)
     sound_comm_dj_mix(DJ_MIX_MASTER, 100);
     sound_comm_dj_mix(DJ_MIX_EQ_TILT, 50);
 
-    sound_comm_sd_request_list();
+    sound_comm_sd_request_list(NULL);
     refresh_ui();
 
     s_nav_was_active = mode_nav_is_active();
@@ -620,6 +620,9 @@ void dj_mode_handle_aux3(void)
     play_pause();
     if (!mode_nav_is_active()) refresh_ui();
 }
+
+bool dj_led_browser_active(void) { return s_active && s_browser_active; }
+bool dj_led_playing(void)        { return s_active && s_playing; }
 
 void dj_mode_handle_key(uint8_t note, bool on)
 {

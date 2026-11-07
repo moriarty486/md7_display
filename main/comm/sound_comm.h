@@ -240,9 +240,10 @@ typedef struct {
  * The response arrives asynchronously via CMD_SD_LIST_RESP frames.
  * Call sound_comm_poll_sd_response() to collect entries.
  *
+ * @param path  Relative directory ("dir/sub"), NULL/"" = card root
  * @return ESP_OK if the request was sent
  */
-esp_err_t sound_comm_sd_request_list(void);
+esp_err_t sound_comm_sd_request_list(const char *path);
 
 /** Drop incomplete or pending SD responses before a mode takes queue ownership. */
 void sound_comm_sd_discard_responses(void);

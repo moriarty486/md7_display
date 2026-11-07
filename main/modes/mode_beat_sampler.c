@@ -21,6 +21,7 @@
 #include "comm/motor_comm.h"
 #include "core/cmd_protocol.h"
 #include "core/synthesizer_app.h"
+#include "hw/board_led.h"
 #include "input/piano_keyboard.h"
 #include "modes/mode_sfx.h"
 #include "ui/ui_beat_sampler.h"
@@ -56,12 +57,16 @@ static int8_t   s_sampler_octave = 0;
 /* ── SD file picker state (opened from the FX loader) ── */
 static bool           s_file_explorer_active = false;   /* picker page shown */
 static sd_file_info_t s_file_entries[SD_RESP_QUEUE_MAX];
-static int            s_file_count  = 0;                /* WAV files found    */
+static int            s_file_count  = 0;                /* dirs + WAVs found  */
 static int            s_file_cursor = 0;
 static uint8_t        s_browser_slot = 0;               /* slot it loads into */
 static bool           s_browser_loading = false;
 static bool           s_browser_failed  = false;
 static volatile bool  s_browser_busy    = false;        /* enter in progress  */
+static char           s_browser_path[96];               /* relative dir; "" = root */
+static char           s_browser_load_rel[96 + SD_FILENAME_MAX]; /* path+name of the pending load */
+static uint8_t        s_browser_notch_m0 = 0xFF;        /* last M0 notch (echo dedupe) */
+static uint8_t        s_browser_notch_m1 = 0xFF;        /* last M1 notch (echo dedupe) */
 
 /* ── Kit / slot state ──
  * SLOTS are file records (name + trim, stored on Board C's SD card);
@@ -79,7 +84,7 @@ static volatile bool  s_browser_busy    = false;        /* enter in progress  */
 #define BS_NVS_KEY_V4     "kit13d"    /* v4: slot map + 102 slot names (migration only) */
 #define BS_NVS_KEY        "kit13e"    /* v5: slot map ONLY — names sync from load_info.json */
 static uint16_t s_key_slot[BS_KEY_COUNT];
-static char     s_slot_name[BS_SLOT_COUNT][21]; /* RAM cache; Board C syncs it */
+static char     s_slot_name[BS_SLOT_COUNT][64]; /* RAM cache; Board C syncs it */
 static uint8_t  s_slot_bank[BS_SLOT_COUNT];     /* Board C bank per slot, 0xFF = none */
 static bool     s_slot_bank_ok[BS_SLOT_COUNT];  /* bank load confirmed by Board C   */
 static uint8_t  s_slot_bank_fails[BS_SLOT_COUNT]; /* failed load attempts per slot  */
@@ -880,7 +885,11 @@ static void bs_mic_enter(void)
     motor_comm_set_mode(1, MOTOR_MODE_DETENT);
     motor_comm_set_detents(1, 101);
     uint8_t mic_vol = synthesizer_app_get_mic_vol();
-    motor_comm_set_angle(1, (uint16_t)((uint32_t)mic_vol * 356));
+    /* Snap to the exact detent centre (101 cells → 36000/101 cd each).
+     * SET_ANGLE spring-holds the disc — beat_sampler_poll() releases it
+     * back to DETENT mode after s_mic_vol_settle_until, otherwise the
+     * knob springs back and the gain cannot be turned. */
+    motor_comm_set_angle(1, (uint16_t)((uint32_t)mic_vol * 36000u / 101));
     s_mic_vol_last = mic_vol;
     s_mic_vol_settle_until = esp_timer_get_time() / 1000 + 800;
     mic_page_set_volume(mic_vol);
@@ -918,10 +927,20 @@ static void bs_browser_refresh(void)
     int crow = s_file_cursor - start;
     if (crow < 0) crow = 0;
     if (crow >= BS_BROWSER_ROWS) crow = BS_BROWSER_ROWS - 1;
+
+    /* Row text: folders get a trailing '/' so they read as folders
+     * (".." stays as-is). */
+    static char s_row_txt[BS_BROWSER_ROWS][SD_FILENAME_MAX + 2];
     for (int i = 0; i < BS_BROWSER_ROWS; i++) {
         int idx = start + i;
-        view.rows[i] = (idx >= 0 && idx < s_file_count)
-                           ? s_file_entries[idx].name : "";
+        if (idx >= 0 && idx < s_file_count) {
+            const sd_file_info_t *e = &s_file_entries[idx];
+            bool dir = (e->flags & 0x04) != 0;
+            snprintf(s_row_txt[i], sizeof(s_row_txt[i]),
+                     (dir && e->name[0] && e->name[0] != '.') ? "%s/" : "%s",
+                     e->name);
+            view.rows[i] = s_row_txt[i];
+        }
     }
 
     view.cursor_row = (uint8_t)crow;
@@ -929,7 +948,35 @@ static void bs_browser_refresh(void)
     view.loading    = s_browser_loading;
     view.failed     = s_browser_failed;
     view.slot       = (uint16_t)(SFX_NUM_FX + s_browser_slot);
+    view.path       = s_browser_path;
     sd_browser_page_update(&view);
+}
+
+/* Directory navigation: enter the highlighted folder, ".." pops one
+ * level (AUX2 does the same while inside a folder). */
+static void bs_browser_enter_dir(const char *name)
+{
+    if (strcmp(name, "..") == 0) {
+        if (!s_browser_path[0]) return;
+        size_t L = strlen(s_browser_path);
+        if (L && s_browser_path[L - 1] == '/') L--;
+        while (L && s_browser_path[L - 1] != '/') L--;
+        s_browser_path[L] = '\0';
+    } else {
+        size_t L = strlen(s_browser_path);
+        size_t n = strlen(name);
+        if (L + n + 2 >= sizeof(s_browser_path)) return;
+        memcpy(&s_browser_path[L], name, n);
+        s_browser_path[L + n] = '/';
+        s_browser_path[L + n + 1] = '\0';
+    }
+    s_file_count  = 0;
+    s_file_cursor = 0;
+    s_browser_failed = false;
+    sound_comm_sd_discard_responses();
+    sound_comm_sd_request_list(s_browser_path);
+    bs_browser_refresh();
+    ESP_LOGI(TAG, "Picker: dir -> /%s", s_browser_path);
 }
 
 static void bs_browser_enter(uint16_t slot)
@@ -945,9 +992,12 @@ static void bs_browser_enter(uint16_t slot)
     s_browser_failed       = false;
     s_file_count           = 0;
     s_file_cursor          = 0;
+    s_browser_path[0]      = '\0';    /* always open at the card root */
+    s_browser_notch_m0     = 0xFF;    /* resync from the next real frame */
+    s_browser_notch_m1     = 0xFF;
 
     sound_comm_sd_discard_responses();
-    sound_comm_sd_request_list();
+    sound_comm_sd_request_list(s_browser_path);
 
     /* M0 becomes the file scroll knob (detents matched to the list) */
     motor_comm_set_mode(0, MOTOR_MODE_DETENT);
@@ -968,20 +1018,107 @@ static void bs_browser_return(void)
     bs_loader_enter();                 /* re-enter the passive loader view */
 }
 
+/* ── DEBUG: remote picker testing ── */
+void beat_sampler_debug_cursor(int row)
+{
+    if (!s_file_explorer_active) return;
+    if (row < 0) row = 0;
+    if (row >= s_file_count) row = s_file_count - 1;
+    if (row < 0) row = 0;
+    s_file_cursor = row;
+    bs_browser_refresh();
+}
+
+void beat_sampler_debug_browser(void)
+{
+    ESP_LOGI(TAG, "browser: active=%d path='/%s' count=%d cursor=%d",
+             (int)s_file_explorer_active, s_browser_path,
+             s_file_count, s_file_cursor);
+    for (int i = 0; i < s_file_count && i < 12; i++) {
+        ESP_LOGI(TAG, "  [%d] %s%s", i, s_file_entries[i].name,
+                 (s_file_entries[i].flags & 0x04) ? "/" : "");
+    }
+}
+
+/* AUX button guidance for the extra LEDs 14-17: which buttons act on the
+ * current page and in what state colour (see board_led.h). */
+void beat_sampler_led_aux_hints(uint8_t h[3], uint8_t *hold_mask)
+{
+    h[0] = LED_AUX_OFF;
+    h[1] = LED_AUX_OFF;
+    h[2] = LED_AUX_OFF;
+    if (hold_mask) *hold_mask = 0;
+
+    /* Trim editor: save · back · zoom */
+    if (s_trim_active) {
+        h[0] = LED_AUX_TAP;
+        h[1] = LED_AUX_TAP;
+        h[2] = LED_AUX_TAP;
+        return;
+    }
+
+    /* SD picker: open/load · up/back */
+    if (s_file_explorer_active) {
+        h[0] = (s_browser_loading || s_browser_failed) ? LED_AUX_ATTN
+                                                       : LED_AUX_TAP;
+        h[1] = LED_AUX_TAP;
+        return;
+    }
+
+    switch (s_bs_ui) {
+    case BS_UI_MIC:
+        if (s_mic_state == MIC_ST_REC) {
+            h[0] = LED_AUX_REC;                  /* recording             */
+        } else if (s_mic_state == MIC_ST_NO_MIC ||
+                   s_mic_state == MIC_ST_ERROR) {
+            h[0] = LED_AUX_ATTN;                 /* plug mic / retry      */
+        } else if (s_mic_state == MIC_ST_SAVING) {
+            h[0] = LED_AUX_ATTN;                 /* saving, please wait   */
+        } else {
+            h[0] = LED_AUX_GO;                   /* start recording       */
+        }
+        h[1] = LED_AUX_TAP;                      /* cancel / back         */
+        break;
+    case BS_UI_LOADER:
+        h[0] = LED_AUX_TAP;                      /* tap picker, hold trim */
+        h[1] = LED_AUX_TAP;                      /* close                 */
+        h[2] = LED_AUX_TAP;                      /* REC USB mic           */
+        if (hold_mask) *hold_mask |= 0x01;
+        break;
+    case BS_UI_PICKER:
+        h[0] = LED_AUX_TAP;                      /* assign to key         */
+        h[1] = LED_AUX_TAP;                      /* close                 */
+        h[2] = LED_AUX_ATTN;                     /* clear key             */
+        break;
+    default:                                     /* KIT page              */
+        h[0] = LED_AUX_TAP;                      /* open FX loader        */
+        h[1] = LED_AUX_TAP;                      /* assign picker         */
+        break;
+    }
+}
+
 static void bs_browser_load_selected(void)
 {
     if (s_browser_loading) return;
     if (s_file_count <= 0) {
         sound_comm_sd_discard_responses();
-        sound_comm_sd_request_list();
+        sound_comm_sd_request_list(s_browser_path);
+        return;
+    }
+    const sd_file_info_t *e = &s_file_entries[s_file_cursor];
+    if (e->flags & 0x04) {              /* folder (or "..")  — navigate */
+        bs_browser_enter_dir(e->name);
         return;
     }
     s_browser_loading = true;
     s_browser_failed  = false;
     uint16_t slot = (uint16_t)(SFX_NUM_FX + s_browser_slot);
+    /* Slot file record = path relative to the card root */
+    snprintf(s_browser_load_rel, sizeof(s_browser_load_rel), "%s%s",
+             s_browser_path, e->name);
     ESP_LOGI(TAG, "Picker: set slot %u <- %s (file record, no bank)",
-             (unsigned)slot, s_file_entries[s_file_cursor].name);
-    sound_comm_slot_set(slot, s_file_entries[s_file_cursor].name);
+             (unsigned)slot, s_browser_load_rel);
+    sound_comm_slot_set(slot, s_browser_load_rel);
     bs_browser_refresh();
 }
 
@@ -1124,8 +1261,11 @@ void beat_sampler_handle_aux2(void)
     /* SD picker → back to the loader; kit page → open the ASSIGN picker
      * (AUX2 = Assign Patch to Keys).
      * (Loader/picker close via the global AUX2 chain in the app.) */
+    /* SD picker: inside a folder AUX2 goes up one level; at the root it
+     * closes the picker back to the loader. */
     if (s_file_explorer_active) {
-        bs_browser_return();
+        if (s_browser_path[0]) bs_browser_enter_dir("..");
+        else                   bs_browser_return();
     } else {
         bs_picker_enter();
     }
@@ -1408,6 +1548,18 @@ void beat_sampler_poll(void)
     if (s_bs_ui == BS_UI_MIC) {
         int64_t now_us = esp_timer_get_time();
 
+        /* Release M1 from the SET_ANGLE spring-hold once the entry snap
+         * has settled — otherwise the disc springs back and the input
+         * gain cannot be adjusted (same release as the nav volume snap). */
+        if (s_mic_vol_settle_until > 0 &&
+            now_us / 1000 >= s_mic_vol_settle_until) {
+            s_mic_vol_settle_until = 0;
+            motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+            motor_comm_set_detents(1, 101);
+            ESP_LOGI(TAG, "MIC M1 -> detents (in-vol %u%%)",
+                     (unsigned)s_mic_vol_last);
+        }
+
         /* Slot-set ack from a saved take → open the sample editor */
         if (s_mic_wait_ack) {
             uint16_t ack = 0;
@@ -1504,9 +1656,12 @@ void beat_sampler_poll(void)
         s_browser_loading = false;
         uint16_t want = (uint16_t)(SFX_NUM_FX + s_browser_slot);
         if (ss_ok && ss_slot == want) {
-            const char *name = s_file_entries[s_file_cursor].name;
-            strncpy(s_slot_name[s_browser_slot], name, 20);
-            s_slot_name[s_browser_slot][20] = '\0';
+            const char *name = s_browser_load_rel[0]
+                                   ? s_browser_load_rel
+                                   : s_file_entries[s_file_cursor].name;
+            strncpy(s_slot_name[s_browser_slot], name,
+                    sizeof(s_slot_name[0]) - 1);
+            s_slot_name[s_browser_slot][sizeof(s_slot_name[0]) - 1] = '\0';
             /* The name now lives on C's SD only (load_info.json) — no NVS save. */
             ESP_LOGI(TAG, "Slot %u <- %s (file record saved)",
                      (unsigned)want, name);
@@ -1539,30 +1694,47 @@ void beat_sampler_poll(void)
                                             NULL, NULL, NULL, NULL, NULL);
     if (!had) return;
 
-    /* ── File listing arrived — keep WAVs only, alphabetical ── */
+    /* ── File listing arrived — keep folders + WAVs, folders first ── */
     if (count > 0) {
-        int wavs = 0;
+        int kept = 0;
         for (int i = 0; i < count && i < SD_RESP_QUEUE_MAX; i++) {
-            if (s_file_entries[i].flags & 0x01) {
-                if (wavs != i) s_file_entries[wavs] = s_file_entries[i];
-                wavs++;
-            }
+            uint8_t f = s_file_entries[i].flags;
+            if (!(f & (0x01 | 0x04))) continue;      /* WAV or folder */
+            if (!s_file_entries[i].name[0]) continue;
+            if (kept != i) s_file_entries[kept] = s_file_entries[i];
+            kept++;
         }
-        for (int a = 0; a < wavs; a++) {
-            for (int b = a + 1; b < wavs; b++) {
-                if (strcasecmp(s_file_entries[a].name,
-                               s_file_entries[b].name) > 0) {
+        /* Folders before files, then alphabetical */
+        for (int a = 0; a < kept; a++) {
+            for (int b = a + 1; b < kept; b++) {
+                bool da = (s_file_entries[a].flags & 0x04) != 0;
+                bool db = (s_file_entries[b].flags & 0x04) != 0;
+                int cmp = (da != db) ? (da ? -1 : 1)
+                        : strcasecmp(s_file_entries[a].name,
+                                     s_file_entries[b].name);
+                if (cmp > 0) {
                     sd_file_info_t tmp = s_file_entries[a];
                     s_file_entries[a] = s_file_entries[b];
                     s_file_entries[b] = tmp;
                 }
             }
         }
-        s_file_count  = wavs;
+        /* Inside a folder: prepend the ".." row to go back up */
+        if (s_browser_path[0] && kept < SD_RESP_QUEUE_MAX) {
+            memmove(&s_file_entries[1], &s_file_entries[0],
+                    (size_t)kept * sizeof(sd_file_info_t));
+            s_file_entries[0].name[0] = '.';
+            s_file_entries[0].name[1] = '.';
+            s_file_entries[0].name[2] = '\0';
+            s_file_entries[0].flags = 0x04;
+            s_file_entries[0].name_len = 2;
+            kept++;
+        }
+        s_file_count  = kept;
         s_file_cursor = 0;
-        motor_comm_set_detents(0, wavs > 0 ? (uint16_t)wavs : 1);
+        motor_comm_set_detents(0, kept > 0 ? (uint16_t)kept : 1);
         bs_browser_refresh();
-        ESP_LOGI(TAG, "Browser: %d WAV file(s)", wavs);
+        ESP_LOGI(TAG, "Browser: %d item(s) in /%s", kept, s_browser_path);
     }
 }
 
@@ -1586,19 +1758,28 @@ void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         return;
     }
 
-    /* ── SD browser: M0 scrolls the file list ── */
+    /* ── SD browser: M0 scrolls the list, M1 = octave ──
+     * Board B re-reports its physical position; a REPEATED notch value
+     * must not re-apply (that snapped the cursor back to the disc's
+     * position and undid M0 scrolling).  Only changed notches act. */
     if (s_file_explorer_active) {
-        if (s_file_count > 0) {
+        bool m0_new = (m0_notch != s_browser_notch_m0);
+        bool m1_new = (m1_notch != s_browser_notch_m1);
+        s_browser_notch_m0 = m0_notch;
+        s_browser_notch_m1 = m1_notch;
+        if (m0_new && s_file_count > 0) {
             int cursor = m0_notch % s_file_count;
             if (cursor != s_file_cursor) {
                 s_file_cursor = cursor;
                 bs_browser_refresh();
             }
         }
-        int8_t octave = (int8_t)(m1_notch % 5) - 2;
-        if (octave != s_sampler_octave) {
-            s_sampler_octave = octave;
-            sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&octave, 1);
+        if (m1_new) {
+            int8_t octave = (int8_t)(m1_notch % 5) - 2;
+            if (octave != s_sampler_octave) {
+                s_sampler_octave = octave;
+                sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&octave, 1);
+            }
         }
         return;
     }

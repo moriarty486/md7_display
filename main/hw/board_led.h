@@ -63,6 +63,24 @@ void led_strip_test_pattern_off(void);
  *  the instrument instead of only on the screen. Cleared on mode exit. */
 void led_midi_hint(bool on);
 
+/* ── AUX button guidance (extra LEDs 14-17) ──
+ * Physical order: [14] AUX1 [15] AUX2 [16] AUX3 [17] — a button's hint
+ * lights the LEDs flanking it (a shared LED merges both neighbours).
+ * Calculated per page (aux_hints_poll in synthesizer_app.c) and rendered
+ * inside led_refresh() at hint brightness. */
+typedef enum {
+    LED_AUX_OFF = 0,   /* no action on this page                  */
+    LED_AUX_TAP,       /* dim white — tap action available (idle) */
+    LED_AUX_GO,        /* green MAX — starts the transport        */
+    LED_AUX_STOP,      /* red MAX — stops the transport / playing */
+    LED_AUX_REC,       /* red MAX blink — recording               */
+    LED_AUX_ATTN,      /* amber MAX blink — attention (error/...) */
+} led_aux_hint_t;
+
+/** Set the three AUX hint states; hold_mask bit0/1/2 = that button also
+ *  has a hold action (its colour breathes slowly). */
+void led_aux_hints(uint8_t h1, uint8_t h2, uint8_t h3, uint8_t hold_mask);
+
 /** Log the last colours pushed to each LED (bench check; the strip itself
  *  cannot be read back). */
 void board_led_debug_dump(void);

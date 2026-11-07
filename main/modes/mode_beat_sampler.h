@@ -26,8 +26,19 @@ void beat_sampler_debug_trim_enter(void);
  *  +percent, 1 = end moves -percent). */
 void beat_sampler_debug_trim_nudge(int which, float percent);
 
+/* ── DEBUG: remote SD-picker testing (console commands sbN / bs?) ── */
+/** Move the picker cursor to `row` (clamped) and refresh the page. */
+void beat_sampler_debug_cursor(int row);
+/** Log the picker state: path, count, cursor and the first rows. */
+void beat_sampler_debug_browser(void);
+
 /** Motor notch handler (called from mode callback). */
 void beat_sampler_update_notches(uint8_t m0_notch, uint8_t m1_notch);
+
+/** AUX button hint states for the extra LEDs 14-17 (P0 guidance layer).
+ *  h[0..2] = AUX1..3 (led_aux_hint_t values); hold_mask bit0/1/2 = the
+ *  button also has a hold gesture on this page. */
+void beat_sampler_led_aux_hints(uint8_t h[3], uint8_t *hold_mask);
 
 /** AUX1 button handler (SD picker = load the selected file into the
  *  target slot; loader = open the SD picker; picker = assign the

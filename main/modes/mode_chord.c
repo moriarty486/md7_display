@@ -630,8 +630,12 @@ void chord_handle_aux3(void)
     s_ui_dirty = true;
 }
 
-/* ── C_HIGH: octave-range window ──────────────── */
+bool chord_auto_strum_active(void)
+{
+    return s_active && s_auto_on;
+}
 
+/* ── C_HIGH: octave-range window ──────────────── */
 /* Back to the 12-detent quality wheel, parked on the current quality. */
 static void chord_range_restore_m0(void)
 {

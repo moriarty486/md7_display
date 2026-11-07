@@ -24,20 +24,16 @@ int    s_settings_cursor = 0;
 static bool s_settings_editing = false;
 bool   s_calibration_active = false;
 
-/* Row labels.  The full name is "disc notch zero-point calibration", but a
- * 298 px label would dominate a list whose other rows are 97-131 px, so the
- * row keeps the three words that identify it and the caption underneath
- * ("rotate discs, Fn saves zero") carries the rest. */
+/* Row labels.  Mic Gain is NOT here — the USB MIC page (Beat & Sampler →
+ * loader → AUX3) owns the input-gain knob (same persisted value). */
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "Mic Gain", "USB-Audio", "LED Bright", "Disc Notch Zero", "Diagnostics"
+    "USB-Audio", "LED Bright", "Disc Notch Zero", "Diagnostics"
 };
 
-/* Row order — the indices are also used by board_led.c (cursor 1 lights the
- * C# key, cursor 2 shows the brightness, cursor 3 marks calibration), so keep
- * Mic Gain first and the rest in place. */
+/* Row order — the indices are also used by board_led.c (cursor 0 lights the
+ * C# key, cursor 1 shows the brightness, cursor 2 marks calibration). */
 enum {
-    SET_ROW_MIC = 0,
-    SET_ROW_USB_AUDIO,
+    SET_ROW_USB_AUDIO = 0,
     SET_ROW_LED,
     SET_ROW_CALIBRATION,
     SET_ROW_DIAGNOSTICS
@@ -149,13 +145,12 @@ static int64_t s_entry_guard_us   = 0;   /* both discs: mode entry park */
 
 static bool settings_row_is_knob(int row)
 {
-    return row == SET_ROW_MIC || row == SET_ROW_LED;
+    return row == SET_ROW_LED;
 }
 
 static uint8_t settings_row_value(int row)
 {
     switch (row) {
-    case SET_ROW_MIC: return s_synth_state.mic_vol;
     case SET_ROW_LED: return s_setting_brightness;
     default:          return 0;
     }
@@ -223,7 +218,7 @@ void settings_handle_aux1(void)
     case SET_ROW_USB_AUDIO:   settings_toggle_usb_audio();   break;
     case SET_ROW_CALIBRATION: settings_enter_calibration();  break;
     case SET_ROW_DIAGNOSTICS: diag_mode_enter();             break;
-    default: break;   /* Mic Gain / LED Bright are adjusted with M1 */
+    default: break;   /* LED Bright is adjusted with M1 */
     }
 }
 
@@ -274,11 +269,6 @@ void settings_refresh_ui(void)
         char val_buf[16];
         const char *val_str = "";
         switch (i) {
-        case SET_ROW_MIC:
-            snprintf(val_buf, sizeof(val_buf), "%u%%",
-                     (unsigned)s_synth_state.mic_vol);
-            val_str = val_buf;
-            break;
         case SET_ROW_USB_AUDIO:
             val_str = s_synth_state.usb_audio_enabled ? "ON" : "OFF";
             break;
@@ -370,9 +360,6 @@ void settings_update_notches(uint8_t m0_notch, uint8_t m1_notch)
         uint8_t new_val = m1_notch;
         if (new_val > 100) new_val = 100;
         switch (s_settings_cursor) {
-        case SET_ROW_MIC:
-            synthesizer_app_set_mic_vol(new_val);
-            break;
         case SET_ROW_LED:
             s_setting_brightness = new_val;
             led_strip_set_brightness(new_val);

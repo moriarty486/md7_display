@@ -834,6 +834,20 @@ static void screen_capture_cmd_task(void *arg)
                 }
                 ESP_LOGI(TAG, "SLOT list done");
             }
+            else if (strcmp(line, "sdt") == 0) {
+                ESP_LOGI(TAG, "SIM: SD make test files");
+                sound_comm_send(CMD_SD_MAKE_TEST, NULL, 0);
+            }
+            else if (strcmp(line, "bs?") == 0) {
+                ESP_LOGI(TAG, "SIM: browser dump");
+                beat_sampler_debug_browser();
+            }
+            else if (line[0] == 's' && line[1] == 'b' &&
+                     line[2] >= '0' && line[2] <= '9' && line[3] == '\0') {
+                int r = line[2] - '0';
+                ESP_LOGI(TAG, "SIM: picker cursor %d", r);
+                beat_sampler_debug_cursor(r);
+            }
             else if (strcmp(line, "st?") == 0) { seq_debug_dump_tracks(); }
             else if (strcmp(line, "lx") == 0) {
                 uint16_t lit = 0, grey = 0;
@@ -1667,6 +1681,113 @@ void synthesizer_app_simulate_key(uint8_t note, uint8_t velocity, bool on)
 
 /* ── Fn key poll: called from octave poll task ──────── */
 
+/* ── AUX button guidance (extra LEDs 14-17) ────────
+ * [14] AUX1 [15] AUX2 [16] AUX3 [17].  One place decides, per page and
+ * overlay, which AUX buttons have an action and what it is doing:
+ *   teal = tap available · breathing = hold available
+ *   green = starts transport · red = stops/playing
+ *   red blink = recording · amber blink = attention (error/loading)
+ * board_led.c renders these on the four extra LEDs. */
+static void aux_hints_poll(void)
+{
+    uint8_t h1 = LED_AUX_OFF, h2 = LED_AUX_OFF, h3 = LED_AUX_OFF;
+    uint8_t hold = 0;
+
+    /* Fn nav overlay + factory diagnostics own the buttons entirely */
+    if (mode_nav_is_active() || diag_mode_is_active()) {
+        led_aux_hints(h1, h2, h3, hold);
+        return;
+    }
+
+    if (sfx_mode_is_active()) {
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY && sfx_tune_is_active()) {
+            h1 = LED_AUX_TAP;                    /* save            */
+            h2 = LED_AUX_TAP;                    /* back            */
+            h3 = LED_AUX_TAP;                    /* SEMI/FINE       */
+        } else if (s_current_mode == SYNTH_MODE_BEAT_SAMPLER) {
+            uint8_t hb[3];
+            beat_sampler_led_aux_hints(hb, &hold);
+            h1 = hb[0];
+            h2 = hb[1];
+            h3 = hb[2];
+        } else {
+            h2 = LED_AUX_TAP;                    /* exit browser    */
+            if (s_current_mode == SYNTH_MODE_FREE_PLAY &&
+                sfx_get_current_fx() >= SFX_NUM_FX) {
+                h3 = LED_AUX_TAP;                /* pitch tune      */
+            }
+        }
+        led_aux_hints(h1, h2, h3, hold);
+        return;
+    }
+
+    switch (s_current_mode) {
+    case SYNTH_MODE_FREE_PLAY:
+        h1 = LED_AUX_TAP;                        /* disc mode cycle */
+        h2 = LED_AUX_TAP;                        /* SFX browser     */
+        h3 = LED_AUX_TAP;                        /* M1 role menu    */
+        break;
+    case SYNTH_MODE_CHORD:
+        h1 = LED_AUX_TAP;                        /* tap BPM         */
+        hold |= 0x01;                            /* hold = arp mode */
+        h2 = LED_AUX_TAP;                        /* SFX browser     */
+        h3 = chord_auto_strum_active() ? LED_AUX_STOP   /* turn OFF  */
+                                       : LED_AUX_GO;    /* turn ON   */
+        break;
+    case SYNTH_MODE_LOOPER:
+        h1 = LED_AUX_TAP;                        /* sound picker    */
+        h2 = LED_AUX_TAP;                        /* tap = preset    */
+        hold |= 0x02;                            /* hold = BPM edit */
+        h3 = looper_is_playing() ? LED_AUX_STOP : LED_AUX_GO;
+        break;
+    case SYNTH_MODE_BEAT_SAMPLER: {
+        uint8_t hb[3];
+        beat_sampler_led_aux_hints(hb, &hold);
+        h1 = hb[0];
+        h2 = hb[1];
+        h3 = hb[2];
+        break;
+    }
+    case SYNTH_MODE_SEQUENCER:
+        h1 = LED_AUX_TAP;                        /* tap = M0 role   */
+        hold |= 0x01;                            /* hold = length   */
+        h2 = (seq_get_transport() == SEQ_TRANSPORT_PLAY) ? LED_AUX_STOP
+                                                         : LED_AUX_GO;
+        hold |= 0x02;                            /* hold = BPM      */
+        if (seq_get_transport() == SEQ_TRANSPORT_REC) h3 = LED_AUX_REC;
+        else if (seq_rec_is_armed())                  h3 = LED_AUX_ATTN;
+        else                                          h3 = LED_AUX_TAP;
+        hold |= 0x04;                            /* hold = clear    */
+        break;
+    case SYNTH_MODE_DJ_MIXER:
+        if (dj_led_browser_active()) {
+            h1 = LED_AUX_TAP;                    /* next file       */
+            h2 = LED_AUX_TAP;                    /* close           */
+            h3 = LED_AUX_TAP;                    /* load & play     */
+        } else {
+            h1 = LED_AUX_TAP;                    /* next WAV        */
+            h2 = LED_AUX_TAP;                    /* browser         */
+            h3 = dj_led_playing() ? LED_AUX_STOP : LED_AUX_GO;
+        }
+        break;
+    case SYNTH_MODE_MIDI:
+        h1 = LED_AUX_TAP;                        /* row down        */
+        h2 = LED_AUX_TAP;                        /* row up          */
+        h3 = LED_AUX_TAP;                        /* value +1        */
+        break;
+    case SYNTH_MODE_SETTINGS:
+        /* Only rows with an AUX action light the button (USB-Audio 0,
+         * Disc Notch Zero 2, Diagnostics 3 — LED Bright is M1-only)   */
+        h1 = (s_settings_cursor == 0 || s_settings_cursor >= 2)
+                 ? LED_AUX_TAP : LED_AUX_OFF;
+        break;
+    default:
+        break;
+    }
+
+    led_aux_hints(h1, h2, h3, hold);
+}
+
 /* ── Read button GPIOs and update global state ── */
 static void btn_gpio_poll(void) {
     static bool s_initialised = false;
@@ -1749,6 +1870,7 @@ static void btn_gpio_poll(void) {
 static void fn_key_poll(void) {
     /* ── Read GPIOs first so edge detection sees freshest state ── */
     btn_gpio_poll();
+    aux_hints_poll();      /* AUX guidance LEDs 14-17 follow the page */
 
     int sim_fn = s_sim_fn_req;
     if (sim_fn) {
@@ -2327,7 +2449,6 @@ static void synth_octave_poll_task(void *pvParameters)
     for (int i = 0; i < NUM_KEYS; i++) s_key_octave[i] = -99;
     led_refresh();
 
-    bool led_dirty = false;
     bool motor_was_alive = false;
     bool initial_motor_replay_done = false;
 
@@ -2362,11 +2483,11 @@ static void synth_octave_poll_task(void *pvParameters)
         /* ── Octave tracking (only if mode uses it, skip during SFX/nav) ── */
         if (tbl->track_octave && !sfx_mode_is_active() && !mode_nav_is_active()) {
             bool fwd = (s_current_mode != SYNTH_MODE_FREE_PLAY);
-            if (synth_state_poll_octave(&s_synth_state, fwd)) led_dirty = true;
-            if (led_dirty) { led_refresh(); led_dirty = false; }
-        } else {
-            led_refresh();  /* mode-specific LED handled inside */
+            synth_state_poll_octave(&s_synth_state, fwd);
         }
+        /* Refresh every tick: the AUX guidance LEDs (14-17) breathe and
+         * blink, so the strip cannot wait for octave-change events. */
+        led_refresh();
         fn_key_poll();
         diag_tick();
 
