@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MD-7 用户手册 — 简体中文</title>
+<link rel="stylesheet" href="manual.css">
+<style>
+  body { font-size: 10.25pt; line-height: 1.72; }
+  h1 { letter-spacing: 0.01em; }
+  h2 { letter-spacing: 0.01em; }
+  .lead { line-height: 1.65; }
+  .caption, .tiny, .small { line-height: 1.55; }
+  table { font-size: 8.8pt; line-height: 1.55; }
+  th { font-size: 8.2pt; }
+  .card p { line-height: 1.6; }
+  .callout { line-height: 1.65; }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════ 封面 ══════════════════ -->
+<div class="cover">
+  <div class="glow"></div>
+  <div class="grid"></div>
+  <div class="inner">
+    <div class="brandline"><span class="dot"></span> Mach Devices</div>
+    <h1>MD-7<span>便携式触觉合成器</span></h1>
+    <p class="sub">两个能用手感受到的电动转盘；258 种音色、你自己的采样、鼓循环器、
+      音序器和唱盘——全都装进一台口袋大小的乐器。</p>
+    <div class="badges">
+      <span class="badge">FOC 触觉转盘</span>
+      <span class="badge">258 种音色</span>
+      <span class="badge">BLE + USB MIDI</span>
+      <span class="badge">USB-C · 5.0 V DC 2.0 A</span>
+    </div>
+  </div>
+  <div class="hero"></div>
+  <div class="footer">
+    <div>用户手册<br><span class="lang">简体中文</span></div>
+    <div>machdevices.com</div>
+  </div>
+</div>
+
+<!-- ══════════════════ 目录 ══════════════════ -->
+<section class="chapter first">
+  <div class="chapter-head">
+    <div class="num">MD-7 · 用户手册</div>
+    <h1>目录</h1>
+  </div>
+  <p class="lead">本手册说明每个控件的用途、电动转盘的手感，以及如何充分利用每一种模式。
+    它是写给演奏者的，而不是写给程序员的——你不需要任何固件知识。</p>
+
+  <div class="toc">
+    <div class="toc-row"><span class="n">01</span><span class="t">认识你的 MD-7</span><span class="p">03</span></div>
+    <div class="toc-row"><span class="n">02</span><span class="t">控制总览</span><span class="p">04</span></div>
+    <div class="toc-row"><span class="n">03</span><span class="t">接口、供电与充电</span><span class="p">06</span></div>
+    <div class="toc-row"><span class="n">04</span><span class="t">快速上手</span><span class="p">07</span></div>
+    <div class="toc-row"><span class="n">05</span><span class="t">FOC 触觉转盘</span><span class="p">08</span></div>
+    <div class="toc-row"><span class="n">06</span><span class="t">模式详解</span><span class="p">10</span></div>
+    <div class="toc-row"><span class="n">07</span><span class="t">蓝牙与 Wi-Fi</span><span class="p">18</span></div>
+    <div class="toc-row"><span class="n">08</span><span class="t">连接电脑</span><span class="p">20</span></div>
+    <div class="toc-row"><span class="n">09</span><span class="t">SD 卡与 WAV 文件</span><span class="p">21</span></div>
+    <div class="toc-row"><span class="n">10</span><span class="t">保养与故障排除</span><span class="p">22</span></div>
+    <div class="toc-row"><span class="n">11</span><span class="t">技术规格</span><span class="p">23</span></div>
+    <div class="toc-row"><span class="n">12</span><span class="t">安全与支持</span><span class="p">24</span></div>
+  </div>
+
+  <div class="callout">
+    <span class="label">开始之前</span>
+    请通过 <b>USB-C 供电输入</b> 接口，使用 5 V / 2 A 的 USB-C 电源为 MD-7 充电。
+    <b>USB-C 数据</b> 接口用于 MIDI、音频和固件更新——两个接口不能互换。
+  </div>
+
+  <div class="quick">
+    <div class="q"><b>Fn</b><span>按住打开模式菜单；转动 M0 选择。</span></div>
+    <div class="q"><b>AUX1–3</b><span>执行、浏览、运行。LED 会显示可用操作。</span></div>
+    <div class="q"><b>M0 / M1</b><span>选择与演奏。手感随模式变化。</span></div>
+  </div>
+
+  <div class="callout warn">
+    <span class="label">关于本手册</span>
+    MD-7 是一台会持续进化的乐器。控件、音色库和菜单文字可能随固件更新而改进。
+    本手册描述的是当前固件；最新版本说明请访问 machdevices.com。
+  </div>
+</section>
+
+<!-- ══════════════════ 01 认识 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 01 章</div>
+    <h1>认识你的 MD-7</h1>
+  </div>
+
+  <p class="lead">MD-7 是一台紧凑的合成器、采样器和演奏控制器，核心是两个电动转盘。
+    它们不是装了漂亮旋钮帽的编码器：每个转盘都由磁场定向控制（FOC）无刷电机驱动，
+    因此可以回推、落入刻度、弹回、保持位置，或在你手下自由旋转。</p>
+
+  <div class="figure">
+    <img src="images/hero.jpg" alt="MD-7 顶面板">
+    <div class="caption"><b>MD-7 的演奏面板。</b>两个 FOC 转盘、一块 1.65 英寸 IPS
+      显示屏、十三个演奏键和三颗 AUX 按钮。产品图片：Mach Devices。</div>
+  </div>
+
+  <div class="cards">
+    <div class="card">
+      <h3>用手感受声音</h3>
+      <p>刻度、软性终点、弹簧回中和电动唱盘，让参数变化变成手指能读懂的信息，
+        而不必一直盯着屏幕。</p>
+    </div>
+    <div class="card">
+      <h3>258 种音色，也能装你自己的</h3>
+      <p>庞大的内置合成器与鼓组音色库，并支持从 microSD 卡播放八声部的 WAV 采样。</p>
+    </div>
+    <div class="card">
+      <h3>四种做音乐的方式</h3>
+      <p>自由演奏、鼓循环器、节拍采样器和四轨音序器。唱盘模式会把右转盘变成一台
+        可以搓碟的唱机。</p>
+    </div>
+    <div class="card">
+      <h3>与电脑和 DAW 配合</h3>
+      <p>符合类规范的 USB MIDI 与蓝牙 LE MIDI，支持 1–16 通道。转盘还可以滚动、
+        移动指针或发送 CC。</p>
+    </div>
+  </div>
+
+  <h2>它有什么不同</h2>
+  <p>大多数 Groovebox 要你一边拧旋钮，一边盯着小屏幕。MD-7 把信息放回你的手里。
+    滤波器扫频可以有柔和的终点；步进音序器可以用转盘数小节；唱盘在你按住时会抵抗，
+    松手后又拉回速度。屏幕会确认你的操作，但它不是乐器与你交流的唯一地方。</p>
+
+  <div class="callout">
+    <span class="label">持续进化</span>
+    固件可通过 USB-C 数据接口更新。最新版本说明和功能请访问 machdevices.com。
+  </div>
+</section>
+
+<!-- ══════════════════ 02 控制 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 02 章</div>
+    <h1>控制总览</h1>
+  </div>
+
+  <p class="lead">演奏所需的一切都在顶面板上：两个转盘、一块显示屏、十二个半音键、
+    一个高音 C 键、Fn 键和三颗 AUX 按钮。下图显示控制分组；你手上这台机器的外观
+    可能略有不同。</p>
+
+  <div class="map">
+    <div class="map-row">
+      <div class="map-discs">
+        <div class="map-disc"><b>M0</b><span>左转盘</span></div>
+        <div class="map-disc"><b>M1</b><span>右转盘</span></div>
+      </div>
+      <div class="map-side">
+        <div class="map-screen">1.65&quot; IPS 显示屏</div>
+        <div class="map-aux">
+          <span class="btn">AUX1</span><span class="btn">AUX2</span><span class="btn">AUX3</span>
+          <span>三颗功能按钮</span>
+        </div>
+        <div class="map-keys" style="margin-top:3mm">
+          <div class="map-key">C</div><div class="map-key">C#</div><div class="map-key">D</div>
+          <div class="map-key">D#</div><div class="map-key">E</div><div class="map-key">F</div>
+          <div class="map-key">F#</div><div class="map-key">G</div><div class="map-key">G#</div>
+          <div class="map-key">A</div><div class="map-key">A#</div><div class="map-key">B</div>
+          <div class="map-key high">C5</div>
+          <div class="map-key" style="background:#eef2f5">Fn</div>
+        </div>
+      </div>
+    </div>
+    <div class="map-legend"><b>控制示意图。</b>两个大转盘分别是 M0（左）和 M1（右）。
+      透明的高音 C 键是第十三个演奏键。Fn 打开模式菜单。AUX1–AUX3 是显示屏旁的
+      三颗小按钮。非实际比例。</div>
+  </div>
+
+  <h2>两个转盘</h2>
+  <table>
+    <tr><th style="width:24mm">转盘</th><th>主要用途</th><th>手感</th></tr>
+    <tr><td>M0</td><td>选择与导航：模式菜单、轨道或小节选择、唱盘模式的音高、
+      音序器的 FX 选择。</td><td>通常是带固定刻度数的段落转盘。</td></tr>
+    <tr><td>M1</td><td>数值与演奏：表情、音量、唱盘、步进头、音序器播放头、
+      麦克风增益。</td><td>随模式变化——弹簧回中、自由旋转、101 段刻度或电动唱盘。</td></tr>
+  </table>
+
+  <h2>按键与按钮</h2>
+  <table>
+    <tr><th style="width:30mm">控件</th><th>作用</th></tr>
+    <tr><td><span class="kbd">Fn</span></td><td>按住打开模式菜单。转动 M0 选择模式，
+      转动 M1 设置该模式的音量，松开 Fn 进入。在设置校准中，Fn 保存转盘零点。</td></tr>
+    <tr><td><span class="kbd">AUX1</span></td><td>左侧功能键。通常表示“执行此页面的
+      主要操作”：切换自由演奏的转盘模式、打开音色菜单、加载文件、执行设置中高亮的行。</td></tr>
+    <tr><td><span class="kbd">AUX2</span></td><td>中间功能键。通常打开浏览器或返回；
+      在多个页面中长按可打开第二功能（BPM 编辑、轨道设置、退出诊断）。</td></tr>
+    <tr><td><span class="kbd">AUX3</span></td><td>右侧功能键。通常启动或停止：
+      循环器播放/暂停、唱盘播放/停止、音序器录音、采样器分配或清除。</td></tr>
+    <tr><td><span class="kbd">C5</span> 高音 C</td><td>透明的第十三个键。在演奏模式中
+      演奏 C5，在 13 键采样器和音序器中作为额外打击垫。</td></tr>
+    <tr><td>12 个琴键</td><td>一个半音八度，C 到 B。按键带力度感应，并会点亮 LED 灯带。</td></tr>
+  </table>
+
+  <div class="callout">
+    <span class="label">按钮提示灯</span>
+    AUX 按钮旁的四颗 LED 会在你按下之前告诉你哪些操作可用：<b>青色</b> = 可短按，
+    <b>青色呼吸</b> = 可长按，<b>绿色</b> = 开始播放，<b>红色</b> = 停止或正在播放，
+    <b>红色闪烁</b> = 正在录音，<b>琥珀色闪烁</b> = 需要注意（加载中或错误）。
+  </div>
+</section>
+
+<!-- ══════════════════ 02b AUX 参考 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 02 章 · 参考</div>
+    <h1>各模式下的 AUX 按钮</h1>
+  </div>
+
+  <p class="lead">AUX 按钮的设计刻意保持一致：左边执行，中间浏览或返回，右边启动、
+    停止或确认。下表是快速版本；每种模式在第 06 章详细说明。</p>
+
+  <table class="compact">
+    <tr><th style="width:27mm">模式</th><th>AUX1</th><th>AUX2</th><th>AUX3</th></tr>
+    <tr><td>自由演奏</td><td>循环 自由演奏 → 扫弦 → 琶音</td>
+      <td>打开 / 关闭音色浏览器</td><td>选择 M1 表情参数</td></tr>
+    <tr><td>鼓循环器</td><td>打开所选声部的音色菜单</td>
+      <td>短按：下一个 BPM 预设 · 长按：编辑 BPM</td><td>播放 / 暂停</td></tr>
+    <tr><td>节拍采样器</td><td>键组页：加载 WAV · 加载器：加载文件 ·
+      选择器：分配</td><td>键组页：把音色分配给琴键 · 其他：返回或关闭</td>
+      <td>加载器：录制 USB 麦克风 · 选择器：清除琴键</td></tr>
+    <tr><td>音序器</td><td>短按：轨道静音 · 双击：FX 弹窗 · 长按：清除轨道</td>
+      <td>短按：播放/停止 · 双击：轨道设置</td>
+      <td>短按：录音 · 双击：主设置 · 长按：清除全部</td></tr>
+    <tr><td>唱盘</td><td>加载下一个 WAV</td><td>打开 WAV 浏览器</td>
+      <td>唱盘开 / 关</td></tr>
+    <tr><td>MIDI / USB</td><td>向下移动列表</td><td>向上移动列表</td>
+      <td>更改高亮项的数值</td></tr>
+    <tr><td>设置</td><td>执行高亮行</td><td>—</td><td>—</td></tr>
+  </table>
+
+  <h2>把琴键当作页面快捷键</h2>
+  <p>在配置页面上，琴键会变成快捷键，LED 灯带会熄灭所有暂时无效的键，让可用的键
+    一眼可见。MIDI / USB 页面和音序器弹窗都遵循同一套逻辑：</p>
+
+  <table class="compact">
+    <tr><th style="width:34mm">琴键</th><th>常见操作</th></tr>
+    <tr><td><span class="kbd">C</span> / <span class="kbd">C#</span></td><td>选择项向前 / 向后
+      （在 MIDI 页面等同于 AUX1 / AUX2）</td></tr>
+    <tr><td><span class="kbd">D</span> / <span class="kbd">D#</span></td><td>数值向后 / 向前</td></tr>
+    <tr><td><span class="kbd">E</span></td><td>在唱盘模式把音高重置为 0%</td></tr>
+    <tr><td><span class="kbd">C5</span></td><td>随模式而定：采样器和音序器的第十三个打击垫、MIDI / USB 页面的控制键</td></tr>
+  </table>
+
+  <div class="callout warn">
+    <span class="label">琴键就是乐器</span>
+    在演奏模式中，十二个琴键不是快捷键——它们演奏音符或触发打击垫。上面的快捷键
+    只在配置页面或弹窗打开时生效。
+  </div>
+</section>
+
+<!-- ══════════════════ 03 接口 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 03 章</div>
+    <h1>接口、供电与充电</h1>
+  </div>
+
+  <p class="lead">MD-7 有三个接口——两个 USB-C 和一个立体声耳机接口——外加一个
+    microSD 卡槽。供电接口额定 <b>5.0 V DC · 2.0 A</b>；数据接口负责 MIDI、音频、
+    麦克风输入和固件更新。</p>
+
+  <div class="figure">
+    <img src="images/ports.jpg" alt="MD-7 接口标注">
+    <div class="caption"><b>接口布局。</b>从左到右：3.5 mm 耳机接口、microSD 卡槽、
+      USB-C 数据（MIDI / DAW、DAC 输出、麦克风输入、固件更新）和 USB-C 供电输入。
+      产品图片：Mach Devices。</div>
+  </div>
+
+  <table>
+    <tr><th style="width:38mm">接口</th><th style="width:33mm">额定 / 类型</th><th>用途</th></tr>
+    <tr><td>USB-C 供电输入</td><td>5.0 V DC · 2.0 A<br>（最大 10 W）</td>
+      <td>为内置电池充电并为 MD-7 供电。请使用 5 V / 2 A 的 USB-C 电源。
+      更高功率的 USB-C 充电器也可以，MD-7 会协商到 5 V。</td></tr>
+    <tr><td>USB-C 数据</td><td>USB 全速设备 / 主机</td>
+      <td>连接电脑的 USB MIDI + HID、USB 音频 DAC 输出、USB 麦克风输入、固件更新，
+      以及为有源音箱提供 USB 音频主机模式。</td></tr>
+    <tr><td>3.5 mm 接口</td><td>立体声耳机输出</td>
+      <td>耳机或音频线。插入后扬声器会自动静音；扬声器和耳机音量分别保存。</td></tr>
+    <tr><td>microSD 卡槽</td><td>FAT12/16/32 或 exFAT</td>
+      <td>WAV 采样、唱盘曲目、采样器套鼓和录音。按入直到咔哒一声；再按一次取出。</td></tr>
+  </table>
+
+  <h2>供电与电池</h2>
+  <p>MD-7 由内置 3.7 V 锂聚合物电池供电，通过 USB-C 充电。首次使用前请充满；
+    可以边充电边演奏。</p>
+
+  <div class="callout warn">
+    <span class="label">使用正确的接口</span>
+    <b>供电输入</b> 接口只负责充电。<b>数据</b> 接口才是电脑能看到的接口。
+    如果 DAW 找不到 MD-7，请先检查你插的是哪个 USB-C 接口，再更改任何设置。
+  </div>
+
+  <h3>电池保养</h3>
+  <p>尽量不要把电池完全耗尽再充电，不要长期空电存放，也不要在阳光直射或暖气旁充电。
+    如果长时间不使用，请充到大约一半，并每隔几个月检查一次。</p>
+</section>
+
+<!-- ══════════════════ 04 上手 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 04 章</div>
+    <h1>快速上手</h1>
+  </div>
+
+  <p class="lead">从开箱到发出第一个声音，只需要几分钟。你不需要电脑、App 或账号
+    就能演奏。</p>
+
+  <ol class="steps">
+    <li><b class="st">为 MD-7 充电。</b>把 5 V / 2 A 的 USB-C 电源接到 <em>供电输入</em> 接口。
+      充电时也可以演奏。</li>
+    <li><b class="st">插入 microSD 卡（可选）。</b>使用 FAT12/16/32 或 exFAT。唱盘模式的 WAV
+      文件放在卡根目录；节拍采样器可以浏览子文件夹。</li>
+    <li><b class="st">开机。</b>用电源开关打开 MD-7。屏幕会显示 MD-7 启动画面和进度条，
+      乐器启动并加载声音引擎。</li>
+    <li><b class="st">设置舒适的音量。</b>按住 <span class="kbd">Fn</span>，转动
+      <span class="kbd">M1</span> 到合适的电平，然后松开 Fn。屏幕会显示当前输出：
+      扬声器、耳机或 USB 音频。</li>
+    <li><b class="st">选择模式。</b>按住 <span class="kbd">Fn</span>，转动
+      <span class="kbd">M0</span> 高亮一个模式，松开 Fn 进入。建议先从
+      <em>自由演奏</em> 开始。</li>
+    <li><b class="st">演奏。</b>按下琴键。转动 M1 控制表情——弯音、调制、滤波截止或共振，
+      具体取决于屏幕显示的参数。</li>
+  </ol>
+
+  <h2>你的第一个声音</h2>
+  <p>在自由演奏模式中，M0 会跟随你按下的音符，同时也作为八度旋钮；M1 是表情转盘。
+    屏幕显示音色名称、M1 参数及其数值。按 <span class="kbd">AUX2</span> 打开音色
+    浏览器，转动 M0 浏览音色库，再按一次 <span class="kbd">AUX2</span> 关闭。
+    每经过一个音色就会立即加载——不需要确认步骤。</p>
+
+  <div class="callout">
+    <span class="label">耳机还是扬声器？</span>
+    插入 3.5 mm 接口后，输出会自动切换到耳机，并恢复耳机音量。拔出后回到扬声器。
+    两套音量分别保存，所以耳机听得很轻，不会让之后的扬声器也变得很轻。
+  </div>
+
+  <h3>如果没有声音</h3>
+  <ul>
+    <li>检查音量：按住 Fn 并转动 M1；屏幕会显示当前输出及其百分比。</li>
+    <li>确认你处在演奏模式，而不是配置页面。</li>
+    <li>如果插着耳机，先拔掉耳机测试扬声器。</li>
+    <li>开机后给声音引擎几秒钟；第一个音色会在启动画面期间加载。</li>
+  </ul>
+</section>
+
+<!-- ══════════════════ 05 FOC ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 05 章</div>
+    <h1>FOC 触觉转盘</h1>
+  </div>
+
+  <p class="lead">两个转盘是 MD-7 的核心。每个转盘都是一台带磁角度传感器和磁场定向
+    控制环路的无刷电机。控制器知道转盘的位置，并能施加恰到好处的扭矩，让它感觉像
+    段落旋钮、弹簧轮、自由旋转的 Jog 轮或电动唱盘。</p>
+
+  <div class="figure">
+    <img src="images/disc.jpg" alt="MD-7 转盘特写">
+    <div class="caption"><b>手下的转盘。</b>电机、传感器和控制环路协同工作，
+      因此手感可以随模式改变。产品图片：Mach Devices。</div>
+  </div>
+
+  <h2>为什么 FOC 很重要</h2>
+  <p>传统旋钮只有一种固定手感。电动 FOC 转盘可以在软件中改变手感：刻度数量、
+    每格的力度、是否回中、是否自由旋转，以及在哪里拒绝继续转动。这就是为什么同一个
+    M1 转盘可以在自由演奏中做表情轮、在鼓循环器中做 16 步进头、在唱盘中做
+    33⅓ RPM 唱盘。</p>
+
+  <p>FOC 也让 MD-7 能“读懂”你。因为控制器在主动驱动电机，它能感知你何时让转盘减速、
+    何时按住不动、何时反向旋转。在唱盘模式中，这就变成了搓碟手势：音频速率跟随
+    实测的转盘速度，而不是另一个推子。</p>
+
+  <h2>手感模式</h2>
+  <table>
+    <tr><th style="width:38mm">手感</th><th>效果</th><th>适合</th></tr>
+    <tr><td>101 段刻度</td><td>每圈 101 个均匀刻度，绝对位置。转盘停在你放下的位置。</td>
+      <td>音高、滤波器、长列表、精确数值</td></tr>
+    <tr><td>9 段刻度</td><td>每圈 9 个粗刻度。</td><td>少量选项之间的快速选择</td></tr>
+    <tr><td>自由旋转</td><td>没有刻度；转盘自由转动并报告角度。</td>
+      <td>Jog 轮、速度、搓碟</td></tr>
+    <tr><td>弹簧回中</td><td>松手后推回中心。</td><td>弯音、调制、表情</td></tr>
+    <tr><td>24 段棘轮</td><td>每圈 24 个触觉刻度；转盘停在你放下的位置。</td>
+      <td>中等分辨率控制</td></tr>
+  </table>
+
+  <p>你可以在 <em>MIDI / USB</em> 页面的 <b>M0 Control</b> 和 <b>M1 Control</b>
+    下选择每个转盘的手感。其他模式会自动设置自己的手感——例如唱盘模式的唱盘是
+    自由旋转的，因为唱机必须能在你手下打滑。</p>
+
+  <div class="cont break">第 05 章 · FOC 触觉转盘</div>
+  <h2>与转盘配合</h2>
+  <ul>
+    <li><b class="st">转动</b>来改变数值。除非屏幕另有说明，每一格代表一步。</li>
+    <li><b class="st">用手指轻按转盘</b>来按住或停止它。这就是固定唱盘、冻结步进或感受参数
+      范围终点的方式。</li>
+    <li><b class="st">轻推</b>可以只移动一格而不会过冲。</li>
+    <li>在唱盘模式中<b>反向旋转</b>可以倒放文件。</li>
+    <li><b class="st">松手</b>让电机重新接管。</li>
+  </ul>
+
+  <h2>各模式下的转盘分工</h2>
+  <table class="compact">
+    <tr><th style="width:30mm">模式</th><th>M0（左）</th><th>M1（右）</th></tr>
+    <tr><td>自由演奏</td><td>音符跟踪 + 八度</td><td>表情 / Fn 菜单中的音量</td></tr>
+    <tr><td>鼓循环器</td><td>小节头（4 段）</td><td>步进头（16 段）</td></tr>
+    <tr><td>节拍采样器</td><td>浏览槽位和文件</td><td>选择槽位、裁剪采样或设置麦克风增益</td></tr>
+    <tr><td>音序器</td><td>轨道选择 / FX 选择</td><td>播放头、编辑光标或数值</td></tr>
+    <tr><td>唱盘</td><td>音高，±50%</td><td>电动唱盘</td></tr>
+    <tr><td>MIDI / USB</td><td>正在配置的转盘</td><td>正在配置的转盘</td></tr>
+  </table>
+
+  <p class="small"><b>试试手感：</b>打开 MIDI / USB，把手放在转盘上，改变 M0 Control。
+    101 段刻度和 24 段棘轮最容易感受；自由旋转适合 Jog；弹簧回中适合音高。</p>
+
+  <div class="callout danger">
+    <span class="label">不要强行转动转盘</span>
+    电机的力量足以抵抗刻意的推压。不要侧向撬动转盘、不要让它跌落，也不要把它当作
+    提手。如果转盘和你“较劲”，先检查当前模式，然后重新开机。如果仍然不对，
+    请运行 <em>设置 → Disc Notch Zero</em>。
+  </div>
+</section>
+
+<!-- ══════════════════ 06 模式 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06 章</div>
+    <h1>模式详解</h1>
+  </div>
+
+  <p class="lead">按住 <span class="kbd">Fn</span> 打开模式菜单。M0 在列表中移动，
+    M1 设置高亮模式的音量；松开 Fn 进入。七种模式面向不同任务，转盘的角色也会
+    随模式改变。</p>
+
+  <table class="modes">
+    <tr><th>模式</th><th>适合</th><th>转盘的作用</th></tr>
+    <tr><td>自由演奏</td><td>演奏音色、探索 258 种音色库、扫弦和琶音</td>
+      <td>M0 音符跟踪 + 八度；M1 表情</td></tr>
+    <tr><td>鼓循环器</td><td>用手做出节拍</td><td>M1 步进头；M0 小节头</td></tr>
+    <tr><td>节拍采样器</td><td>演奏和分配你自己的 WAV</td>
+      <td>M0 浏览；M1 选择槽位或裁剪</td></tr>
+    <tr><td>音序器</td><td>带独立循环长度的四轨乐句</td>
+      <td>M0 轨道 / FX 选择；M1 播放头或数值</td></tr>
+    <tr><td>唱盘</td><td>像唱片一样搓一个 WAV</td>
+      <td>M1 电动唱盘；M0 音高</td></tr>
+    <tr><td>MIDI / USB</td><td>把音符和转盘动作发送给电脑</td>
+      <td>M0/M1 是被配置的对象</td></tr>
+    <tr><td>设置</td><td>音频路由、LED 亮度、校准、诊断</td>
+      <td>M0 选择行；M1 调整数值</td></tr>
+  </table>
+
+  <div class="callout">
+    <span class="label">切换模式是安全的</span>
+    逐音发送的模式会在你离开时释放所有音符，因此按住的键不会在下一个模式中变成
+    卡音。你的音色、音量与设置会被保存，关机后再次开机仍会恢复。
+  </div>
+
+  <figure class="figure">
+    <img src="images/screen.jpg" alt="MD-7 显示屏特写">
+    <div class="caption"><b>屏幕确认你的手在做什么。</b>428 × 142 的 IPS 面板显示
+      模式、参数值和播放状态。产品图片：Mach Devices；界面为开发中渲染图。</div>
+  </figure>
+</section>
+
+<!-- ══════════════════ 06.1 自由演奏 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06.1 章</div>
+    <h1>自由演奏</h1>
+  </div>
+  <div class="mode-strip"><span class="badge">Free Play</span>
+    <span class="desc">258 种音色 · 表情转盘 · 扫弦与琶音</span></div>
+
+  <p class="lead">自由演奏是这台乐器最直接的一面：十二个琴键、一个表情转盘，
+    以及一个随转动立即加载的 258 种音色库。</p>
+
+  <h2>演奏</h2>
+  <ul>
+    <li><b class="st">琴键</b>演奏当前音色。C5 键增加高音 C。</li>
+    <li><b class="st">M0</b> 跟随你按下的音符，同时作为八度旋钮。转动它可以把整个键盘升高或降低。</li>
+    <li><b class="st">M1</b> 是表情转盘。按 <span class="kbd">AUX3</span> 依次切换它的十二种
+      角色：弯音、调制、滤波、共振、滤波包络、键跟随、滤波器类型、颤音、起音、衰减、
+      持续和释放。</li>
+  </ul>
+
+  <h2>选择音色</h2>
+  <ol>
+    <li>按 <span class="kbd">AUX2</span> 打开音色浏览器。</li>
+    <li>转动 <b>M0</b> 浏览音色库。高亮到的音色会立即加载。</li>
+    <li>再按一次 <span class="kbd">AUX2</span> 关闭浏览器。你的选择在关机后仍会保留。</li>
+  </ol>
+  <p>继续转过内置音色库，就会进入 SD 卡上的 WAV 音色。转盘停稳后才会加载，
+    因此快速滚动不会反复读写 SD 卡。选中后按 <span class="kbd">AUX3</span> 打开
+    音高微调：M1 调整半音或音分，AUX1 保存。</p>
+
+  <h2>三种转盘模式</h2>
+  <p>按 <span class="kbd">AUX1</span> 循环切换转盘模式。屏幕上的标签会显示当前模式。</p>
+
+  <table>
+    <tr><th style="width:28mm">模式</th><th>会发生什么</th></tr>
+    <tr><td>自由演奏</td><td>原始布局：M0 跟踪音符和八度，M1 是表情转盘。</td></tr>
+    <tr><td>扫弦</td><td>琴键只“按弦”而不发声。M1 变成 20 段扫弦轮：向前拖为下扫，
+      向后拖为上扫。每经过一格，按住的音符会依次滚出；拖动速度决定力度。</td></tr>
+    <tr><td>琶音</td><td>M1 自由旋转，作为 40–240 BPM 的速度轮。按住的音符以八分音符
+      循环；新加入的音符会加入循环，而不是重新开始。松开所有琴键即停止琶音。</td></tr>
+  </table>
+
+  <div class="callout">
+    <span class="label">会停住的表情</span>
+    弯音和调制在松手后回到中心。滤波、共振、包络和 ADSR 控件会停在你放下的位置，
+    因此你可以先塑造音色，再用双手演奏它。
+  </div>
+</section>
+
+<!-- ══════════════════ 06.2 鼓循环器 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06.2 章</div>
+    <h1>鼓循环器</h1>
+  </div>
+  <div class="mode-strip"><span class="badge">Drum Looper</span>
+    <span class="desc">16 步 · 7 个声部 · 21 种鼓 · 速度在手里</span></div>
+
+  <p class="lead">一台十六步、七声部的鼓机，播放头是一个实体转盘。电机每拍前进一格，
+    并在强拍上推得更用力，因此你不用盯着屏幕也能感受到小节。</p>
+
+  <h2>做一段节拍</h2>
+  <ol>
+    <li>白键 <span class="kbd">C</span> <span class="kbd">D</span>
+      <span class="kbd">E</span> <span class="kbd">F</span> <span class="kbd">G</span>
+      <span class="kbd">A</span> <span class="kbd">B</span> 分别开关七个声部
+      （底鼓、军鼓、闭镲、开镲、高音通鼓、低音通鼓、拍手）。</li>
+    <li>转动 <b>M1</b> 移动步进头。转盘每跨过一格，当前步进就改变；步进真正移动时
+      声部才会发声。</li>
+    <li>转动 <b>M0</b> 移动小节头。M0 转一圈是一小节，M1 会跟随。</li>
+    <li>按 <span class="kbd">AUX3</span> 开始或暂停。LED 会显示当前步进和发声的声部。</li>
+  </ol>
+
+  <h2>更换音色</h2>
+  <ul>
+    <li>按住 <span class="kbd">Fn</span> 再按白键，可以为该声部循环切换内置鼓音色。</li>
+    <li>按 <span class="kbd">AUX1</span> 打开音色菜单。M0 浏览 21 种内置鼓和来自
+      节拍采样器的用户 WAV 槽位；M1 选择声部；AUX1 分配；AUX3 恢复出厂鼓音色。</li>
+    <li>在音色菜单中，<span class="kbd">AUX2</span> 打开每个声部的音高、声像和音量页。</li>
+  </ul>
+
+  <h2>速度</h2>
+  <ul>
+    <li><b class="st">短按 AUX2</b> 依次切换预设：60、80、100、120、140、160、180 BPM。</li>
+    <li><b class="st">长按 AUX2</b> 连续编辑。M0 变成 60–400 的 BPM 旋钮；再短按一次 AUX2
+      关闭编辑器。</li>
+  </ul>
+
+  <div class="callout">
+    <span class="label">速度是物理的</span>
+    步进在刻度移动时触发，而不是在隐藏的时钟滴答上触发。向前轻推转盘可以把律动
+    往前推，向后拖可以把它放在拍子后面，按住不动可以让时钟停住——然后松手，
+    重新落回节拍。
+  </div>
+</section>
+
+<!-- ══════════════════ 06.3 采样器 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06.3 章</div>
+    <h1>节拍采样器</h1>
+  </div>
+  <div class="mode-strip"><span class="badge">Beat &amp; Sampler</span>
+    <span class="desc">13 键套鼓 · 102 个用户槽位 · WAV 裁剪 · USB 麦克风</span></div>
+
+  <p class="lead">把 MD-7 变成采样器。从 microSD 卡加载 WAV 文件，分配给十三个键中的
+    任意一个，裁剪它，或者通过 USB 麦克风录制一段新的采样。</p>
+
+  <h2>演奏套鼓</h2>
+  <p>十二个琴键加上 C5 键，演奏十三个已分配的槽位。每个键可以指向不同的 WAV；
+    空槽位不会发声。套鼓会自动保存。</p>
+
+  <h2>加载 WAV</h2>
+  <ol class="steps">
+    <li>在键组页按 <span class="kbd">AUX1</span> 打开加载器。</li>
+    <li>转动 <b>M0</b> 选择一个用户槽位（258–359）。</li>
+    <li>短按 <span class="kbd">AUX1</span> 打开 SD 文件浏览器，转动 M0 选择 WAV，
+      按 AUX1 加载。</li>
+    <li><b class="st">长按 AUX1</b> 可以打开波形裁剪编辑器。</li>
+  </ol>
+
+  <h2>把槽位分配给琴键</h2>
+  <ol>
+    <li>在键组页按 <span class="kbd">AUX2</span> 打开分配选择器。</li>
+    <li>按下你想填充的琴键。屏幕会显示键名。</li>
+    <li>转动 M0 选择槽位，按 <span class="kbd">AUX1</span> 分配。</li>
+    <li>按 <span class="kbd">AUX3</span> 清除该键，或按
+      <span class="kbd">AUX2</span> 返回。</li>
+  </ol>
+
+  <h2>裁剪采样</h2>
+  <p>在加载器中长按 AUX1。M0 设置起点，M1 设置终点，AUX3 循环缩放
+    （×1、×2、×4、×8），AUX1 保存，AUX2 返回。如果 WAV 开头有静音，先裁剪再分配，
+    打击垫的响应会更好。</p>
+
+  <h2>用 USB 麦克风录音</h2>
+  <ol>
+    <li>把 <em>设置 → USB-Audio</em> 设为 <b>ON</b>。声音引擎会重启进入 USB 主机模式。</li>
+    <li>把 USB 麦克风或音频接口连接到 <b>USB-C 数据</b> 接口。</li>
+    <li>在加载器中按 <span class="kbd">AUX3</span> 打开麦克风页。</li>
+    <li>M1 设置输入增益。按 <span class="kbd">AUX1</span> 开始录音；再按一次停止并保存。</li>
+  </ol>
+
+  <p class="small"><b>提示：</b>声音引擎的 USB 接口要么是音频主机，要么是 MIDI
+    设备，不能同时使用。切换 <em>USB-Audio</em> 会重启引擎，需要几秒钟；蓝牙 MIDI
+    不受影响。详见第 08 章。</p>
+</section>
+
+<!-- ══════════════════ 06.4 音序器 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06.4 章</div>
+    <h1>音序器</h1>
+  </div>
+  <div class="mode-strip"><span class="badge">Sequencer</span>
+    <span class="desc">4 条轨道 · 每轨独立循环 · 13 键录制</span></div>
+
+  <p class="lead">四条轨道同时播放，每条轨道有自己的循环长度。右转盘是播放头，
+    左转盘选择你正在编辑的内容。</p>
+
+  <h2>控件</h2>
+  <table>
+    <tr><th style="width:34mm">控件</th><th>操作</th></tr>
+    <tr><td>M0 · 左半圈</td><td>选择四条轨道之一。每个区域对应一条轨道。</td></tr>
+    <tr><td>M0 · 右半圈</td><td>选择 FX 参数：起音、低通、高通、音高、释放、声像。</td></tr>
+    <tr><td>M1</td><td>轨道头。停止时是编辑光标；播放时是播放头。转动它可以试听
+      当前步进。</td></tr>
+    <tr><td>琴键</td><td>实时演奏所选轨道。在 REC 中会录进循环；在 STOP 中会切换
+      光标所在步进的事件。</td></tr>
+  </table>
+
+  <h2>录制循环</h2>
+  <ol class="steps">
+    <li>转动 M0 选择轨道，并在轨道设置中设置音色（双击 AUX2）。</li>
+    <li>按 <span class="kbd">AUX3</span> 进入待录状态，然后按下第一个琴键，
+      在拍点上开始录制。</li>
+    <li>演奏乐句。再按一次 <span class="kbd">AUX3</span> 停止录音。</li>
+    <li>按 <span class="kbd">AUX2</span> 播放。M1 跟随播放头；四条轨道始终锁在一起。</li>
+  </ol>
+
+  <h2>AUX 手势</h2>
+  <table class="compact">
+    <tr><th style="width:24mm">按钮</th><th>短按</th><th>双击</th><th>长按</th></tr>
+    <tr><td>AUX1</td><td>静音 / 取消静音所选轨道</td><td>FX 弹窗</td>
+      <td>清除所选轨道</td></tr>
+    <tr><td>AUX2</td><td>播放 / 停止</td><td>轨道设置</td><td>—</td></tr>
+    <tr><td>AUX3</td><td>录音</td><td>主设置</td><td>清除全部轨道</td></tr>
+  </table>
+
+  <p>在弹窗中，M0 选择项目，M1 改变数值。短按任意 AUX 关闭弹窗；双击另一个 AUX
+    可以直接切换到那个弹窗。</p>
+
+  <div class="callout">
+    <span class="label">不会走散的循环</span>
+    每条轨道在播放和停止时都会回到第一步，转动转盘会让所有轨道移动相同的步数。
+    因此不同长度的循环不会互相漂移，也不会从乐句中间开始。
+  </div>
+</section>
+
+<!-- ══════════════════ 06.5 唱盘 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06.5 章</div>
+    <h1>唱盘</h1>
+  </div>
+  <div class="mode-strip"><span class="badge">Turntable</span>
+    <span class="desc">一个唱盘 · 一个 WAV · 真实的搓碟物理</span></div>
+
+  <p class="lead">加载一个 WAV，右转盘就变成 33⅓ RPM 的电动唱盘。音频不跟随推子——
+    它的播放速率跟随转盘的实测速度。用手让它减速，按住它让文件冻结，反向旋转让它倒放。</p>
+
+  <h2>加载曲目</h2>
+  <ol>
+    <li>按 <span class="kbd">AUX2</span> 打开 WAV 浏览器。文件必须放在 microSD 卡
+      根目录。</li>
+    <li>转动 <b>M1</b> 滚动列表；<span class="kbd">AUX3</span> 加载并播放高亮文件；
+      <span class="kbd">AUX2</span> 返回。</li>
+  </ol>
+
+  <h2>播放与搓碟</h2>
+  <table>
+    <tr><th style="width:34mm">操作</th><th>会发生什么</th></tr>
+    <tr><td>M1 唱盘</td><td>电机以 33⅓ RPM 驱动。用手拖动、按住或反向旋转来搓动音频。</td></tr>
+    <tr><td>M0 音高</td><td>101 段刻度覆盖 ±50%。中心为 0%；因为音频跟随转盘，
+      音高会真实地改变唱盘转速。</td></tr>
+    <tr><td>AUX3 / <span class="kbd">C</span></td><td>电机开 / 关。关闭电机后唱盘仍在
+      0 速率下工作，因此仍可以用手搓碟。</td></tr>
+    <tr><td><span class="kbd">C#</span></td><td>让唱盘完全离线（静音）。</td></tr>
+    <tr><td>AUX1 / <span class="kbd">D</span> / <span class="kbd">D#</span></td>
+      <td>下一个 WAV / 下一个 / 上一个文件。</td></tr>
+    <tr><td><span class="kbd">E</span></td><td>把音高重新居中到 0%。</td></tr>
+  </table>
+
+  <div class="callout">
+    <span class="label">唱盘就是位置</span>
+    唱片位置与转盘同步，因此正转和反转会沿文件中的同一段来回移动。这就是为什么
+    反向旋转听起来像唱片，而不是倒带特效。
+  </div>
+</section>
+
+<!-- ══════════════════ 06.6 MIDI ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06.6 章</div>
+    <h1>MIDI / USB</h1>
+  </div>
+  <div class="mode-strip"><span class="badge">MIDI / USB</span>
+    <span class="desc">传输方式、通道与转盘行为</span></div>
+
+  <p class="lead">这个页面决定音符发往哪里，以及转盘为连接的电脑做什么。转盘不是
+    本页面的控件——它们正是本页面配置的对象，因此你可以在设置时直接感受映射。</p>
+
+  <h2>列表项</h2>
+  <table>
+    <tr><th style="width:34mm">行</th><th>数值</th><th>含义</th></tr>
+    <tr><td>Bluetooth</td><td>Off / Starting / Advertise / Linked</td>
+      <td>BLE-MIDI 与 HID 传输。</td></tr>
+    <tr><td>USB</td><td>Off / No host / Ready</td>
+      <td>符合类规范的 USB MIDI + HID 设备。</td></tr>
+    <tr><td>MIDI Channel</td><td>1–16</td><td>音符和 CC 使用的通道。</td></tr>
+    <tr><td>M0 / M1 Control</td><td>101 段刻度、9 段刻度、自由旋转、弹簧回中、
+      24 段棘轮</td><td>转盘的手感。</td></tr>
+    <tr><td>M0 / M1 Feature</td><td>Off、Scroll Y、Scroll X、Pointer X、MIDI CC7</td>
+      <td>转盘发送给电脑的内容。</td></tr>
+  </table>
+
+  <h2>编辑</h2>
+  <ul>
+    <li><span class="kbd">AUX1</span> / <span class="kbd">C</span> —— 下一行</li>
+    <li><span class="kbd">AUX2</span> / <span class="kbd">C#</span> —— 上一行</li>
+    <li><span class="kbd">AUX3</span> / <span class="kbd">D#</span> —— 数值向前</li>
+    <li><span class="kbd">D</span> —— 数值向后</li>
+  </ul>
+
+  <p>同一时间只能启用一种传输方式。蓝牙开启时，USB 行会变灰并拒绝开启，反之亦然。
+    关闭传输始终允许，因此两者不会互相锁死。更改 USB 角色会重启声音引擎，
+    所以该行会显示几秒钟的 <em>Loading</em>。</p>
+
+  <h2>会发送什么</h2>
+  <p>声音引擎演奏的每个音符都会镜像到 MIDI 输出，包括音序器和鼓循环器的音符。
+    每个音符还会随力度发送 CC 1（调制），因此主机既能收到音符也能收到表情。
+    转盘功能（Scroll Y、Scroll X、Pointer X、CC7）在所有模式中都有效，而不只在这个页面。</p>
+
+  <div class="callout">
+    <span class="label">把转盘当鼠标用</span>
+    Scroll Y 和 Scroll X 发送 HID 滚轮事件；Pointer X 移动鼠标指针；MIDI CC7 发送
+    标准音量控制器。这就是转盘无需映射页面就能滚动曲库或推动推子的原因。
+  </div>
+</section>
+
+<!-- ══════════════════ 06.7 设置 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 06.7 章</div>
+    <h1>设置</h1>
+  </div>
+  <div class="mode-strip"><span class="badge">Settings</span>
+    <span class="desc">音频路由 · LED · 校准 · 诊断</span></div>
+
+  <p class="lead">四行，各司其职。M0 选择行，M1 调整数值，AUX1 执行高亮行。</p>
+
+  <table>
+    <tr><th style="width:42mm">行</th><th>作用</th></tr>
+    <tr><td>USB-Audio</td><td>把声音引擎的 USB 接口变成音频主机，用于有源音箱或
+      USB 麦克风。更改后会重启声音引擎。关闭时，该接口可用于 USB MIDI。</td></tr>
+    <tr><td>LED Bright</td><td>用 M1 设置 LED 灯带亮度，0–100%。转盘停稳后自动保存。</td></tr>
+    <tr><td>Disc Notch Zero</td><td>校准两个转盘的零点。按 AUX1，把两个转盘转到你
+      希望作为零点的位置，然后按 Fn 保存。</td></tr>
+    <tr><td>Diagnostics</td><td>出厂自检：琴键、按钮、屏幕、LED、USB、编解码器、
+      扬声器、SD 卡和电机。</td></tr>
+  </table>
+
+  <h2>校准转盘</h2>
+  <ol class="steps">
+    <li>选择 <b>Disc Notch Zero</b> 并按 <span class="kbd">AUX1</span>。两个转盘会
+      释放为自由旋转。</li>
+    <li>把每个转盘转到你希望作为零点的物理位置——通常是 12 点钟方向。</li>
+    <li>按 <span class="kbd">Fn</span> 保存。电机会重新接管，新的零点会在所有模式中生效。</li>
+  </ol>
+
+  <h2>诊断</h2>
+  <p>M0 选择测试项，M1 运行或推进测试，长按 <span class="kbd">AUX2</span> 约 1.5 秒
+    退出页面。测试覆盖十二个琴键和所有按钮、屏幕、18 颗 LED、USB、音频编解码器、
+    扬声器和电机编码器。这个页面用于维修和出厂检查——正常演奏时不需要使用。</p>
+
+  <div class="callout warn">
+    <span class="label">校准会被保存</span>
+    零点存储在乐器内部。只有当转盘的中心或范围感觉不对时才需要重新校准；
+    普通关机不会清除校准。
+  </div>
+</section>
+
+<!-- ══════════════════ 07 无线 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 07 章</div>
+    <h1>蓝牙与 Wi-Fi</h1>
+  </div>
+
+  <p class="lead">MD-7 使用蓝牙 LE 进行无线 MIDI 和 HID 控制。硬件中包含 2.4 GHz
+    Wi-Fi 射频，但当前固件不通过 Wi-Fi 传输音频或 MIDI；它保留给未来的服务与固件功能。</p>
+
+  <h2>蓝牙 LE MIDI</h2>
+  <p>MD-7 以 <b>MD-7 MIDI</b> 为名广播，使用标准 BLE-MIDI 服务
+    （03B80E5A-EDE8-4B33-A751-6CE34EC4C700）以及 HID 鼠标服务。因此同一个广播
+    既能被 MIDI 主机发现，也能被电脑或手机识别为输入设备。</p>
+
+  <h3>配对</h3>
+  <ol class="steps">
+    <li>打开 <em>MIDI / USB</em>，选择 <b>Bluetooth</b> 行。</li>
+    <li>设为 <b>On</b>。MD-7 等待主机时，数值会变成 <em>Advertise</em>。</li>
+    <li>在电脑或手机上打开蓝牙 / MIDI 设备列表，选择 <b>MD-7 MIDI</b>。</li>
+    <li>连接建立后，该行显示 <b>Linked</b>。打开你的 MIDI 应用，把 MD-7 选为输入。</li>
+  </ol>
+
+  <table class="compact">
+    <tr><th style="width:32mm">平台</th><th>配对位置</th></tr>
+    <tr><td>macOS</td><td>音频 MIDI 设置 → 窗口 → 显示 MIDI 工作室 → 蓝牙配置，
+      或系统设置中的蓝牙面板。</td></tr>
+    <tr><td>Windows</td><td>设置 → 蓝牙和设备 → 添加设备 → 蓝牙。</td></tr>
+    <tr><td>iOS / iPadOS</td><td>在蓝牙设置中配对，然后在支持 BLE-MIDI 的 App 中
+      选择 MD-7。</td></tr>
+    <tr><td>Android</td><td>在蓝牙设置中配对，然后在支持 BLE-MIDI 的 App 中选择 MD-7。</td></tr>
+  </table>
+
+  <h3>注意事项</h3>
+  <ul>
+    <li><b class="st">一次一台主机。</b>MD-7 只连接一台 BLE 主机。要换到另一台设备，请关闭再
+      打开蓝牙，或在旧主机上“忽略”MD-7。</li>
+    <li><b class="st">一次一种传输。</b>蓝牙和 USB MIDI 互斥。启用其中一个前请关闭另一个。</li>
+    <li><b class="st">通道。</b>音符和 CC 使用页面上设置的 MIDI 通道，1–16。</li>
+    <li><b class="st">距离。</b>空旷环境约十米。墙壁、人体和拥挤的 2.4 GHz 环境会缩短距离。</li>
+    <li><b class="st">延迟。</b>USB 延迟最低。线缆碍事时使用蓝牙，现场演奏时尽量让 MD-7
+      与主机保持视线通畅。</li>
+    <li><b class="st">HID 鼠标。</b>如果使用 Scroll Y/X 或 Pointer X，主机可能会显示第二个
+      输入设备。这是正常的——同一个射频同时承载 MIDI 和 HID。</li>
+  </ul>
+
+  <div class="cont break">第 07 章 · 蓝牙与 Wi-Fi</div>
+  <h2>Wi-Fi</h2>
+  <p>MD-7 内置 2.4 GHz Wi-Fi 射频（802.11 b/g/n）。当前固件在正常使用中不会启动它：
+    它不传输音频、MIDI 或控制器数据，也没有网络设置页面。它保留给未来的服务与
+    固件功能。</p>
+
+  <table class="compact">
+    <tr><th style="width:42mm">Wi-Fi 项目</th><th>说明</th></tr>
+    <tr><td>射频</td><td>2.4 GHz，802.11 b/g/n</td></tr>
+    <tr><td>当前状态</td><td>正常使用时不启动</td></tr>
+    <tr><td>通过 Wi-Fi 传输音频或 MIDI</td><td>否——请使用 USB 或蓝牙 LE</td></tr>
+    <tr><td>网络设置</td><td>无需设置</td></tr>
+    <tr><td>设计用途</td><td>未来的服务与固件功能</td></tr>
+  </table>
+
+  <h2>为什么保留 Wi-Fi 射频？</h2>
+  <p>射频是 MD-7 硬件平台的一部分。保留它，可以让未来的固件在不更换你已经拥有的
+    乐器的情况下加入服务或维护功能。它刻意没有被设计成网络音频传输方式：
+    无线演奏由蓝牙 LE MIDI 负责，后者才是为低延迟音乐控制而设计的。</p>
+
+  <h2>我需要 Wi-Fi 吗？</h2>
+  <ul>
+    <li><b class="st">演奏：</b>不需要。所有音色、模式和转盘功能都可以离线使用。</li>
+    <li><b class="st">录音或更新：</b>不需要。请使用 USB-C 数据接口。</li>
+    <li><b class="st">无线 MIDI：</b>不需要 Wi-Fi。请使用蓝牙 LE。</li>
+    <li><b class="st">减少无线干扰：</b>无需操作；Wi-Fi 未启动，不会与蓝牙竞争。</li>
+  </ul>
+
+  <div class="callout">
+    <span class="label">这对你意味着什么</span>
+    你不需要 Wi-Fi 网络就能演奏、录音、通过 USB 更新或使用蓝牙 MIDI。
+    如果未来的固件加入 Wi-Fi 功能，其设置步骤会写入版本说明和更新后的本手册。
+  </div>
+
+  <h2>选择哪种无线连接？</h2>
+  <table class="compact">
+    <tr><th style="width:32mm">连接</th><th>适合</th><th>说明</th></tr>
+    <tr><td>USB-C</td><td>最低延迟的 MIDI、音频、麦克风和固件更新</td>
+      <td>需要线缆；符合类规范，免驱</td></tr>
+    <tr><td>蓝牙 LE</td><td>无线 MIDI 和 HID 控制</td>
+      <td>一次一台主机；与 HID 鼠标功能共用射频</td></tr>
+    <tr><td>Wi-Fi</td><td>保留给未来的服务与固件功能</td>
+      <td>当前固件不用于音频或 MIDI</td></tr>
+  </table>
+  <p class="small">现场演出时，USB 是最可预测的连接。蓝牙适合手机、平板或线缆会
+    拉扯乐器的笔记本电脑场景。</p>
+</section>
+
+<!-- ══════════════════ 08 电脑 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 08 章</div>
+    <h1>连接电脑</h1>
+  </div>
+
+  <p class="lead">MD-7 符合类规范：通常不需要安装驱动。连接 <b>USB-C 数据</b> 接口，
+    选择传输方式，电脑就会看到一台 MIDI 设备和一个输入设备。</p>
+
+  <h2>USB MIDI</h2>
+  <ol>
+    <li>用 USB-C 数据线把数据接口连接到电脑。</li>
+    <li>在 MD-7 上打开 <em>MIDI / USB</em>，选择 <b>USB</b>，设为 <b>On</b>。
+      声音引擎重启时该行显示 <em>Loading</em>，随后变成 <em>Ready</em>。</li>
+    <li>在 DAW 或 MIDI 应用中启用 <b>MD-7 MIDI + HID</b> 作为输入。</li>
+    <li>把 MD-7 的 MIDI 通道设置成与你要演奏的轨道一致。</li>
+  </ol>
+
+  <h2>USB 音频输出</h2>
+  <p>把 <em>设置 → USB-Audio</em> 设为 <b>ON</b>，声音引擎就会变成 USB 音频主机。
+    这是为<b>有源</b> USB 音箱设计的：MD-7 不切换 VBUS。支持的音频流为
+    48 kHz、16 位立体声 PCM。串流时，音量转盘会显示 <cite>USB-Audio</cite>，
+    本地扬声器暂停。</p>
+
+  <div class="callout warn">
+    <span class="label">USB MIDI 与 USB 音频互斥</span>
+    声音引擎只有一个 USB 接口。启用 USB 音频会关闭 USB MIDI 设备角色；启用 USB MIDI
+    会关闭音频主机。选择你需要的角色，等待重启，然后重新连接。蓝牙 MIDI 独立工作，
+    在两种角色下都能使用。
+  </div>
+
+  <h2>录制麦克风</h2>
+  <p>在 <em>USB-Audio</em> 开启的情况下，把 USB 麦克风或音频接口连接到数据接口，
+    然后使用 <em>节拍采样器 → 加载器 → AUX3</em>。M1 设置增益；AUX1 开始和停止录制。
+    录音会保存到所选的用户槽位。</p>
+
+  <h2>把转盘当作控制器</h2>
+  <table class="compact">
+    <tr><th style="width:36mm">功能</th><th>主机收到什么</th></tr>
+    <tr><td>Scroll Y</td><td>垂直鼠标滚轮</td></tr>
+    <tr><td>Scroll X</td><td>水平鼠标滚轮</td></tr>
+    <tr><td>Pointer X</td><td>相对鼠标 X 轴移动</td></tr>
+    <tr><td>MIDI CC7</td><td>通道音量（控制器 7）</td></tr>
+  </table>
+  <p>这些功能通过 USB 或蓝牙 HID 工作，并在所有模式中保持有效，因此转盘可以在
+    琴键演奏软音源的同时滚动曲库。</p>
+</section>
+
+<!-- ══════════════════ 09 SD ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 09 章</div>
+    <h1>SD 卡与 WAV 文件</h1>
+  </div>
+
+  <p class="lead">microSD 卡保存你的采样、唱盘曲目、套鼓和录音。MD-7 直接读取它，
+    不需要 App 或文件传输。</p>
+
+  <h2>卡格式</h2>
+  <ul>
+    <li>microSD、microSDHC 或 microSDXC。</li>
+    <li>FAT12、FAT16、FAT32 或 exFAT；支持 MBR、GPT 和超级软盘布局。</li>
+    <li>macOS 磁盘工具（exFAT）和 Windows 格式化的卡都可以使用。</li>
+    <li>只在 MD-7 空闲时拔卡——录音或保存过程中绝不要拔卡。</li>
+  </ul>
+
+  <h2>WAV 格式</h2>
+  <table>
+    <tr><th style="width:42mm">属性</th><th>支持</th></tr>
+    <tr><td>容器</td><td>RIFF / WAVE</td></tr>
+    <tr><td>编码</td><td>未压缩 PCM</td></tr>
+    <tr><td>位深</td><td>16 位</td></tr>
+    <tr><td>声道</td><td>单声道或立体声</td></tr>
+    <tr><td>采样率</td><td>常见采样率均可；引擎会重采样到 48 kHz</td></tr>
+    <tr><td>不支持</td><td>MP3、AAC、FLAC、24/32 位 PCM、压缩 WAV</td></tr>
+  </table>
+
+  <h2>文件放在哪里</h2>
+  <ul>
+    <li><b class="st">唱盘：</b>WAV 文件必须放在卡根目录。</li>
+    <li><b class="st">节拍采样器：</b>文件浏览器可以进入子文件夹，因此你可以按自己的方式
+      组织采样。</li>
+    <li><b class="st">录音：</b>保存到你选择的用户槽位；槽位名称和音高微调会随套鼓一起保存。</li>
+  </ul>
+
+  <div class="callout">
+    <span class="label">文件名建议</span>
+    文件名尽量短，避免特殊标点。纯 ASCII 字母、数字、空格、连字符和下划线最安全，
+    尤其是必须出现在唱盘根目录列表中的文件。
+  </div>
+
+  <h2>选择采样</h2>
+  <p>鼓采样适合短小的 One-shot，并去掉开头多余的静音。唱盘适合完整的音乐循环或
+    整首曲目；唱盘会从卡上流式读取，而不是把整个文件复制到内存。立体声文件会被
+    唱盘混合到中央。</p>
+</section>
+
+<!-- ══════════════════ 10 保养 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 10 章</div>
+    <h1>保养与故障排除</h1>
+  </div>
+
+  <p class="lead">MD-7 是一台带运动部件的精密乐器。一点日常保养就能让转盘保持顺滑、
+    声音保持干净。</p>
+
+  <h2>日常保养</h2>
+  <ul>
+    <li>用柔软干燥的超细纤维布擦拭外壳。不要在屏幕或转盘上使用溶剂、酒精或
+      研磨性清洁剂。</li>
+    <li>让液体、沙子和灰尘远离转盘、琴键和接口。外壳有通风口，不要堵住。</li>
+    <li>不要把 MD-7 放在振动表面或强磁体附近。电机本身就含有强磁体。</li>
+    <li>存放在干燥处。如果从寒冷环境带入，先让它恢复到室温再充电。</li>
+    <li>内部没有用户可维修的部件。打开外壳可能使保修失效，并可能破坏电机校准。</li>
+  </ul>
+
+  <h2>故障排除</h2>
+  <table class="compact">
+    <tr><th style="width:38mm">现象</th><th>可以尝试</th></tr>
+    <tr><td>没有声音</td><td>按住 Fn 并转动 M1；检查输出名称和电平。拔掉耳机测试
+      扬声器。确认你处于演奏模式。</td></tr>
+    <tr><td>转盘手感松、紧或偏心</td><td>运行 <em>设置 → Disc Notch Zero</em>。
+      如果仍然存在，重新开机并避免强行转动。</td></tr>
+    <tr><td>找不到蓝牙设备</td><td>把 Bluetooth 设为 On，确认该行显示
+      <em>Advertise</em>。关闭 USB。在旧主机上“忽略”MD-7 后重新配对。</td></tr>
+    <tr><td>电脑看不到 USB MIDI</td><td>使用 <b>数据</b> 接口，而不是供电输入。
+      使用数据线。把 USB 设为 On 并等待 <em>Ready</em>。</td></tr>
+    <tr><td>USB 麦克风无法录音</td><td>把 <em>USB-Audio</em> 设为 On 并等待重启。
+      确认麦克风连接在数据接口上。</td></tr>
+    <tr><td>无法识别 SD 卡</td><td>重新格式化为 FAT32 或 exFAT，重新插卡，
+      并确保唱盘 WAV 在根目录。</td></tr>
+    <tr><td>某个采样无法加载</td><td>确认它是 16 位 PCM WAV，而不是 MP3 或压缩 WAV。
+      缩短过长的文件名。</td></tr>
+    <tr><td>屏幕卡住</td><td>重新开机。如果反复出现，记录当前模式并联系支持；
+      不要打开外壳。</td></tr>
+    <tr><td>长时间使用后电机变弱</td><td>让机器冷却并充电。持续高扭矩会让电机升温，
+      这是正常现象。</td></tr>
+  </table>
+
+  <div class="callout warn">
+    <span class="label">联系支持之前</span>
+    记录固件版本、当时所处的模式，以及复现问题的具体步骤。一段展示转盘行为的
+    短视频，往往比长篇描述更有用。
+  </div>
+</section>
+
+<!-- ══════════════════ 11 规格 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 11 章</div>
+    <h1>技术规格</h1>
+  </div>
+
+  <table class="spec">
+    <tr><td>型号</td><td>MD-7</td></tr>
+    <tr><td>乐器类型</td><td>电动触觉合成器、采样器与演奏控制器</td></tr>
+    <tr><td>显示屏</td><td>1.65 英寸 IPS，428 × 142 像素，273 PPI，广视角</td></tr>
+    <tr><td>转盘</td><td>2 × 磁场定向控制（FOC）无刷电机，带磁角度传感器</td></tr>
+    <tr><td>演奏面板</td><td>12 个半音键（C–B）加高音 C（C5）</td></tr>
+    <tr><td>按钮</td><td>Fn、AUX1、AUX2、AUX3</td></tr>
+    <tr><td>声音引擎</td><td>258 种内置音色；八声部采样播放；21 种内置鼓</td></tr>
+    <tr><td>模式</td><td>自由演奏、鼓循环器、节拍采样器、音序器、唱盘、MIDI / USB、设置</td></tr>
+    <tr><td>音序器</td><td>4 条轨道，每轨 1–99 小节，18 种拍号，13 键录制</td></tr>
+    <tr><td>鼓循环器</td><td>16 步，7 个声部，21 种鼓，60–400 BPM</td></tr>
+    <tr><td>采样器</td><td>102 个用户槽位（258–359），WAV 裁剪，USB 麦克风录音</td></tr>
+    <tr><td>存储</td><td>microSD / microSDHC / microSDXC；FAT12/16/32 或 exFAT</td></tr>
+    <tr><td>音频输出</td><td>内置扬声器；3.5 mm 立体声耳机接口；USB 音频输出</td></tr>
+    <tr><td>音频输入</td><td>USB 麦克风 / 音频接口（USB 音频主机模式）</td></tr>
+    <tr><td>USB</td><td>USB-C 供电输入（5.0 V DC · 2.0 A）；USB-C 数据（USB 全速）</td></tr>
+    <tr><td>MIDI</td><td>USB-MIDI 与 BLE-MIDI，通道 1–16；CC 1 与 CC 7；
+      HID 鼠标功能</td></tr>
+    <tr><td>蓝牙</td><td>蓝牙 LE 5.0；BLE-MIDI + HID 同一广播</td></tr>
+    <tr><td>Wi-Fi</td><td>2.4 GHz 802.11 b/g/n 射频；当前固件保留给未来的服务与
+      固件功能</td></tr>
+    <tr><td>电池</td><td>内置 3.7 V 锂聚合物电池；通过 USB-C 充电</td></tr>
+    <tr><td>LED</td><td>18 颗可寻址 RGB LED（琴键与按钮提示）</td></tr>
+    <tr><td>固件</td><td>可通过 USB-C 数据接口升级</td></tr>
+  </table>
+
+  <p class="small">随着固件和硬件版本发布，规格可能变更，恕不另行通知。功率数据
+    指 USB-C 供电输入接口。电池续航取决于音量、LED 亮度和电机的工作量。</p>
+</section>
+
+<!-- ══════════════════ 12 安全 ══════════════════ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 12 章</div>
+    <h1>安全与支持</h1>
+  </div>
+
+  <h2>安全</h2>
+  <div class="callout danger">
+    <span class="label">听力</span>
+    MD-7 通过耳机和内置扬声器可能产生很高的声压。戴上耳机前先设置音量。
+    不要长时间高音量聆听。
+  </div>
+
+  <ul>
+    <li><b class="st">供电。</b>使用 5 V / 2 A 的 USB-C 电源。不要使用损坏的线缆、接口或
+      充电器。如果外壳异常发热、有异味或异响，请断开电源。</li>
+    <li><b class="st">电池。</b>电池内置。不要刺穿、挤压、加热或拆解电池。不要把 MD-7
+      留在暴晒的车内。</li>
+    <li><b class="st">磁体。</b>FOC 电机含有强磁体。请让 MD-7 远离心脏起搏器、植入式医疗设备、
+      磁卡和敏感的机械手表。</li>
+    <li><b class="st">运动部件。</b>通电时，让手指、头发、首饰和线缆远离转盘。不要强行转动
+      转盘或把它当作提手。</li>
+    <li><b class="st">液体。</b>不要在靠近水的地方使用 MD-7。如果液体进入，请断开电源，
+      等它完全干燥后再尝试开机。</li>
+    <li><b class="st">维修。</b>内部没有用户可维修的部件。所有维修请交给合格人员。</li>
+  </ul>
+
+  <h2>废弃处理</h2>
+  <p>MD-7 含有锂聚合物电池和电子元件。不要把它丢进生活垃圾。请送到当地授权的
+    电子垃圾或电池回收点。</p>
+
+  <h2>支持</h2>
+  <p>产品信息、固件发布和支持请访问 <b>machdevices.com</b>。保修和维修请联系
+    卖家，或通过订单中提供的联系方式联系 Mach Devices。</p>
+
+  <div class="callout">
+    <span class="label">保留本手册</span>
+    第 02 章的快速参考就是设计来让你反复翻阅的。如果你把 MD-7 借给别人，
+    请把本手册一起借出。
+  </div>
+</section>
+
+<!-- ══════════════════ 封底 ══════════════════ -->
+<div class="back">
+  <div class="brandline"><span class="dot"></span> Mach Devices</div>
+  <h1>MD-7</h1>
+  <p class="lead" style="color:#cfe4df">你的配乐。你的日程。你的口袋。</p>
+  <p>两个转盘，258 种音色，以及一双知道自己在哪里的手。</p>
+  <p class="fine">machdevices.com<br>
+    产品图片：Mach Devices。本手册为 MD-7 编写。所述功能反映当前固件；
+    更新可能会改变细节。© Mach Devices。所有商标归其各自所有者所有。</p>
+</div>
+
+</body>
+</html>
