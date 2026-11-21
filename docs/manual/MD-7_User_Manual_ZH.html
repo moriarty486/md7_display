@@ -53,7 +53,7 @@
   <div class="toc">
     <div class="toc-row"><span class="n">01</span><span class="t">认识你的 MD-7</span><span class="p">03</span></div>
     <div class="toc-row"><span class="n">02</span><span class="t">控制总览</span><span class="p">04</span></div>
-    <div class="toc-row"><span class="n">03</span><span class="t">接口、供电与充电</span><span class="p">06</span></div>
+    <div class="toc-row"><span class="n">03</span><span class="t">接口与供电</span><span class="p">06</span></div>
     <div class="toc-row"><span class="n">04</span><span class="t">快速上手</span><span class="p">07</span></div>
     <div class="toc-row"><span class="n">05</span><span class="t">FOC 触觉转盘</span><span class="p">08</span></div>
     <div class="toc-row"><span class="n">06</span><span class="t">模式详解</span><span class="p">10</span></div>
@@ -67,7 +67,7 @@
 
   <div class="callout">
     <span class="label">开始之前</span>
-    请通过 <b>USB-C 供电输入</b> 接口，使用 5 V / 2 A 的 USB-C 电源为 MD-7 充电。
+    请通过 <b>USB-C 供电输入</b> 接口，使用 5 V / 2 A 的 USB-C 电源为 MD-7 供电。
     <b>USB-C 数据</b> 接口用于 MIDI、音频和固件更新——两个接口不能互换。
   </div>
 
@@ -258,7 +258,7 @@
 <section class="chapter">
   <div class="chapter-head">
     <div class="num">第 03 章</div>
-    <h1>接口、供电与充电</h1>
+    <h1>接口与供电</h1>
   </div>
 
   <p class="lead">MD-7 有三个接口——两个 USB-C 和一个立体声耳机接口——外加一个
@@ -275,7 +275,7 @@
   <table>
     <tr><th style="width:38mm">接口</th><th style="width:33mm">额定 / 类型</th><th>用途</th></tr>
     <tr><td>USB-C 供电输入</td><td>5.0 V DC · 2.0 A<br>（最大 10 W）</td>
-      <td>为内置电池充电并为 MD-7 供电。请使用 5 V / 2 A 的 USB-C 电源。
+      <td>为 MD-7 供电。请使用 5 V / 2 A 的 USB-C 电源。
       更高功率的 USB-C 充电器也可以，MD-7 会协商到 5 V。</td></tr>
     <tr><td>USB-C 数据</td><td>USB 全速设备 / 主机</td>
       <td>连接电脑的 USB MIDI + HID、USB 音频 DAC 输出、USB 麦克风输入、固件更新，
@@ -286,19 +286,20 @@
       <td>WAV 采样、唱盘曲目、采样器套鼓和录音。按入直到咔哒一声；再按一次取出。</td></tr>
   </table>
 
-  <h2>供电与电池</h2>
-  <p>MD-7 由内置 3.7 V 锂聚合物电池供电，通过 USB-C 充电。首次使用前请充满；
-    可以边充电边演奏。</p>
+  <h2>供电</h2>
+  <p>MD-7 没有内置电池，完全由 USB-C 供电输入接口供电。演奏前请连接 5 V / 2 A
+    的 USB-C 电源；本机在 5 V 下最大取电 2.0 A。</p>
+
+  <div class="callout">
+    <span class="label">没有内置电池</span>
+    演奏时请保持 USB-C 电源连接。5 V / 2 A 的 USB-C 移动电源是方便的便携供电方案。
+  </div>
 
   <div class="callout warn">
     <span class="label">使用正确的接口</span>
-    <b>供电输入</b> 接口只负责充电。<b>数据</b> 接口才是电脑能看到的接口。
+    <b>供电输入</b> 接口只负责供电。<b>数据</b> 接口才是电脑能看到的接口。
     如果 DAW 找不到 MD-7，请先检查你插的是哪个 USB-C 接口，再更改任何设置。
   </div>
-
-  <h3>电池保养</h3>
-  <p>尽量不要把电池完全耗尽再充电，不要长期空电存放，也不要在阳光直射或暖气旁充电。
-    如果长时间不使用，请充到大约一半，并每隔几个月检查一次。</p>
 </section>
 
 <!-- ══════════════════ 04 上手 ══════════════════ -->
@@ -312,8 +313,8 @@
     就能演奏。</p>
 
   <ol class="steps">
-    <li><b class="st">为 MD-7 充电。</b>把 5 V / 2 A 的 USB-C 电源接到 <em>供电输入</em> 接口。
-      充电时也可以演奏。</li>
+    <li><b class="st">连接电源。</b>把 5 V / 2 A 的 USB-C 电源接到 <em>供电输入</em> 接口。
+      MD-7 没有内置电池，演奏时请保持电源连接。</li>
     <li><b class="st">插入 microSD 卡（可选）。</b>使用 FAT12/16/32 或 exFAT。唱盘模式的 WAV
       文件放在卡根目录；节拍采样器可以浏览子文件夹。</li>
     <li><b class="st">开机。</b>用电源开关打开 MD-7。屏幕会显示 MD-7 启动画面和进度条，
@@ -1008,7 +1009,7 @@
       研磨性清洁剂。</li>
     <li>让液体、沙子和灰尘远离转盘、琴键和接口。外壳有通风口，不要堵住。</li>
     <li>不要把 MD-7 放在振动表面或强磁体附近。电机本身就含有强磁体。</li>
-    <li>存放在干燥处。如果从寒冷环境带入，先让它恢复到室温再充电。</li>
+    <li>存放在干燥处。如果从寒冷环境带入，先让它恢复到室温再通电使用。</li>
     <li>内部没有用户可维修的部件。打开外壳可能使保修失效，并可能破坏电机校准。</li>
   </ul>
 
@@ -1031,7 +1032,7 @@
       缩短过长的文件名。</td></tr>
     <tr><td>屏幕卡住</td><td>重新开机。如果反复出现，记录当前模式并联系支持；
       不要打开外壳。</td></tr>
-    <tr><td>长时间使用后电机变弱</td><td>让机器冷却并充电。持续高扭矩会让电机升温，
+    <tr><td>长时间使用后电机变弱</td><td>让机器冷却并检查 USB-C 电源。持续高扭矩会让电机升温，
       这是正常现象。</td></tr>
   </table>
 
@@ -1064,19 +1065,19 @@
     <tr><td>存储</td><td>microSD / microSDHC / microSDXC；FAT12/16/32 或 exFAT</td></tr>
     <tr><td>音频输出</td><td>内置扬声器；3.5 mm 立体声耳机接口；USB 音频输出</td></tr>
     <tr><td>音频输入</td><td>USB 麦克风 / 音频接口（USB 音频主机模式）</td></tr>
+    <tr><td>供电</td><td>USB-C 供电输入，5.0 V DC · 2.0 A；无内置电池</td></tr>
     <tr><td>USB</td><td>USB-C 供电输入（5.0 V DC · 2.0 A）；USB-C 数据（USB 全速）</td></tr>
     <tr><td>MIDI</td><td>USB-MIDI 与 BLE-MIDI，通道 1–16；CC 1 与 CC 7；
       HID 鼠标功能</td></tr>
     <tr><td>蓝牙</td><td>蓝牙 LE 5.0；BLE-MIDI + HID 同一广播</td></tr>
     <tr><td>Wi-Fi</td><td>2.4 GHz 802.11 b/g/n 射频；当前固件保留给未来的服务与
       固件功能</td></tr>
-    <tr><td>电池</td><td>内置 3.7 V 锂聚合物电池；通过 USB-C 充电</td></tr>
     <tr><td>LED</td><td>18 颗可寻址 RGB LED（琴键与按钮提示）</td></tr>
     <tr><td>固件</td><td>可通过 USB-C 数据接口升级</td></tr>
   </table>
 
   <p class="small">随着固件和硬件版本发布，规格可能变更，恕不另行通知。功率数据
-    指 USB-C 供电输入接口。电池续航取决于音量、LED 亮度和电机的工作量。</p>
+    指 USB-C 供电输入接口。功耗取决于音量、LED 亮度和电机的工作量。</p>
 </section>
 
 <!-- ══════════════════ 12 安全 ══════════════════ -->
@@ -1096,8 +1097,6 @@
   <ul>
     <li><b class="st">供电。</b>使用 5 V / 2 A 的 USB-C 电源。不要使用损坏的线缆、接口或
       充电器。如果外壳异常发热、有异味或异响，请断开电源。</li>
-    <li><b class="st">电池。</b>电池内置。不要刺穿、挤压、加热或拆解电池。不要把 MD-7
-      留在暴晒的车内。</li>
     <li><b class="st">磁体。</b>FOC 电机含有强磁体。请让 MD-7 远离心脏起搏器、植入式医疗设备、
       磁卡和敏感的机械手表。</li>
     <li><b class="st">运动部件。</b>通电时，让手指、头发、首饰和线缆远离转盘。不要强行转动
@@ -1108,8 +1107,7 @@
   </ul>
 
   <h2>废弃处理</h2>
-  <p>MD-7 含有锂聚合物电池和电子元件。不要把它丢进生活垃圾。请送到当地授权的
-    电子垃圾或电池回收点。</p>
+  <p>MD-7 含有电子元件。不要把它丢进生活垃圾。请送到当地授权的电子垃圾回收点。</p>
 
   <h2>支持</h2>
   <p>产品信息、固件发布和支持请访问 <b>machdevices.com</b>。保修和维修请联系

@@ -43,7 +43,7 @@
   <div class="toc">
     <div class="toc-row"><span class="n">01</span><span class="t">Meet your MD-7</span><span class="p">03</span></div>
     <div class="toc-row"><span class="n">02</span><span class="t">Controls at a glance</span><span class="p">04</span></div>
-    <div class="toc-row"><span class="n">03</span><span class="t">Ports, power and charging</span><span class="p">06</span></div>
+    <div class="toc-row"><span class="n">03</span><span class="t">Ports and power</span><span class="p">06</span></div>
     <div class="toc-row"><span class="n">04</span><span class="t">Getting started</span><span class="p">07</span></div>
     <div class="toc-row"><span class="n">05</span><span class="t">The FOC haptic discs</span><span class="p">08</span></div>
     <div class="toc-row"><span class="n">06</span><span class="t">Playing the modes</span><span class="p">10</span></div>
@@ -57,7 +57,7 @@
 
   <div class="callout">
     <span class="label">Before you start</span>
-    Charge the MD-7 through the <b>USB-C Power In</b> port with a 5 V / 2 A USB-C
+    Power the MD-7 through the <b>USB-C Power In</b> port with a 5 V / 2 A USB-C
     supply. Use the <b>USB-C Data</b> port for MIDI, audio and firmware updates —
     the two ports are not interchangeable.
   </div>
@@ -272,7 +272,7 @@
 <section class="chapter">
   <div class="chapter-head">
     <div class="num">Chapter 03</div>
-    <h1>Ports, power and charging</h1>
+    <h1>Ports and power</h1>
   </div>
 
   <p class="lead">The MD-7 has three ports — two USB-C and a stereo
@@ -289,8 +289,8 @@
   <table>
     <tr><th style="width:38mm">Port</th><th style="width:33mm">Rating / type</th><th>Use it for</th></tr>
     <tr><td>USB-C Power In</td><td>5.0 V DC · 2.0 A<br>(10 W max)</td>
-      <td>Charging the internal battery and powering the MD-7. Use a 5 V / 2 A
-      USB-C supply. A higher-power USB-C charger is safe; the MD-7 negotiates 5 V.</td></tr>
+      <td>Powering the MD-7. Use a 5 V / 2 A USB-C supply. A higher-power
+      USB-C charger is safe; the MD-7 negotiates 5 V.</td></tr>
     <tr><td>USB-C Data</td><td>USB Full-Speed device / host</td>
       <td>USB MIDI + HID to a computer, USB audio DAC out, USB microphone input,
       firmware updates, and USB-audio host mode for a self-powered speaker.</td></tr>
@@ -302,21 +302,23 @@
       it clicks; push again to remove.</td></tr>
   </table>
 
-  <h2>Power and battery</h2>
-  <p>The MD-7 runs from an internal 3.7 V lithium-polymer battery and charges over
-    USB-C. Charge it fully before the first session; you can play while charging.</p>
+  <h2>Power</h2>
+  <p>The MD-7 has no internal battery. It is powered entirely from the USB-C Power
+    In port; connect a 5 V / 2 A USB-C supply before playing. The instrument draws
+    up to 2.0 A at 5 V.</p>
+
+  <div class="callout">
+    <span class="label">No internal battery</span>
+    Keep the USB-C power supply connected while you play. A 5 V / 2 A USB-C power
+    bank is a convenient portable supply.
+  </div>
 
   <div class="callout warn">
     <span class="label">Use the right port</span>
-    The <b>Power In</b> port only charges. The <b>Data</b> port is the one a
+    The <b>Power In</b> port only supplies power. The <b>Data</b> port is the one a
     computer sees. If your DAW cannot find the MD-7, check which USB-C socket you
     used before changing any settings.
   </div>
-
-  <h3>Battery care</h3>
-  <p>Charge before the battery is completely flat, avoid storing the MD-7 empty for
-    months, and keep it out of direct sun or near a radiator. If the instrument will
-    be unused for a long time, charge it to about half and check it every few months.</p>
 </section>
 
 <!-- ══════════════════ 04 GETTING STARTED ══════════════════ -->
@@ -330,8 +332,9 @@
     computer, an app or an account to play.</p>
 
   <ol class="steps">
-    <li><b class="st">Charge the MD-7.</b> Connect a 5 V / 2 A USB-C supply to the
-      <em>Power In</em> port. You can play while it charges.</li>
+    <li><b class="st">Connect power.</b> Connect a 5 V / 2 A USB-C supply to the
+      <em>Power In</em> port. The MD-7 has no internal battery, so keep it connected
+      while you play.</li>
     <li><b class="st">Insert a microSD card (optional).</b> Use FAT12/16/32 or exFAT. WAV files
       for the Turntable go in the card's root folder; the Beat &amp; Sampler can
       browse folders.</li>
@@ -1117,7 +1120,7 @@
     <li>Do not place the MD-7 on a vibrating surface or near strong magnets. The
       motors use strong magnets of their own.</li>
     <li>Store it in a dry place. If it has been in the cold, let it reach room
-      temperature before charging.</li>
+      temperature before powering it on.</li>
     <li>There are no user-serviceable parts inside. Opening the case may void the
       warranty and can disturb the motor calibration.</li>
   </ul>
@@ -1143,7 +1146,8 @@
     <tr><td>Display is frozen</td><td>Power-cycle. If it recurs, note the mode and
       contact support; do not open the case.</td></tr>
     <tr><td>Motors feel weak after a long session</td><td>Let the unit cool and
-      charge it. Sustained high torque warms the motors; this is expected.</td></tr>
+      check the USB-C power supply. Sustained high torque warms the motors; this is
+      expected.</td></tr>
   </table>
 
   <div class="callout warn">
@@ -1183,20 +1187,20 @@
     <tr><td>Audio output</td><td>Built-in speaker; 3.5 mm stereo headphone jack;
       USB audio out</td></tr>
     <tr><td>Audio input</td><td>USB microphone / interface in USB-audio host mode</td></tr>
+    <tr><td>Power</td><td>USB-C Power In, 5.0 V DC · 2.0 A; no internal battery</td></tr>
     <tr><td>USB</td><td>USB-C Power In (5.0 V DC · 2.0 A); USB-C Data (USB Full-Speed)</td></tr>
     <tr><td>MIDI</td><td>USB-MIDI and BLE-MIDI, channels 1–16; CC 1 and CC 7;
       HID mouse features</td></tr>
     <tr><td>Bluetooth</td><td>Bluetooth LE 5.0; BLE-MIDI + HID in one advertisement</td></tr>
     <tr><td>Wi-Fi</td><td>2.4 GHz 802.11 b/g/n radio; reserved for future service
       and firmware features in the current firmware</td></tr>
-    <tr><td>Battery</td><td>Internal 3.7 V lithium-polymer; charged over USB-C</td></tr>
     <tr><td>LEDs</td><td>18 addressable RGB LEDs (key and button guidance)</td></tr>
     <tr><td>Firmware</td><td>Field-updatable over the USB-C Data port</td></tr>
   </table>
 
   <p class="small">Specifications may change without notice as firmware and hardware
-    revisions are released. Power figures refer to the USB-C Power In port. Battery
-    life depends on volume, LED brightness and how much the motors work.</p>
+    revisions are released. Power figures refer to the USB-C Power In port. Power
+    draw depends on volume, LED brightness and how much the motors work.</p>
 </section>
 
 <!-- ══════════════════ 12 SAFETY ══════════════════ -->
@@ -1218,8 +1222,6 @@
     <li><b class="st">Power.</b> Use a 5 V / 2 A USB-C supply. Do not use a damaged cable,
       connector or charger. Disconnect if the case becomes unusually hot, smells,
       or makes a noise.</li>
-    <li><b class="st">Battery.</b> The battery is built in. Do not puncture, crush, heat or
-      disassemble it. Do not leave the MD-7 in a hot car.</li>
     <li><b class="st">Magnets.</b> The FOC motors contain strong magnets. Keep the MD-7 away
       from pacemakers, implanted medical devices, magnetic cards and sensitive
       mechanical watches.</li>
@@ -1232,9 +1234,8 @@
   </ul>
 
   <h2>Disposal</h2>
-  <p>The MD-7 contains a lithium-polymer battery and electronic components. Do not
-    put it in household waste. Dispose of it at an authorised e-waste or battery
-    recycling point in your area.</p>
+  <p>The MD-7 contains electronic components. Do not put it in household waste.
+    Dispose of it at an authorised e-waste recycling point in your area.</p>
 
   <h2>Support</h2>
   <p>For product information, firmware releases and support, visit
