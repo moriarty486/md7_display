@@ -10,6 +10,10 @@
 @font-face { font-family: "MD7 SC"; font-style: normal; font-weight: 400; src: url("fonts/NotoSansSC-Subset.woff2") format("woff2"); }
 @font-face { font-family: "MD7 SC"; font-style: normal; font-weight: 500 700; src: url("fonts/NotoSansSC-Subset-Bold.woff2") format("woff2"); }
 
+/* Vulgar fractions (33 1/3) are absent from both text faces; keep them in a
+   real embedded font so the PDF never falls back to a Type 3 bitmap. */
+@font-face { font-family: "MD7 Frac"; font-style: normal; font-weight: 300 700; src: url("fonts/NotoSans-Fraction.woff2") format("woff2"); unicode-range: U+00BC-00BE, U+2044, U+2153; }
+
 @page { size: A4; margin: 0; }
 
 :root {
@@ -30,7 +34,7 @@ html, body {
   padding: 0;
   background: #070d10;
   color: var(--ink);
-  font-family: "Zilla Slab", "MD7 SC", "PingFang SC", "Hiragino Sans GB", serif;
+  font-family: "Zilla Slab", "MD7 Frac", "MD7 SC", "PingFang SC", "Hiragino Sans GB", serif;
   font-size: 9.8pt;
   line-height: 1.5;
   -webkit-print-color-adjust: exact;
@@ -118,17 +122,13 @@ cite { font-style: normal; color: var(--teal-soft); }
 }
 .cover .hero {
   position: absolute;
-  left: 0; right: 0; bottom: 0;
-  height: 128mm;
-  background-image: url("images/hero.jpg");
-  background-size: cover;
-  background-position: center 55%;
-}
-.cover .hero::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to bottom, #05090b 0%, rgba(5,9,11,0.55) 26%, rgba(5,9,11,0) 62%);
+  left: 14mm; right: 14mm; bottom: 19mm;
+  height: 104mm;
+  background-image: url("images/device_top.svg");
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  opacity: 0.9;
 }
 .cover .footer {
   position: absolute;
@@ -204,6 +204,36 @@ li::marker { color: var(--teal); }
   border: 0.25mm solid #263842;
 }
 .figure.plain img { max-height: none; object-fit: contain; background: #050b0e; }
+
+/* Line art (stripped drawings) and firmware screen captures */
+.figure.lines img {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  object-fit: contain;
+  max-height: none;
+}
+.figure.ui img {
+  border: 0.28mm solid #2d4a55;
+  border-radius: 1.6mm;
+  background: #05080a;
+  object-fit: contain;
+  max-height: none;
+  width: 100%;
+}
+.figure.narrow { width: 118mm; margin-left: auto; margin-right: auto; }
+.fig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3.4mm; align-items: start; }
+.fig-grid .cap { grid-column: 1 / -1; font-size: 7.6pt; color: var(--muted); line-height: 1.45; }
+.fig-grid .cap b { color: #cfe0e8; font-weight: 600; }
+.fig-label {
+  font-size: 7.2pt;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--teal);
+  font-weight: 700;
+  margin: 1.2mm 0 0 0;
+}
+
 .caption { margin-top: 1.4mm; font-size: 7.8pt; color: var(--muted); line-height: 1.45; }
 .caption b { color: #cfe0e8; font-weight: 600; }
 
@@ -405,4 +435,25 @@ td .idx {
 .back h1 { color: #ffffff; }
 .back .brandline { margin-bottom: 10mm; }
 .back p { color: #a9c4bf; }
-.back .fine { font-size: 7.9pt; color: #6d8c87; margin-top: 30mm; }
+.back .fine { font-size: 7.9pt; color: #6d8c87; margin-top: 12mm; }
+.back .reg { margin-top: 16mm; border-top: 0.3mm solid #1d3330; padding-top: 5.5mm; }
+.back .reg h2 {
+  margin: 0 0 2.6mm 0;
+  font-size: 9.4pt;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--teal-soft);
+  font-weight: 600;
+}
+.back .reg p { font-size: 7.6pt; line-height: 1.55; color: #94aeaa; margin-bottom: 2.2mm; }
+.back .reg p b { color: #d8eae6; font-weight: 600; }
+.back .marks { display: flex; gap: 3.4mm; margin: 3.4mm 0 3.6mm 0; }
+.back .mark {
+  border: 0.35mm solid #3a5c56;
+  border-radius: 1.4mm;
+  padding: 1.8mm 3.4mm;
+  font-size: 8.6pt;
+  letter-spacing: 0.16em;
+  color: #d8eae6;
+  font-weight: 600;
+}

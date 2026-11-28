@@ -63,6 +63,7 @@
     <div class="toc-row"><span class="n">10</span><span class="t">保养与故障排除</span><span class="p">23</span></div>
     <div class="toc-row"><span class="n">11</span><span class="t">技术规格</span><span class="p">24</span></div>
     <div class="toc-row"><span class="n">12</span><span class="t">安全与支持</span><span class="p">25</span></div>
+    <div class="toc-row"><span class="n">—</span><span class="t">法规符合性</span><span class="p">26</span></div>
   </div>
 
   <div class="callout">
@@ -95,10 +96,10 @@
     它们不是装了漂亮旋钮帽的编码器：每个转盘都由磁场定向控制（FOC）无刷电机驱动，
     因此可以回推、落入刻度、弹回、保持位置，或在你手下自由旋转。</p>
 
-  <div class="figure">
-    <img src="images/hero.jpg" alt="MD-7 顶面板">
-    <div class="caption"><b>MD-7 的演奏面板。</b>两个 FOC 转盘、一块 1.65 英寸 IPS
-      显示屏、十三个演奏键和三颗 AUX 按钮。产品图片：Mach Devices。</div>
+  <div class="figure lines" style="width:132mm;margin:2mm auto 3.4mm auto">
+    <img src="images/device_top.svg" alt="MD-7 顶面板线描图">
+    <div class="caption"><b>按实际比例绘制的 MD-7 演奏面板。</b>两个 FOC 转盘、一块
+      1.65 英寸 IPS 显示屏、十三个演奏键和三颗 AUX 按钮，每个轮廓都遵循生产图纸。</div>
   </div>
 
   <div class="cards">
@@ -353,8 +354,10 @@
     电源；本机在 5 V 下最大取电 2.0 A。</p>
 
   <div class="callout">
-    <span class="label">USB-C 供电</span>
-    演奏时请保持 USB-C 电源连接。5 V / 2 A 的 USB-C 移动电源是方便的便携供电方案。
+    <span class="label">USB-C 供电——没有电源开关</span>
+    本机没有电源开关。把 5 V / 2 A 电源接到 <b>供电输入</b> 接口，MD-7 就会开机；
+    拔掉电源即关机。演奏时请保持 USB-C 电源连接。5 V / 2 A 的 USB-C 移动电源是
+    方便的便携供电方案。
   </div>
 
   <div class="callout warn">
@@ -379,8 +382,8 @@
       MD-7 由该接口供电，演奏时请保持电源连接。</li>
     <li><b class="st">插入 microSD 卡（可选）。</b>使用 FAT12/16/32 或 exFAT。唱盘模式的 WAV
       文件放在卡根目录；节拍采样器可以浏览子文件夹。</li>
-    <li><b class="st">开机。</b>用电源开关打开 MD-7。屏幕会显示 MD-7 启动画面和进度条，
-      乐器启动并加载声音引擎。</li>
+    <li><b class="st">开机。</b>本机没有电源开关：接上 USB-C 电源后 MD-7 会立即启动。
+      屏幕会显示 MD-7 启动画面和进度条，乐器启动并加载声音引擎。</li>
     <li><b class="st">设置舒适的音量。</b>按住 <span class="kbd">Fn</span>，转动
       <span class="kbd">M1</span> 到合适的电平，然后松开 Fn。屏幕会显示当前输出：
       扬声器、耳机或 USB 音频。</li>
@@ -390,6 +393,13 @@
     <li><b class="st">演奏。</b>按下琴键。转动 M1 控制表情——弯音、调制、滤波截止或共振，
       具体取决于屏幕显示的参数。</li>
   </ol>
+
+  <div class="callout">
+    <span class="label">没有电源开关——数据线就是开关</span>
+    插上电源即开机，拔下电源即关机。没有待机按钮，也没有休眠计时，乐器要么在演奏，
+    要么已关闭。音色、音量和设置会在操作过程中自动保存，随时拔掉电源，再接上就能
+    继续上次的状态。
+  </div>
 
   <h2>你的第一个声音</h2>
   <p>在自由演奏模式中，M0 会跟随你按下的音符，同时也作为八度旋钮；M1 是表情转盘。
@@ -423,10 +433,10 @@
     控制环路的无刷电机。控制器知道转盘的位置，并能施加恰到好处的扭矩，让它感觉像
     段落旋钮、弹簧轮、自由旋转的 Jog 轮或电动唱盘。</p>
 
-  <div class="figure">
-    <img src="images/disc.jpg" alt="MD-7 转盘特写">
-    <div class="caption"><b>手下的转盘。</b>电机、传感器和控制环路协同工作，
-      因此手感可以随模式改变。产品图片：Mach Devices。</div>
+  <div class="figure lines" style="width:62mm;margin:2mm auto 3.4mm auto">
+    <img src="images/disc_lines.svg" alt="FOC 转盘线描图">
+    <div class="caption" style="text-align:center"><b>一个转盘。</b>电机、磁环、
+      角度传感器和 36 格参考边——控制环路读取这一切，因此手感可以随模式改变。</div>
   </div>
 
   <h2>为什么 FOC 很重要</h2>
@@ -484,8 +494,8 @@
   <div class="callout danger">
     <span class="label">不要强行转动转盘</span>
     电机的力量足以抵抗刻意的推压。不要侧向撬动转盘、不要让它跌落，也不要把它当作
-    提手。如果转盘和你“较劲”，先检查当前模式，然后重新开机。如果仍然不对，
-    请运行 <em>设置 → Disc Notch Zero</em>。
+    提手。如果转盘和你“较劲”，先检查当前模式，然后拔掉电源等几秒再接上。
+    如果仍然不对，请运行 <em>设置 → Disc Notch Zero</em>。
   </div>
 </section>
 
@@ -523,10 +533,11 @@
     卡音。你的音色、音量与设置会被保存，关机后再次开机仍会恢复。
   </div>
 
-  <figure class="figure">
-    <img src="images/screen.jpg" alt="MD-7 显示屏特写">
-    <div class="caption"><b>屏幕确认你的手在做什么。</b>428 × 142 的 IPS 面板显示
-      模式、参数值和播放状态。产品图片：Mach Devices；界面为开发中渲染图。</div>
+  <figure class="figure ui">
+    <img src="images/ui/nav_menu.svg" alt="MD-7 屏幕显示模式导航器">
+    <div class="caption"><b>按住 Fn，屏幕就变成模式导航器。</b>固件截屏，
+      428 × 142 像素：高亮的一行是你即将进入的模式，右侧的旋钮是该模式的音量，
+      松开 Fn 之前用 M1 调整。</div>
   </figure>
 </section>
 
@@ -541,6 +552,13 @@
 
   <p class="lead">自由演奏是这台乐器最直接的一面：十二个琴键、一个表情转盘，
     以及一个随转动立即加载的 258 种音色库。</p>
+
+  <div class="figure ui fig-grid" style="width:142mm;margin:2.2mm auto 3mm auto">
+    <img src="images/ui/free_play.svg" alt="自由演奏界面，显示音色名与表情参数">
+    <img src="images/ui/sound_fx.svg" alt="音色浏览器界面，列出音色条目">
+    <div class="cap"><b>左：</b>演奏界面——音色、M1 的十二种角色以及当前选中的角色。
+      <b>右：</b>音色浏览器；高亮到哪个音色就立即加载哪个。</div>
+  </div>
 
   <h2>演奏</h2>
   <ul>
@@ -575,8 +593,8 @@
 
   <div class="callout">
     <span class="label">会停住的表情</span>
-    弯音和调制在松手后回到中心。滤波、共振、包络和 ADSR 控件会停在你放下的位置，
-    因此你可以先塑造音色，再用双手演奏它。
+    弯音和调制会回到中心；滤波、共振、包络和 ADSR 停在你放下的位置，
+    方便你先塑造音色再演奏。
   </div>
 </section>
 
@@ -591,6 +609,12 @@
 
   <p class="lead">一台十六步、七声部的鼓机，播放头是一个实体转盘。电机每拍前进一格，
     并在强拍上推得更用力，因此你不用盯着屏幕也能感受到小节。</p>
+
+  <div class="figure ui" style="width:172mm;margin:2.4mm auto 3.6mm auto">
+    <img src="images/ui/drum_looper.svg" alt="鼓循环器界面，显示十六步图案">
+    <div class="caption"><b>图案，以及手所在的播放头。</b>左边是七个声部，横向是十六步；
+      实心方块是音符，亮起的一列是电机刚刚推进到的步。速度和当前小节留在顶行。</div>
+  </div>
 
   <h2>做一段节拍</h2>
   <ol>
@@ -742,6 +766,12 @@
   <p class="lead">加载一个 WAV，右转盘就变成 33⅓ RPM 的电动唱盘。音频不跟随推子——
     它的播放速率跟随转盘的实测速度。用手让它减速，按住它让文件冻结，反向旋转让它倒放。</p>
 
+  <div class="figure ui" style="width:172mm;margin:2.4mm auto 3.6mm auto">
+    <img src="images/ui/turntable.svg" alt="唱盘界面，显示文件、位置与音高">
+    <div class="caption"><b>唱盘读数。</b>左边是文件名与位置，中间是 M0 音高滑杆，
+      右边是唱盘和它的位置指针——AUX1、AUX2、AUX3 的功能印在屏幕顶边。</div>
+  </div>
+
   <h2>加载曲目</h2>
   <ol>
     <li>按 <span class="kbd">AUX2</span> 打开 WAV 浏览器。文件必须放在 microSD 卡
@@ -783,6 +813,12 @@
   <p class="lead">这个页面决定音符发往哪里，以及转盘为连接的电脑做什么。转盘不是
     本页面的控件——它们正是本页面配置的对象，因此你可以在设置时直接感受映射。</p>
 
+  <div class="figure ui" style="width:100mm;margin:2.2mm auto 3mm auto">
+    <img src="images/ui/midi_usb.svg" alt="MIDI / USB 设置界面，显示传输状态与转盘映射">
+    <div class="caption"><b>两种传输同在一页：</b>蓝牙与 USB 状态、MIDI 通道，
+      以及每个转盘的手感与功能。</div>
+  </div>
+
   <h2>列表项</h2>
   <table>
     <tr><th style="width:34mm">行</th><th>数值</th><th>含义</th></tr>
@@ -799,10 +835,10 @@
 
   <h2>编辑</h2>
   <ul>
-    <li><span class="kbd">AUX1</span> / <span class="kbd">C</span> —— 下一行</li>
-    <li><span class="kbd">AUX2</span> / <span class="kbd">C#</span> —— 上一行</li>
-    <li><span class="kbd">AUX3</span> / <span class="kbd">D#</span> —— 数值向前</li>
-    <li><span class="kbd">D</span> —— 数值向后</li>
+    <li><span class="kbd">AUX1</span> / <span class="kbd">C</span> —— 下一行；
+      <span class="kbd">AUX2</span> / <span class="kbd">C#</span> —— 上一行</li>
+    <li><span class="kbd">AUX3</span> / <span class="kbd">D#</span> —— 数值向前；
+      <span class="kbd">D</span> —— 数值向后</li>
   </ul>
 
   <p>同一时间只能启用一种传输方式。蓝牙开启时，USB 行会变灰并拒绝开启，反之亦然。
@@ -859,7 +895,7 @@
   <div class="callout warn">
     <span class="label">校准会被保存</span>
     零点存储在乐器内部。只有当转盘的中心或范围感觉不对时才需要重新校准；
-    普通关机不会清除校准。
+    拔掉电源不会清除校准。
   </div>
 </section>
 
@@ -1081,7 +1117,7 @@
     <tr><td>没有声音</td><td>按住 Fn 并转动 M1；检查输出名称和电平。拔掉耳机测试
       扬声器。确认你处于演奏模式。</td></tr>
     <tr><td>转盘手感松、紧或偏心</td><td>运行 <em>设置 → Disc Notch Zero</em>。
-      如果仍然存在，重新开机并避免强行转动。</td></tr>
+      如果仍然存在，拔掉电源等几秒再接上，并避免强行转动。</td></tr>
     <tr><td>找不到蓝牙设备</td><td>把 Bluetooth 设为 On，确认该行显示
       <em>Advertise</em>。关闭 USB。在旧主机上“忽略”MD-7 后重新配对。</td></tr>
     <tr><td>电脑看不到 USB MIDI</td><td>使用 <b>数据</b> 接口，而不是供电输入。
@@ -1092,8 +1128,8 @@
       并确保唱盘 WAV 在根目录。</td></tr>
     <tr><td>某个采样无法加载</td><td>确认它是 16 位 PCM WAV，而不是 MP3 或压缩 WAV。
       缩短过长的文件名。</td></tr>
-    <tr><td>屏幕卡住</td><td>重新开机。如果反复出现，记录当前模式并联系支持；
-      不要打开外壳。</td></tr>
+    <tr><td>屏幕卡住</td><td>拔掉电源线，等几秒再重新接上。如果反复出现，
+      记录当前模式并联系支持；不要打开外壳。</td></tr>
     <tr><td>长时间使用后电机变弱</td><td>让机器冷却并检查 USB-C 电源。持续高扭矩会让电机升温，
       这是正常现象。</td></tr>
   </table>
@@ -1172,7 +1208,8 @@
   <p>MD-7 含有电子元件。不要把它丢进生活垃圾。请送到当地授权的电子垃圾回收点。</p>
 
   <h2>支持</h2>
-  <p>产品信息、固件发布和支持请访问 <b>machdevices.com</b>。保修和维修请联系
+  <p>产品信息、固件发布和支持请访问 <b>machdevices.com</b>。包括 CE-RED 与 FCC
+    符合性在内的法规说明位于最后一页。保修和维修请联系
     卖家，或通过订单中提供的联系方式联系 Mach Devices。</p>
 
   <div class="callout">
@@ -1188,8 +1225,25 @@
   <h1>MD-7</h1>
   <p class="lead" style="color:#cfe4df">你的配乐。你的日程。你的口袋。</p>
   <p>两个转盘，258 种音色，以及一双知道自己在哪里的手。</p>
+  <div class="reg">
+    <h2>法规符合性</h2>
+    <div class="marks">
+      <span class="mark">CE · RED</span>
+      <span class="mark">FCC</span>
+    </div>
+    <p><b>CE —— 无线电设备指令。</b>MD-7 符合指令 2014/53/EU（无线电设备），
+      并已针对无线电频谱、电磁兼容性和安全方面的适用协调标准完成测试。
+      仪器上贴有 CE 标志。</p>
+    <p><b>FCC。</b>本设备符合 FCC 规则第 15 部分。其运行需满足两个条件：
+      本设备不会造成有害干扰；本设备必须接受任何收到的干扰，
+      包括可能导致非预期运行的干扰。</p>
+    <p>MD-7 内置蓝牙 LE 与 2.4 GHz Wi-Fi 无线电，已按正常手持与桌面使用条件
+      评估射频暴露。未经 Mach Devices 明确许可的更改或改装，
+      可能导致用户失去操作本设备的授权。</p>
+  </div>
+
   <p class="fine">machdevices.com<br>
-    产品图片：Mach Devices。本手册为 MD-7 编写。所述功能反映当前固件；
+    插图为按生产零件描绘的线稿。本手册为 MD-7 编写。所述功能反映当前固件；
     更新可能会改变细节。© Mach Devices。所有商标归其各自所有者所有。</p>
 </div>
 

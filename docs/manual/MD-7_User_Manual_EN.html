@@ -53,6 +53,7 @@
     <div class="toc-row"><span class="n">10</span><span class="t">Care and troubleshooting</span><span class="p">23</span></div>
     <div class="toc-row"><span class="n">11</span><span class="t">Specifications</span><span class="p">24</span></div>
     <div class="toc-row"><span class="n">12</span><span class="t">Safety and support</span><span class="p">25</span></div>
+    <div class="toc-row"><span class="n">—</span><span class="t">Regulatory compliance</span><span class="p">26</span></div>
   </div>
 
   <div class="callout">
@@ -89,11 +90,11 @@
     push back, click into detents, spring back, hold a position, or spin freely under
     your hand.</p>
 
-  <div class="figure">
-    <img src="images/hero.jpg" alt="MD-7 top panel">
-    <div class="caption"><b>The MD-7 performance surface.</b> Two FOC discs, a 1.65-inch
-      IPS display, a 13-key playing surface and three AUX buttons. Product image:
-      Mach Devices.</div>
+  <div class="figure lines" style="width:132mm;margin:2mm auto 3.4mm auto">
+    <img src="images/device_top.svg" alt="MD-7 top panel line drawing">
+    <div class="caption"><b>The MD-7 performance surface, drawn to scale.</b>
+      Two FOC discs, a 1.65-inch IPS display, a 13-key playing surface and three AUX
+      buttons. Every outline follows the production drawing.</div>
   </div>
 
   <div class="cards">
@@ -372,9 +373,11 @@
     up to 2.0 A at 5 V.</p>
 
   <div class="callout">
-    <span class="label">USB-C powered</span>
-    Keep the USB-C power supply connected while you play. A 5 V / 2 A USB-C power
-    bank is a convenient portable supply.
+    <span class="label">USB-C powered — no power switch</span>
+    There is no power switch. Connecting a 5 V / 2 A supply to <b>Power In</b>
+    switches the MD-7 on; unplugging it switches the MD-7 off. Keep the supply
+    connected while you play. A 5 V / 2 A USB-C power bank is a convenient portable
+    supply.
   </div>
 
   <div class="callout warn">
@@ -402,9 +405,10 @@
     <li><b class="st">Insert a microSD card (optional).</b> Use FAT12/16/32 or exFAT. WAV files
       for the Turntable go in the card's root folder; the Beat &amp; Sampler can
       browse folders.</li>
-    <li><b class="st">Power on.</b> Turn the MD-7 on with its power switch. The display
-      shows the MD-7 splash screen and a boot bar while the instrument starts
-      and loads the sound engine.</li>
+    <li><b class="st">Power on.</b> There is no power switch: the MD-7 starts as
+      soon as the USB-C supply is connected. The display shows the MD-7 splash
+      screen and a boot bar while the instrument starts and loads the sound
+      engine.</li>
     <li><b class="st">Set a comfortable volume.</b> Hold <span class="kbd">Fn</span>, turn
       <span class="kbd">M1</span> to the level you want, then release Fn. The
       display names the active output — Speaker, Headphones or USB-Audio.</li>
@@ -414,6 +418,14 @@
     <li><b class="st">Play.</b> Press the keys. Turn M1 for expression — bend, modulation,
       filter cutoff or resonance, depending on the parameter shown on screen.</li>
   </ol>
+
+  <div class="callout">
+    <span class="label">No power switch — the cable is the switch</span>
+    Plug in to switch on, unplug to switch off. There is no standby button and no
+    sleep timer, so the instrument is either playing or off. Patch, volume and
+    settings are saved as you work: unplug at any time and reconnect to carry on
+    where you left off.
+  </div>
 
   <h2>Your first sound</h2>
   <p>In Free Play, M0 follows the notes you press and also works as an octave knob;
@@ -454,11 +466,11 @@
     make it feel like a detented knob, a spring wheel, a free-spinning jog or a
     motorised turntable platter.</p>
 
-  <div class="figure">
-    <img src="images/disc.jpg" alt="MD-7 disc close-up">
-    <div class="caption"><b>A disc under your hand.</b> The motor, sensor and
-      control loop work together, so the feel can change from one mode to the next.
-      Product image: Mach Devices.</div>
+  <div class="figure lines" style="width:62mm;margin:2mm auto 3.4mm auto">
+    <img src="images/disc_lines.svg" alt="FOC disc line drawing">
+    <div class="caption" style="text-align:center"><b>One disc.</b> Motor, magnet
+      ring, angle sensor and a 36-notch reference rim — the control loop reads all
+      of it, so the feel can change from one mode to the next.</div>
   </div>
 
   <h2>Why FOC matters</h2>
@@ -524,7 +536,8 @@
     <span class="label">Do not force the discs</span>
     The motors are strong enough to resist a deliberate push. Never lever a disc
     sideways, drop the instrument on it, or use it as a handle. If a disc fights you,
-    check the current mode, then power-cycle. If it still feels wrong, run
+    check the current mode, then unplug the power for a few seconds and reconnect.
+    If it still feels wrong, run
     <em>Settings → Disc Notch Zero</em> (see Settings → Disc Notch Zero).
   </div>
 </section>
@@ -566,11 +579,12 @@
     are saved and return after power-off.
   </div>
 
-  <figure class="figure">
-    <img src="images/screen.jpg" alt="MD-7 display close-up">
-    <div class="caption"><b>The display confirms what your hand is doing.</b> The
-      428 × 142 IPS panel shows the mode, parameter values and transport state.
-      Product image: Mach Devices; UI shown is a development render.</div>
+  <figure class="figure ui">
+    <img src="images/ui/nav_menu.svg" alt="MD-7 display showing the mode navigator">
+    <div class="caption"><b>Hold Fn and the display becomes a mode navigator.</b>
+      Firmware capture, 428 × 142 pixels: the highlighted row is the mode you are
+      about to enter, and the dial on the right is that mode's volume, set with M1
+      before you let go of Fn.</div>
   </figure>
 </section>
 
@@ -585,6 +599,14 @@
 
   <p class="lead">Free Play is the instrument at its most direct: twelve keys, one
     expressive disc, and a bank of 258 sounds that loads as you turn.</p>
+
+  <div class="figure ui fig-grid" style="width:152mm;margin:2.2mm auto 3mm auto">
+    <img src="images/ui/free_play.svg" alt="Free Play screen with patch name and expression parameters">
+    <img src="images/ui/sound_fx.svg" alt="Sound browser screen listing patches">
+    <div class="cap"><b>Left:</b> the playing screen — patch, the twelve M1 roles and
+      the active one. <b>Right:</b> the sound browser; each patch loads as it is
+      highlighted.</div>
+  </div>
 
   <h2>Playing</h2>
   <ul>
@@ -645,6 +667,14 @@
   <p class="lead">A sixteen-step, seven-voice drum machine where the playhead is a
     physical disc. The motor steps one notch per beat and pushes harder on the
     downbeat, so you can feel the bar without watching a screen.</p>
+
+  <div class="figure ui" style="width:172mm;margin:2.4mm auto 3.6mm auto">
+    <img src="images/ui/drum_looper.svg" alt="Drum Looper screen showing a sixteen-step pattern">
+    <div class="caption"><b>The pattern, with the playhead where your hand is.</b>
+      Seven voices on the left, sixteen steps across; the filled blocks are the hits
+      and the bright column is the step the motor has just moved to. Tempo and bar
+      count stay in the top row.</div>
+  </div>
 
   <h2>Making a beat</h2>
   <ol>
@@ -816,6 +846,13 @@
     measured speed. Slow it with your hand, hold it still to freeze the file, spin it
     backwards to play in reverse.</p>
 
+  <div class="figure ui" style="width:172mm;margin:2.4mm auto 3.6mm auto">
+    <img src="images/ui/turntable.svg" alt="Turntable screen showing file, position and pitch">
+    <div class="caption"><b>Deck readout.</b> File name and position on the left, the
+      M0 pitch slider in the middle, and the platter with its position needle on the
+      right — AUX1, AUX2 and AUX3 functions are printed along the top edge.</div>
+  </div>
+
   <h2>Loading a track</h2>
   <ol>
     <li>Press <span class="kbd">AUX2</span> to open the WAV browser. Files must be
@@ -860,6 +897,12 @@
     connected computer. The discs are not the page's controls — they are what the
     page configures, so you can feel a mapping while you set it up.</p>
 
+  <div class="figure ui" style="width:100mm;margin:2.2mm auto 3mm auto">
+    <img src="images/ui/midi_usb.svg" alt="MIDI / USB settings screen showing transport state and disc mapping">
+    <div class="caption"><b>Both transports on one page:</b> Bluetooth and USB
+      state, MIDI channel, and the feel and function of each disc.</div>
+  </div>
+
   <h2>The rows</h2>
   <table>
     <tr><th style="width:34mm">Row</th><th>Values</th><th>Meaning</th></tr>
@@ -876,10 +919,10 @@
 
   <h2>Editing</h2>
   <ul>
-    <li><span class="kbd">AUX1</span> / <span class="kbd">C</span> — next row</li>
-    <li><span class="kbd">AUX2</span> / <span class="kbd">C#</span> — previous row</li>
-    <li><span class="kbd">AUX3</span> / <span class="kbd">D#</span> — value forward</li>
-    <li><span class="kbd">D</span> — value back</li>
+    <li><span class="kbd">AUX1</span> / <span class="kbd">C</span> next row ·
+      <span class="kbd">AUX2</span> / <span class="kbd">C#</span> previous row</li>
+    <li><span class="kbd">AUX3</span> / <span class="kbd">D#</span> value forward ·
+      <span class="kbd">D</span> value back</li>
   </ul>
 
   <p>Only one transport can be on at a time. While Bluetooth is on, the USB row is
@@ -946,7 +989,7 @@
   <div class="callout warn">
     <span class="label">Calibration is persistent</span>
     The zero point is stored in the instrument. Recalibrate only if a disc's centre
-    or range feels wrong; a normal power cycle does not erase it.
+    or range feels wrong; unplugging the power does not erase it.
   </div>
 </section>
 
@@ -1195,7 +1238,8 @@
     <tr><td>No sound</td><td>Hold Fn and turn M1; check the output name and level.
       Unplug headphones to test the speaker. Make sure you are in a playing mode.</td></tr>
     <tr><td>A disc feels loose, stiff or off-centre</td><td>Run <em>Settings → Disc
-      Notch Zero</em>. If it persists, power-cycle and avoid forcing the disc.</td></tr>
+      Notch Zero</em>. If it persists, unplug power for a few seconds, reconnect and
+      avoid forcing the disc.</td></tr>
     <tr><td>Bluetooth device not found</td><td>Set Bluetooth to On and confirm the
       row says <em>Advertise</em>. Turn USB off. “Forget” the MD-7 on the old host
       and pair again.</td></tr>
@@ -1207,7 +1251,8 @@
       card, and keep Turntable WAVs in the root folder.</td></tr>
     <tr><td>A sample will not load</td><td>Check it is 16-bit PCM WAV, not MP3 or a
       compressed WAV. Shorten very long file names.</td></tr>
-    <tr><td>Display is frozen</td><td>Power-cycle. If it recurs, note the mode and
+    <tr><td>Display is frozen</td><td>Unplug the power cable, wait a few seconds and
+      reconnect. If it recurs, note the mode and
       contact support; do not open the case.</td></tr>
     <tr><td>Motors feel weak after a long session</td><td>Let the unit cool and
       check the USB-C power supply. Sustained high torque warms the motors; this is
@@ -1303,7 +1348,8 @@
 
   <h2>Support</h2>
   <p>For product information, firmware releases and support, visit
-    <b>machdevices.com</b>. For warranty and service, contact the seller or Mach
+    <b>machdevices.com</b>. Regulatory notices, including CE-RED and FCC compliance,
+    are on the last page. For warranty and service, contact the seller or Mach
     Devices through the contact details supplied with your order.</p>
 
   <div class="callout">
@@ -1319,9 +1365,31 @@
   <h1>MD-7</h1>
   <p class="lead" style="color:#cfe4df">Your soundtrack. Your schedule. Your pocket.</p>
   <p>Two discs, 258 sounds, and a hand that knows where it is going.</p>
+
+  <div class="reg">
+    <h2>Regulatory compliance</h2>
+    <div class="marks">
+      <span class="mark">CE · RED</span>
+      <span class="mark">FCC</span>
+    </div>
+    <p><b>CE — Radio Equipment Directive.</b> The MD-7 conforms to Directive
+      2014/53/EU (radio equipment) and has been tested against the applicable
+      harmonised standards for radio spectrum, electromagnetic compatibility and
+      safety. The CE marking is affixed to the instrument.</p>
+    <p><b>FCC.</b> This device complies with Part 15 of the FCC Rules. Operation is
+      subject to two conditions: this device may not cause harmful interference, and
+      it must accept any received interference, including interference that may cause
+      undesired operation.</p>
+    <p>The MD-7 contains a Bluetooth LE and 2.4 GHz Wi-Fi radio and has been assessed
+      for radio-frequency exposure in normal handheld and desktop use. Changes or
+      modifications not expressly approved by Mach Devices could void the user's
+      authority to operate the equipment.</p>
+  </div>
+
   <p class="fine">machdevices.com<br>
-    Product images: Mach Devices. Manual text and layout prepared for the MD-7.
-    Features described reflect the current firmware; updates may change details.
+    Illustrations are line drawings traced from the production part. Manual text and
+    layout prepared for the MD-7. Features described reflect the current firmware;
+    updates may change details.
     © Mach Devices. All trademarks belong to their respective owners.</p>
 </div>
 
