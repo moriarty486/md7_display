@@ -1,23 +1,18 @@
 <svg class="cmap" viewBox="-4 -4 513 317" xmlns="http://www.w3.org/2000/svg" role="img">
 <defs>
-  <radialGradient id="discg" cx="38%" cy="30%" r="74%">
-    <stop offset="0%" stop-color="#213540"/>
-    <stop offset="58%" stop-color="#16262e"/>
-    <stop offset="100%" stop-color="#0b151a"/>
-  </radialGradient>
   <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1">
     <stop offset="0%" stop-color="#061013"/>
     <stop offset="100%" stop-color="#02080a"/>
   </linearGradient>
 </defs>
 <rect x="3.0" y="3.0" width="498.94" height="302.78" rx="11.1" fill="#0b1419" stroke="#2c414c" stroke-width="1.1"/>
-<circle cx="133.13" cy="97.98" r="88.16" fill="url(#discg)" stroke="#3a5664" stroke-width="1.1"/>
+<circle cx="133.13" cy="97.98" r="88.16" fill="#16262e" stroke="#3a5664" stroke-width="1.1"/>
 <circle cx="133.13" cy="97.98" r="79.16" fill="none" stroke="#233743" stroke-width="0.8"/>
 <rect x="131.23" y="15.320000000000007" width="3.8" height="11" rx="1.9" fill="#00e0bd"/>
 <circle cx="133.13" cy="97.98" r="22.8" fill="#101d23" stroke="#3a5664" stroke-width="0.9"/>
 <text x="133.13" y="99.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="14" font-weight="600" fill="#eaf6f9">M0</text>
 <text x="133.13" y="110.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6" letter-spacing="1.3" fill="#7c93a0">DISC</text>
-<circle cx="371.81" cy="97.98" r="88.16" fill="url(#discg)" stroke="#3a5664" stroke-width="1.1"/>
+<circle cx="371.81" cy="97.98" r="88.16" fill="#16262e" stroke="#3a5664" stroke-width="1.1"/>
 <circle cx="371.81" cy="97.98" r="79.16" fill="none" stroke="#233743" stroke-width="0.8"/>
 <rect x="369.91" y="15.320000000000007" width="3.8" height="11" rx="1.9" fill="#00e0bd"/>
 <circle cx="371.81" cy="97.98" r="22.8" fill="#101d23" stroke="#3a5664" stroke-width="0.9"/>
