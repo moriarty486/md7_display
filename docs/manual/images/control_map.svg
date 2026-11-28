@@ -1,0 +1,60 @@
+<svg class="cmap" viewBox="-4 -4 513 317" xmlns="http://www.w3.org/2000/svg" role="img">
+<defs>
+  <radialGradient id="discg" cx="38%" cy="30%" r="74%">
+    <stop offset="0%" stop-color="#213540"/>
+    <stop offset="58%" stop-color="#16262e"/>
+    <stop offset="100%" stop-color="#0b151a"/>
+  </radialGradient>
+  <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#061013"/>
+    <stop offset="100%" stop-color="#02080a"/>
+  </linearGradient>
+</defs>
+<rect x="3.0" y="3.0" width="498.94" height="302.78" rx="11.1" fill="#0b1419" stroke="#2c414c" stroke-width="1.1"/>
+<circle cx="133.13" cy="97.98" r="88.16" fill="url(#discg)" stroke="#3a5664" stroke-width="1.1"/>
+<circle cx="133.13" cy="97.98" r="79.16" fill="none" stroke="#233743" stroke-width="0.8"/>
+<rect x="131.23" y="15.320000000000007" width="3.8" height="11" rx="1.9" fill="#00e0bd"/>
+<circle cx="133.13" cy="97.98" r="22.8" fill="#101d23" stroke="#3a5664" stroke-width="0.9"/>
+<text x="133.13" y="99.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="14" font-weight="600" fill="#eaf6f9">M0</text>
+<text x="133.13" y="110.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6" letter-spacing="1.3" fill="#7c93a0">DISC</text>
+<circle cx="371.81" cy="97.98" r="88.16" fill="url(#discg)" stroke="#3a5664" stroke-width="1.1"/>
+<circle cx="371.81" cy="97.98" r="79.16" fill="none" stroke="#233743" stroke-width="0.8"/>
+<rect x="369.91" y="15.320000000000007" width="3.8" height="11" rx="1.9" fill="#00e0bd"/>
+<circle cx="371.81" cy="97.98" r="22.8" fill="#101d23" stroke="#3a5664" stroke-width="0.9"/>
+<text x="371.81" y="99.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="14" font-weight="600" fill="#eaf6f9">M1</text>
+<text x="371.81" y="110.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6" letter-spacing="1.3" fill="#7c93a0">DISC</text>
+<text x="224.12" y="159.09" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6.4" font-weight="600" letter-spacing=".3" fill="#7ff2df">AUX1</text>
+<line x1="224.12" y1="160.59" x2="224.12" y2="163.39000000000001" stroke="#2f7d74" stroke-width="0.7"/>
+<circle cx="224.12" cy="171.96" r="7.37" fill="#0e1c22" stroke="#00e0bd" stroke-width="1.2"/>
+<circle cx="224.12" cy="171.96" r="2.6" fill="#00e0bd" opacity=".6"/>
+<text x="252.47" y="159.09" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6.4" font-weight="600" letter-spacing=".3" fill="#7ff2df">AUX2</text>
+<line x1="252.47" y1="160.59" x2="252.47" y2="163.39000000000001" stroke="#2f7d74" stroke-width="0.7"/>
+<circle cx="252.47" cy="171.96" r="7.37" fill="#0e1c22" stroke="#00e0bd" stroke-width="1.2"/>
+<circle cx="252.47" cy="171.96" r="2.6" fill="#00e0bd" opacity=".6"/>
+<text x="280.82" y="159.09" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6.4" font-weight="600" letter-spacing=".3" fill="#7ff2df">AUX3</text>
+<line x1="280.82" y1="160.59" x2="280.82" y2="163.39000000000001" stroke="#2f7d74" stroke-width="0.7"/>
+<circle cx="280.82" cy="171.96" r="7.37" fill="#0e1c22" stroke="#00e0bd" stroke-width="1.2"/>
+<circle cx="280.82" cy="171.96" r="2.6" fill="#00e0bd" opacity=".6"/>
+<rect x="38.3" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="63.8" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">C#</text>
+<rect x="92.2" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="117.7" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">D#</text>
+<rect x="199.9" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="225.4" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">F#</text>
+<rect x="253.7" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="279.2" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">G#</text>
+<rect x="307.6" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="333.1" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">A#</text>
+<rect x="11.4" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="36.9" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">C</text>
+<rect x="65.2" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="90.7" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">D</text>
+<rect x="119.1" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="144.6" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">E</text>
+<rect x="172.9" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="198.4" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">F</text>
+<rect x="226.8" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="252.3" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">G</text>
+<rect x="280.7" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="306.2" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">A</text>
+<rect x="334.5" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="360.0" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">B</text>
+<rect x="388.4" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="413.9" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">C5</text>
+<rect x="442.2" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#0b2b28" stroke="#1f5952" stroke-width="0.9"/><text x="467.7" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#7ff2df">Fn</text>
+<rect x="361.6" y="189.5" width="134.9" height="53.9" rx="3.6" fill="url(#scr)" stroke="#3f5f6c" stroke-width="1"/>
+<text x="368.6" y="203.0" font-family="Zilla Slab, serif" font-size="8.6" font-weight="600" fill="#00ffcc">1.65&#8243; IPS</text>
+<text x="368.6" y="212.0" font-family="Zilla Slab, serif" font-size="6.2" letter-spacing=".4" fill="#5f8f89">428 &#215; 142</text>
+<rect x="368.6" y="217.5" width="16" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.7"/>
+<rect x="368.6" y="222.7" width="26" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.58"/>
+<rect x="368.6" y="227.9" width="20" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.45999999999999996"/>
+<rect x="368.6" y="233.1" width="34" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.33999999999999997"/>
+<rect x="470.5" y="198.5" width="18" height="26" rx="1.4" fill="none" stroke="#245049" stroke-width="0.8"/>
+</svg>

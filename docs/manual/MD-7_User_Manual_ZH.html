@@ -5,7 +5,7 @@
 <title>MD-7 用户手册 — 简体中文</title>
 <link rel="stylesheet" href="manual.css">
 <style>
-  body { font-size: 10.25pt; line-height: 1.72; }
+  body { font-size: 9.95pt; line-height: 1.68; }
   h1 { letter-spacing: 0.01em; }
   h2 { letter-spacing: 0.01em; }
   .lead { line-height: 1.65; }
@@ -53,22 +53,22 @@
   <div class="toc">
     <div class="toc-row"><span class="n">01</span><span class="t">认识你的 MD-7</span><span class="p">03</span></div>
     <div class="toc-row"><span class="n">02</span><span class="t">控制总览</span><span class="p">04</span></div>
-    <div class="toc-row"><span class="n">03</span><span class="t">接口与供电</span><span class="p">06</span></div>
-    <div class="toc-row"><span class="n">04</span><span class="t">快速上手</span><span class="p">07</span></div>
-    <div class="toc-row"><span class="n">05</span><span class="t">FOC 触觉转盘</span><span class="p">08</span></div>
-    <div class="toc-row"><span class="n">06</span><span class="t">模式详解</span><span class="p">10</span></div>
-    <div class="toc-row"><span class="n">07</span><span class="t">蓝牙与 Wi-Fi</span><span class="p">18</span></div>
-    <div class="toc-row"><span class="n">08</span><span class="t">连接电脑</span><span class="p">20</span></div>
-    <div class="toc-row"><span class="n">09</span><span class="t">SD 卡与 WAV 文件</span><span class="p">21</span></div>
-    <div class="toc-row"><span class="n">10</span><span class="t">保养与故障排除</span><span class="p">22</span></div>
-    <div class="toc-row"><span class="n">11</span><span class="t">技术规格</span><span class="p">23</span></div>
-    <div class="toc-row"><span class="n">12</span><span class="t">安全与支持</span><span class="p">24</span></div>
+    <div class="toc-row"><span class="n">03</span><span class="t">接口与供电</span><span class="p">07</span></div>
+    <div class="toc-row"><span class="n">04</span><span class="t">快速上手</span><span class="p">08</span></div>
+    <div class="toc-row"><span class="n">05</span><span class="t">FOC 触觉转盘</span><span class="p">09</span></div>
+    <div class="toc-row"><span class="n">06</span><span class="t">模式详解</span><span class="p">11</span></div>
+    <div class="toc-row"><span class="n">07</span><span class="t">蓝牙与 Wi-Fi</span><span class="p">19</span></div>
+    <div class="toc-row"><span class="n">08</span><span class="t">连接电脑</span><span class="p">21</span></div>
+    <div class="toc-row"><span class="n">09</span><span class="t">SD 卡与 WAV 文件</span><span class="p">22</span></div>
+    <div class="toc-row"><span class="n">10</span><span class="t">保养与故障排除</span><span class="p">23</span></div>
+    <div class="toc-row"><span class="n">11</span><span class="t">技术规格</span><span class="p">24</span></div>
+    <div class="toc-row"><span class="n">12</span><span class="t">安全与支持</span><span class="p">25</span></div>
   </div>
 
   <div class="callout">
     <span class="label">开始之前</span>
     请通过 <b>USB-C 供电输入</b> 接口，使用 5 V / 2 A 的 USB-C 电源为 MD-7 供电。
-    <b>USB-C 数据</b> 接口用于 MIDI、音频和固件更新——两个接口不能互换。
+    <b>USB-C 数据</b> 接口用于 MIDI 和音频——两个接口不能互换。
   </div>
 
   <div class="quick">
@@ -130,7 +130,8 @@
 
   <div class="callout">
     <span class="label">持续进化</span>
-    固件可通过 USB-C 数据接口更新。最新版本说明和功能请访问 machdevices.com。
+    固件通过 USB-C 更新——哪个接口负责哪块板，请见第 03 章。最新版本说明请访问
+    machdevices.com。
   </div>
 </section>
 
@@ -142,35 +143,9 @@
   </div>
 
   <p class="lead">演奏所需的一切都在顶面板上：两个转盘、一块显示屏、十二个半音键、
-    一个高音 C 键、Fn 键和三颗 AUX 按钮。下图显示控制分组；你手上这台机器的外观
-    可能略有不同。</p>
+    一个高音 C 键、Fn 键和三颗 AUX 按钮。下图按量产图纸绘制，每个控件的位置和尺寸
+    都与实物一致。</p>
 
-  <div class="map">
-    <div class="map-row">
-      <div class="map-discs">
-        <div class="map-disc"><b>M0</b><span>左转盘</span></div>
-        <div class="map-disc"><b>M1</b><span>右转盘</span></div>
-      </div>
-      <div class="map-side">
-        <div class="map-screen">1.65&quot; IPS 显示屏</div>
-        <div class="map-aux">
-          <span class="btn">AUX1</span><span class="btn">AUX2</span><span class="btn">AUX3</span>
-          <span>三颗功能按钮</span>
-        </div>
-        <div class="map-keys" style="margin-top:3mm">
-          <div class="map-key">C</div><div class="map-key">C#</div><div class="map-key">D</div>
-          <div class="map-key">D#</div><div class="map-key">E</div><div class="map-key">F</div>
-          <div class="map-key">F#</div><div class="map-key">G</div><div class="map-key">G#</div>
-          <div class="map-key">A</div><div class="map-key">A#</div><div class="map-key">B</div>
-          <div class="map-key high">C5</div>
-          <div class="map-key" style="background:#eef2f5">Fn</div>
-        </div>
-      </div>
-    </div>
-    <div class="map-legend"><b>控制示意图。</b>两个大转盘分别是 M0（左）和 M1（右）。
-      透明的高音 C 键是第十三个演奏键。Fn 打开模式菜单。AUX1–AUX3 是显示屏旁的
-      三颗小按钮。非实际比例。</div>
-  </div>
 
   <h2>两个转盘</h2>
   <table>
@@ -202,6 +177,91 @@
     AUX 按钮旁的四颗 LED 会在你按下之前告诉你哪些操作可用：<b>青色</b> = 可短按，
     <b>青色呼吸</b> = 可长按，<b>绿色</b> = 开始播放，<b>红色</b> = 停止或正在播放，
     <b>红色闪烁</b> = 正在录音，<b>琥珀色闪烁</b> = 需要注意（加载中或错误）。
+  </div>
+</section>
+
+<!-- ══ MAP ══ -->
+<section class="chapter">
+  <div class="chapter-head">
+    <div class="num">第 02 章 · 控制图</div>
+    <h1>控制图</h1>
+  </div>
+  <p class="lead">按实际尺寸印刷：图纸上的 1&nbsp;mm 就是乐器上的 1&nbsp;mm。
+    可以用尺子量，或把 MD-7 放在图旁对照，每个控件都会对齐。</p>
+  <div class="cmap-wrap">
+    <svg class="cmap" viewBox="0 0 504.94 308.78" xmlns="http://www.w3.org/2000/svg" role="img">
+    <defs>
+      <radialGradient id="discg" cx="38%" cy="30%" r="74%">
+        <stop offset="0%" stop-color="#213540"/>
+        <stop offset="58%" stop-color="#16262e"/>
+        <stop offset="100%" stop-color="#0b151a"/>
+      </radialGradient>
+      <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#061013"/>
+        <stop offset="100%" stop-color="#02080a"/>
+      </linearGradient>
+    </defs>
+    <rect x="3.0" y="3.0" width="498.94" height="302.78" rx="11.1" fill="#0b1419" stroke="#2c414c" stroke-width="1.1"/>
+    <circle cx="133.13" cy="97.98" r="88.16" fill="url(#discg)" stroke="#3a5664" stroke-width="1.1"/>
+    <circle cx="133.13" cy="97.98" r="79.16" fill="none" stroke="#233743" stroke-width="0.8"/>
+    <rect x="131.23" y="15.320000000000007" width="3.8" height="11" rx="1.9" fill="#00e0bd"/>
+    <circle cx="133.13" cy="97.98" r="22.8" fill="#101d23" stroke="#3a5664" stroke-width="0.9"/>
+    <text x="133.13" y="99.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="14" font-weight="600" fill="#eaf6f9">M0</text>
+    <text x="133.13" y="110.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6" letter-spacing="1.3" fill="#7c93a0">DISC</text>
+    <circle cx="371.81" cy="97.98" r="88.16" fill="url(#discg)" stroke="#3a5664" stroke-width="1.1"/>
+    <circle cx="371.81" cy="97.98" r="79.16" fill="none" stroke="#233743" stroke-width="0.8"/>
+    <rect x="369.91" y="15.320000000000007" width="3.8" height="11" rx="1.9" fill="#00e0bd"/>
+    <circle cx="371.81" cy="97.98" r="22.8" fill="#101d23" stroke="#3a5664" stroke-width="0.9"/>
+    <text x="371.81" y="99.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="14" font-weight="600" fill="#eaf6f9">M1</text>
+    <text x="371.81" y="110.48" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6" letter-spacing="1.3" fill="#7c93a0">DISC</text>
+    <text x="224.12" y="159.09" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6.4" font-weight="600" letter-spacing=".3" fill="#7ff2df">AUX1</text>
+    <line x1="224.12" y1="160.59" x2="224.12" y2="163.39000000000001" stroke="#2f7d74" stroke-width="0.7"/>
+    <circle cx="224.12" cy="171.96" r="7.37" fill="#0e1c22" stroke="#00e0bd" stroke-width="1.2"/>
+    <circle cx="224.12" cy="171.96" r="2.6" fill="#00e0bd" opacity=".6"/>
+    <text x="252.47" y="159.09" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6.4" font-weight="600" letter-spacing=".3" fill="#7ff2df">AUX2</text>
+    <line x1="252.47" y1="160.59" x2="252.47" y2="163.39000000000001" stroke="#2f7d74" stroke-width="0.7"/>
+    <circle cx="252.47" cy="171.96" r="7.37" fill="#0e1c22" stroke="#00e0bd" stroke-width="1.2"/>
+    <circle cx="252.47" cy="171.96" r="2.6" fill="#00e0bd" opacity=".6"/>
+    <text x="280.82" y="159.09" text-anchor="middle" font-family="Zilla Slab, serif" font-size="6.4" font-weight="600" letter-spacing=".3" fill="#7ff2df">AUX3</text>
+    <line x1="280.82" y1="160.59" x2="280.82" y2="163.39000000000001" stroke="#2f7d74" stroke-width="0.7"/>
+    <circle cx="280.82" cy="171.96" r="7.37" fill="#0e1c22" stroke="#00e0bd" stroke-width="1.2"/>
+    <circle cx="280.82" cy="171.96" r="2.6" fill="#00e0bd" opacity=".6"/>
+    <rect x="38.3" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="63.8" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">C#</text>
+    <rect x="92.2" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="117.7" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">D#</text>
+    <rect x="199.9" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="225.4" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">F#</text>
+    <rect x="253.7" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="279.2" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">G#</text>
+    <rect x="307.6" y="192.6" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="333.1" y="221.2" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">A#</text>
+    <rect x="11.4" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="36.9" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">C</text>
+    <rect x="65.2" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="90.7" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">D</text>
+    <rect x="119.1" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="144.6" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">E</text>
+    <rect x="172.9" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="198.4" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">F</text>
+    <rect x="226.8" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="252.3" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">G</text>
+    <rect x="280.7" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="306.2" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">A</text>
+    <rect x="334.5" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="360.0" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">B</text>
+    <rect x="388.4" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#122029" stroke="#34505c" stroke-width="0.9"/><text x="413.9" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#e4eef3">C5</text>
+    <rect x="442.2" y="246.4" width="51.0" height="51.0" rx="8.5" fill="#0b2b28" stroke="#1f5952" stroke-width="0.9"/><text x="467.7" y="275.0" text-anchor="middle" font-family="Zilla Slab, serif" font-size="8.8" font-weight="500" fill="#7ff2df">Fn</text>
+    <rect x="361.6" y="189.5" width="134.9" height="53.9" rx="3.6" fill="url(#scr)" stroke="#3f5f6c" stroke-width="1"/>
+    <text x="368.6" y="203.0" font-family="Zilla Slab, serif" font-size="8.6" font-weight="600" fill="#00ffcc">1.65&quot; IPS</text>
+    <text x="368.6" y="212.0" font-family="Zilla Slab, serif" font-size="6.2" letter-spacing=".4" fill="#5f8f89">428 &#215; 142</text>
+    <rect x="368.6" y="217.5" width="16" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.7"/>
+    <rect x="368.6" y="222.7" width="26" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.58"/>
+    <rect x="368.6" y="227.9" width="20" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.45999999999999996"/>
+    <rect x="368.6" y="233.1" width="34" height="2.6" rx="1.3" fill="#00e0bd" opacity="0.33999999999999997"/>
+    <rect x="470.5" y="198.5" width="18" height="26" rx="1.4" fill="none" stroke="#245049" stroke-width="0.8"/>
+    </svg>
+  </div>
+  <div class="map-legend"><b>控制图（按产品 DXF 绘制，板体 176 × 107 mm）。</b>
+    两个 62 mm 电动转盘、三颗 AUX 按钮、18 mm 键帽和 1.65 英寸显示屏都位于真实位置。
+    上排五个键为黑键；下排依次为 C 到 B、C5 和 Fn。文字标注为手册添加，轮廓为实际零件区域。</div>
+  <div class="cards">
+    <div class="card"><h3>M0 / M1 · 62 mm 转盘</h3><p>带磁角度传感器的电动转盘，
+      手感由当前模式决定。</p></div>
+    <div class="card"><h3>AUX1–3</h3><p>位于两个转盘之间的三颗功能键；旁边的 LED
+      灯带会提示各自的作用。</p></div>
+    <div class="card"><h3>18 mm 键帽</h3><p>上排五个黑键，下排依次为 C 到 B、
+      C5 和 Fn。</p></div>
+    <div class="card"><h3>1.65 英寸显示屏</h3><p>428 × 142 IPS 面板，位于上排键区
+      右侧、B、C5 与 Fn 上方。</p></div>
   </div>
 </section>
 
@@ -261,30 +321,32 @@
     <h1>接口与供电</h1>
   </div>
 
-  <p class="lead">MD-7 有三个接口——两个 USB-C 和一个立体声耳机接口——外加一个
-    microSD 卡槽。供电接口额定 <b>5.0 V DC · 2.0 A</b>；数据接口负责 MIDI、音频、
-    麦克风输入和固件更新。</p>
+  <p class="lead">MD-7 有三个用户接口——两个 USB-C 和一个立体声耳机接口——外加
+    一个 microSD 卡槽。供电接口额定 <b>5.0 V DC · 2.0 A</b>；数据接口负责 MIDI、
+    音频、麦克风输入和声音引擎固件。</p>
 
-  <div class="figure">
-    <img src="images/ports.jpg" alt="MD-7 接口标注">
-    <div class="caption"><b>接口布局。</b>从左到右：3.5 mm 耳机接口、microSD 卡槽、
-      USB-C 数据（MIDI / DAW、DAC 输出、麦克风输入、固件更新）和 USB-C 供电输入。
-      产品图片：Mach Devices。</div>
+  <div class="figure plain">
+    <img src="images/back_io.png" alt="MD-7 背面接口布局">
+    <div class="caption"><b>背面接口布局。</b>1 耳机 · 2 microSD · 3 USB-C 数据 ·
+      4 USB-C 供电输入 · 5 电机固件接口。图：MD-7 Back I/O leaflet，Mach Devices。</div>
   </div>
 
   <table>
-    <tr><th style="width:38mm">接口</th><th style="width:33mm">额定 / 类型</th><th>用途</th></tr>
-    <tr><td>USB-C 供电输入</td><td>5.0 V DC · 2.0 A<br>（最大 10 W）</td>
-      <td>为 MD-7 供电。请使用 5 V / 2 A 的 USB-C 电源。
-      更高功率的 USB-C 充电器也可以，MD-7 会协商到 5 V。</td></tr>
-    <tr><td>USB-C 数据</td><td>USB 全速设备 / 主机</td>
-      <td>连接电脑的 USB MIDI + HID、USB 音频 DAC 输出、USB 麦克风输入、固件更新，
-      以及为有源音箱提供 USB 音频主机模式。</td></tr>
-    <tr><td>3.5 mm 接口</td><td>立体声耳机输出</td>
-      <td>耳机或音频线。插入后扬声器会自动静音；扬声器和耳机音量分别保存。</td></tr>
-    <tr><td>microSD 卡槽</td><td>FAT12/16/32 或 exFAT</td>
-      <td>WAV 采样、唱盘曲目、采样器套鼓和录音。按入直到咔哒一声；再按一次取出。</td></tr>
+    <tr><th style="width:41mm">接口</th><th style="width:30mm">额定 / 类型</th><th>用途</th></tr>
+    <tr><td><span class="idx">1</span>3.5 mm 耳机</td><td>立体声输出</td>
+      <td>耳机或音频线。插入后扬声器自动静音；扬声器和耳机音量分别保存。</td></tr>
+    <tr><td><span class="idx">2</span>microSD</td><td>FAT12/16/32 或 exFAT</td>
+      <td>WAV 采样、唱盘曲目、套鼓和录音。按入直到咔哒一声；再按一次弹出。</td></tr>
+    <tr><td><span class="idx">3</span>USB-C 数据</td><td>USB 全速设备 / 主机</td>
+      <td>连接电脑的 USB-MIDI、音频输出、麦克风输入，以及声音引擎固件更新。
+      也可作为有源音箱的 USB 音频主机。</td></tr>
+    <tr><td><span class="idx">4</span>USB-C 供电输入</td><td>5.0 V DC · 2.0 A<br>（最大 10 W）</td>
+      <td>为 MD-7 供电——5 V / 2 A 电源或移动电源。更高功率的 USB-C 充电器也可以，
+      MD-7 会协商到 5 V。同时负责显示屏和键盘固件更新。</td></tr>
   </table>
+
+  <p class="small"><b>5 — 电机固件</b>通过前面的 USB-C 服务接口更新，与背面两个
+    接口相互独立。</p>
 
   <h2>供电</h2>
   <p>MD-7 完全由 USB-C 供电输入接口供电。演奏前请连接 5 V / 2 A 的 USB-C
@@ -1073,7 +1135,7 @@
     <tr><td>Wi-Fi</td><td>2.4 GHz 802.11 b/g/n 射频；当前固件保留给未来的服务与
       固件功能</td></tr>
     <tr><td>LED</td><td>18 颗可寻址 RGB LED（琴键与按钮提示）</td></tr>
-    <tr><td>固件</td><td>可通过 USB-C 数据接口升级</td></tr>
+    <tr><td>固件</td><td>可通过 USB-C 升级：显示屏与键盘走供电输入，声音引擎走数据接口，电机走前部服务接口</td></tr>
   </table>
 
   <p class="small">随着固件和硬件版本发布，规格可能变更，恕不另行通知。功率数据
