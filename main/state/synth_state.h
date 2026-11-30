@@ -40,6 +40,7 @@ typedef struct {
     bool             muted;
     bool             motor_estop;
     bool             usb_audio_enabled; /* Board C USB host audio boot mode */
+    bool             dual_out_enabled;  /* speaker + headphones together, NVS */
     uint8_t          master_volume; /* 0–127 */
     int8_t           current_octave; /* -2 … +2, from Board B haptic knob */
     uint8_t          led_brightness; /* 0–100, persisted to NVS */

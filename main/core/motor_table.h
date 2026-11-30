@@ -12,7 +12,7 @@
 #pragma once
 
 #include "core/synthesizer_app.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -177,10 +177,10 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .on_angles = NULL,
         .on_notches = mode_settings_notches,
         .m = {
-            /* M0: menu cursor (4 items — Mic Gain moved to the USB MIC page;
+            /* M0: menu cursor (5 items — Mic Gain moved to the USB MIC page;
              * keep in sync with SETTINGS_ITEM_COUNT) */
             { .label="Menu",     .role=MOTOR_ROLE_DETENT_SELECTOR,
-                            .detents=4,        .snap_on_enter=true  },
+                            .detents=5,        .snap_on_enter=true  },
             /* M1: value adjust (0-100 in 1% steps) */
             { .label="Value",    .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=101,      .snap_on_enter=true  },

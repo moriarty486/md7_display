@@ -18,7 +18,7 @@ esp_err_t sound_comm_init(void);
 /**
  * Send a framed command to Board C (fire‑and‑forget).
  *
- * @param cmd    Command byte (from cmd_protocol.h)
+ * @param cmd    Command byte (from md7_protocol.h)
  * @param data   Payload bytes (may be NULL if len == 0)
  * @param len    Number of payload bytes
  * @return ESP_OK on success
@@ -107,6 +107,12 @@ esp_err_t sound_comm_set_speaker_vol(uint8_t pct);
 /** Set headphone output volume on Board C (ES8388 ROUT1/LOUT1).
  *  pct: 0–100                                            */
 esp_err_t sound_comm_set_hp_vol(uint8_t pct);
+
+/** Speaker + headphones together (Settings → Dual Out).
+ *  true  = the speaker amp stays on and OUT2 is driven alongside OUT1 while
+ *          headphones are plugged;
+ *  false = the default exclusive speaker-or-headphone behaviour. */
+esp_err_t sound_comm_set_dual_out(bool enabled);
 
 /** Set USB speaker volume on Board C. pct: 0–100. */
 esp_err_t sound_comm_set_usb_vol(uint8_t pct);

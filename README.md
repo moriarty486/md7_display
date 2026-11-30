@@ -3,6 +3,32 @@
 
 # Hello World Example
 
+## Building with the shared protocol component
+
+Board A, Board B (`esp_stock_idf_foc`) and Board C
+(`ml_synth_sampler_example`) are three separate repositories that share one
+inter-board protocol header. It lives in the **`md7_protocol`** component and
+`CMakeLists.txt` points at it with a sibling path:
+
+```cmake
+set(MD7_PROTOCOL_DIR "${CMAKE_CURRENT_LIST_DIR}/../md7_protocol")
+```
+
+so `~/VS_Workspace/{lvgl_test, esp_stock_idf_foc, ml_synth_sampler_example,
+md7_protocol}` must sit side by side. The component is a private GitHub repo —
+clone it once beside the three projects:
+
+```sh
+git clone https://github.com/moriarty486/md7_protocol.git ~/VS_Workspace/md7_protocol
+```
+ If the component is missing the build
+stops with an explicit message rather than falling back to a stale copy — the
+four divergent per-board headers it replaced are exactly how the two opcode
+collisions documented at the top of `md7_protocol.h` got in.
+
+Files: `#include "md7_protocol.h"` (commands, parameter IDs, enums) and
+`#include "md7_uart_frame.h"` (frame layout + checksum helpers).
+
 ## MD-7 Turntable
 
 Turntable mode is a single-deck digital scratch instrument: one root-directory
@@ -171,6 +197,25 @@ otherwise the 0 % detent reads as 101 % and the needle swings past full volume.
 
 Each row's text is centred in the 20 px selection bar: Montserrat 16 reports a
 line box of 18, so the label sits one pixel inside the bar's border.
+
+## Settings — Dual Out
+
+The Settings page's second row, `Dual Out` (M0 selects it, AUX1 toggles it),
+lets the speaker and the headphones play **together**. It is off by default, so
+plugging a jack still mutes the speaker as before.
+
+Board C is where the switch acts: the ES8388 has one DAC feeding two analogue
+stages, OUT1 to the headphone jack and OUT2 to the NS4150C speaker amplifier, and
+the jack-detect task used to disable that amplifier on insert. With `Dual Out`
+on, the amplifier stays enabled and both stages are written from the **active
+path's** percentage — the nav dial therefore still owns everything the user
+hears, and OUT2 keeps passing through the speaker-ceiling taper, so turning it on
+cannot overdrive the 8 Ω / 1 W driver.
+
+The value is persisted in Board A's NVS, pushed to Board C over `CMD_SET_DUAL_OUT`
+at boot and on every change, and also cached in Board C's own NVS: toggling
+`USB-Audio` reboots Board C on its own, and without the local copy the setting
+would revert until Board A restarted.
 
 ## MIDI / USB Out
 

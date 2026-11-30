@@ -5,7 +5,7 @@
 #include "mode_freeplay.h"
 #include "core/synthesizer_app.h"
 #include "core/patch_names.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "modes/mode_sfx.h"
@@ -28,8 +28,9 @@ extern synth_state_t s_synth_state;   /* shared synth state (octave) */
 lv_obj_t *s_fp_engine_label = NULL;
 lv_obj_t *s_fp_pitch_label  = NULL;
 
-/* ── Patch browsing ────────────────────────────── */
-#define NUM_PATCHES  258
+/* ── Patch browsing ──────────────────────────────
+ * NUM_PATCHES comes from md7_protocol.h — Board C hard-codes the same bank
+ * size (AMY's patch table), so the two must never diverge. */
 
 /* ── User sample slot playback (freeplay SFX slots 258..359) ──────
  * Selecting a user slot in the SFX browser arms Board C's PATCH SAMPLER:

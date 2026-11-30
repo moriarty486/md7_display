@@ -2,16 +2,16 @@
  * sound_comm.c — Board A → Board C Sound Command Interface (UART)
  *
  * Replaces the I²C master stub with real UART2 framing.
- * Frame format: see uart_frame.h.
+ * Frame format: see md7_uart_frame.h.
  *
  * Uses UART2 (UART0=console, UART1=Board B, so UART2 is for Board C).
  * TX=GPIO42, RX=GPIO41 — same GPIOs as former I²C bus.
  */
 
 #include "comm/sound_comm.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "core/synthesizer_app.h"
-#include "core/uart_frame.h"
+#include "md7_uart_frame.h"
 #include "state/synth_state.h"
 #include "core/pin_config_a.h"
 #include "driver/uart.h"
@@ -24,9 +24,7 @@
 
 static const char *TAG = "SOUND_COMM";
 
-/* ── Frame constants ─────────────────────────────── */
-#define UART_FRAME_SYNC      0xAA
-#define UART_FRAME_MAX_DATA  128
+/* Frame constants (UART_FRAME_*) come from md7_uart_frame.h. */
 
 /* ── Track driver state ──────────────────────────── */
 static bool s_initialised = false;
@@ -1173,6 +1171,13 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct)
     ESP_LOGD(TAG, "SET_HP_VOL %u%%", pct);
     uint8_t data[1] = { pct };
     return sound_comm_send_frame(CMD_SET_HP_VOL, data, sizeof(data));
+}
+
+esp_err_t sound_comm_set_dual_out(bool enabled)
+{
+    ESP_LOGD(TAG, "SET_DUAL_OUT %d", (int)enabled);
+    uint8_t data[1] = { enabled ? 1U : 0U };
+    return sound_comm_send_frame(CMD_SET_DUAL_OUT, data, sizeof(data));
 }
 
 esp_err_t sound_comm_set_usb_vol(uint8_t pct)

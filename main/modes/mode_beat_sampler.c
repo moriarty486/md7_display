@@ -19,7 +19,7 @@
 #include "mode_beat_sampler.h"
 #include "comm/sound_comm.h"
 #include "comm/motor_comm.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "core/synthesizer_app.h"
 #include "hw/board_led.h"
 #include "input/piano_keyboard.h"

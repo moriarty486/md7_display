@@ -7,7 +7,7 @@
 #include "mode_sfx.h"
 #include "core/synthesizer_app.h"
 #include "core/patch_names.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "modes/mode_beat_sampler.h"

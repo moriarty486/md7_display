@@ -13,7 +13,7 @@
  */
 #include "core/synthesizer_app.h"
 #include "core/pin_config_a.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "comm/i2c_connection_monitor.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
@@ -3196,6 +3196,9 @@ esp_err_t synthesizer_app_init(void) {
         sound_comm_set_usb_vol(s_synth_state.usb_vol);
         sound_comm_set_mic_vol(s_synth_state.mic_vol);
         sound_comm_set_usb_audio(s_synth_state.usb_audio_enabled);
+        /* Settings → Dual Out: Board C also caches it, but Board A is the
+         * owner, so replay the stored value with the volumes on every boot. */
+        sound_comm_set_dual_out(s_synth_state.dual_out_enabled);
     }
 
     ESP_LOGI(TAG, "========================================");

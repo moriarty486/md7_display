@@ -27,13 +27,14 @@ bool   s_calibration_active = false;
 /* Row labels.  Mic Gain is NOT here — the USB MIC page (Beat & Sampler →
  * loader → AUX3) owns the input-gain knob (same persisted value). */
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "USB-Audio", "LED Bright", "Disc Notch Zero", "Diagnostics"
+    "USB-Audio", "Dual Out", "LED Bright", "Disc Notch Zero", "Diagnostics"
 };
 
 /* Row order — the indices are also used by board_led.c (cursor 0 lights the
- * C# key, cursor 1 shows the brightness, cursor 2 marks calibration). */
+ * C# key, cursor 2 shows the brightness, cursor 3 marks calibration). */
 enum {
     SET_ROW_USB_AUDIO = 0,
+    SET_ROW_DUAL_OUT,
     SET_ROW_LED,
     SET_ROW_CALIBRATION,
     SET_ROW_DIAGNOSTICS
@@ -208,6 +209,20 @@ static void settings_toggle_usb_audio(void)
     settings_refresh_ui();
 }
 
+/* Speaker + headphones together.  Board C keeps the speaker amp enabled
+ * while the jack is in and drives OUT2 alongside OUT1; OFF restores the
+ * exclusive speaker-or-headphone behaviour. */
+static void settings_toggle_dual_out(void)
+{
+    s_synth_state.dual_out_enabled = !s_synth_state.dual_out_enabled;
+    synthesizer_app_save_hw_deferred();
+    synthesizer_app_save_hw_flush();   /* a switch commits immediately */
+    sound_comm_set_dual_out(s_synth_state.dual_out_enabled);
+    ESP_LOGI(TAG, "Dual Out -> %s",
+             s_synth_state.dual_out_enabled ? "ON" : "OFF");
+    settings_refresh_ui();
+}
+
 /* AUX1 is the one action button for this page: it acts on the highlighted row
  * (toggle a switch, open a sub-page) so the UX matches every other mode, where
  * AUX1 enters or acts and the discs adjust. */
@@ -216,6 +231,7 @@ void settings_handle_aux1(void)
     if (s_calibration_active) return;          /* Fn confirms instead */
     switch (s_settings_cursor) {
     case SET_ROW_USB_AUDIO:   settings_toggle_usb_audio();   break;
+    case SET_ROW_DUAL_OUT:    settings_toggle_dual_out();    break;
     case SET_ROW_CALIBRATION: settings_enter_calibration();  break;
     case SET_ROW_DIAGNOSTICS: diag_mode_enter();             break;
     default: break;   /* LED Bright is adjusted with M1 */
@@ -249,6 +265,7 @@ void settings_handle_c_sharp(void)
     if (s_calibration_active) return;
     if (s_settings_cursor == SET_ROW_DIAGNOSTICS) { diag_mode_enter(); return; }
     if (s_settings_cursor == SET_ROW_USB_AUDIO)   settings_toggle_usb_audio();
+    if (s_settings_cursor == SET_ROW_DUAL_OUT)    settings_toggle_dual_out();
 }
 
 bool settings_is_calibrating(void)
@@ -271,6 +288,9 @@ void settings_refresh_ui(void)
         switch (i) {
         case SET_ROW_USB_AUDIO:
             val_str = s_synth_state.usb_audio_enabled ? "ON" : "OFF";
+            break;
+        case SET_ROW_DUAL_OUT:
+            val_str = s_synth_state.dual_out_enabled ? "ON" : "OFF";
             break;
         case SET_ROW_LED:
             snprintf(val_buf, sizeof(val_buf), "%u%%",

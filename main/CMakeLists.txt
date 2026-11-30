@@ -23,4 +23,4 @@ idf_component_register(SRCS "modes/mode_freeplay.c" "modes/mode_chord.c" "modes/
                        INCLUDE_DIRS "."
                              "ui_src/include"
                              "ui_src/priv_include"
-                        PRIV_REQUIRES driver led_strip esp_timer esp_adc nvs_flash)
+                        PRIV_REQUIRES driver led_strip esp_timer esp_adc nvs_flash md7_protocol)

@@ -2,7 +2,7 @@
  * synth_state.c — Global Synthesis State Manager
  */
 #include "state/synth_state.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
@@ -22,6 +22,7 @@ static const char *TAG = "SYNTH_STATE";
 #define NVS_KEY_HP_VOL      "hp_vol"
 #define NVS_KEY_USB_VOL     "usb_vol"
 #define NVS_KEY_USB_AUDIO   "usb_audio"
+#define NVS_KEY_DUAL_OUT    "dual_out"
 #define NVS_KEY_MIC_VOL     "mic_vol"
 #define NVS_KEY_MODE_SPK    "mode_spk_vol"
 #define NVS_KEY_MODE_HP     "mode_hp_vol"
@@ -72,6 +73,7 @@ void synth_state_init(synth_state_t *st) {
     st->muted          = false;
     st->motor_estop    = false;
     st->usb_audio_enabled = false;
+    st->dual_out_enabled  = false;
     st->current_octave = 0;
     st->led_brightness = 80;
     st->speaker_vol    = 80;
@@ -144,6 +146,9 @@ void synth_state_load_presets(synth_state_t *st) {
     err = nvs_get_u8(handle, NVS_KEY_USB_AUDIO, &val_u8);
     if (err == ESP_OK) st->usb_audio_enabled = (val_u8 != 0);
 
+    err = nvs_get_u8(handle, NVS_KEY_DUAL_OUT, &val_u8);
+    if (err == ESP_OK) st->dual_out_enabled = (val_u8 != 0);
+
     /* ── Per-mode volumes (blobs) ────────────────── */
     {
         size_t len = sizeof(st->mode_spk_vol);
@@ -215,6 +220,7 @@ void synth_state_save_presets(const synth_state_t *st) {
     nvs_set_u8(handle, NVS_KEY_USB_VOL, st->usb_vol);
     nvs_set_u8(handle, NVS_KEY_MIC_VOL, st->mic_vol);
     nvs_set_u8(handle, NVS_KEY_USB_AUDIO, st->usb_audio_enabled ? 1 : 0);
+    nvs_set_u8(handle, NVS_KEY_DUAL_OUT, st->dual_out_enabled ? 1 : 0);
     nvs_set_blob(handle, NVS_KEY_MODE_SPK, st->mode_spk_vol, sizeof(st->mode_spk_vol));
     nvs_set_blob(handle, NVS_KEY_MODE_HP, st->mode_hp_vol, sizeof(st->mode_hp_vol));
     nvs_set_blob(handle, NVS_KEY_MODE_USB, st->mode_usb_vol, sizeof(st->mode_usb_vol));
@@ -264,6 +270,7 @@ void synth_state_save_hw_settings(const synth_state_t *st) {
     nvs_set_u8(handle, NVS_KEY_USB_VOL, st->usb_vol);
     nvs_set_u8(handle, NVS_KEY_MIC_VOL, st->mic_vol);
     nvs_set_u8(handle, NVS_KEY_USB_AUDIO, st->usb_audio_enabled ? 1 : 0);
+    nvs_set_u8(handle, NVS_KEY_DUAL_OUT, st->dual_out_enabled ? 1 : 0);
     nvs_set_blob(handle, NVS_KEY_MODE_SPK, st->mode_spk_vol, sizeof(st->mode_spk_vol));
     nvs_set_blob(handle, NVS_KEY_MODE_HP, st->mode_hp_vol, sizeof(st->mode_hp_vol));
     nvs_set_blob(handle, NVS_KEY_MODE_USB, st->mode_usb_vol, sizeof(st->mode_usb_vol));

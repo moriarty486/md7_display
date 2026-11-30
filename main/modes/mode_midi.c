@@ -20,7 +20,7 @@
 #include "comm/motor_comm.h"
 #include "hw/board_led.h"
 #include "comm/sound_comm.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs.h"

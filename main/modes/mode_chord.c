@@ -40,7 +40,7 @@
 #include "modes/mode_chord.h"
 #include "modes/mode_freeplay.h"   /* shared patch state (SFX browser) */
 #include "modes/mode_sfx.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
 #include "input/piano_keyboard.h"

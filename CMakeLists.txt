@@ -6,6 +6,18 @@ cmake_minimum_required(VERSION 3.16)
 set(IDF_TARGET "esp32s3" CACHE STRING "IDF Build Target" FORCE)
 set(CMAKE_TOOLCHAIN_FILE "$ENV{IDF_PATH}/tools/cmake/toolchain-esp32s3.cmake" CACHE STRING "Toolchain file" FORCE)
 
+# The inter-board UART protocol is ONE file shared by all three firmwares
+# (Board A, esp_stock_idf_foc, ml_synth_sampler_example).  It lives in the
+# sibling md7_protocol component so an opcode can never drift per board.
+set(MD7_PROTOCOL_DIR "${CMAKE_CURRENT_LIST_DIR}/../md7_protocol")
+if(NOT EXISTS "${MD7_PROTOCOL_DIR}/include/md7_protocol.h")
+    message(FATAL_ERROR
+        "md7_protocol component not found at ${MD7_PROTOCOL_DIR}.\n"
+        "It holds the shared board-to-board protocol header — check out "
+        "md7_protocol next to this project.")
+endif()
+list(APPEND EXTRA_COMPONENT_DIRS "${MD7_PROTOCOL_DIR}")
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 project(hello_world)

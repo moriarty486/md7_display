@@ -12,7 +12,8 @@
  */
 
 #include "comm/motor_comm.h"
-#include "core/cmd_protocol.h"
+#include "md7_protocol.h"
+#include "md7_uart_frame.h"
 #include "modes/mode_drum_looper.h"
 #include "core/pin_config_a.h"
 #include "driver/uart.h"
@@ -27,10 +28,7 @@
 
 static const char *TAG = "MOTOR_COMM";
 
-/* ── Frame constants ─────────────────────────────── */
-#define UART_FRAME_SYNC      0xAA
-#define UART_FRAME_MAX_DATA  128
-#define UART_FRAME_MAX_TOTAL (3 + 1 + UART_FRAME_MAX_DATA)  /* SYNC + LEN + CMD + DATA + CS */
+/* Frame constants (UART_FRAME_*) come from md7_uart_frame.h. */
 
 /* ── Track driver state ──────────────────────────── */
 static bool s_initialised = false;
