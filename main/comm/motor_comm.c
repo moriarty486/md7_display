@@ -47,6 +47,16 @@ static float  s_m1_angle_deg = 0.0f;
 static float  s_m0_velocity_deg_s = 0.0f;
 static float  s_m1_velocity_deg_s = 0.0f;
 static bool   s_angles_updated = false;
+
+/* ── Fast shaft telemetry (CMD_SHAFT_TELEMETRY) ──
+ * Absolute angle + FOC rate from Board B every 2 ms.  Kept separate from the
+ * status cache above so the Turntable can read a fresh sample regardless of
+ * where the 5 ms status / 10 ms mode-poll cadence happens to be. */
+static float    s_shaft_angle_deg[2] = { 0.0f, 0.0f };
+static float    s_shaft_rate_deg_s[2] = { 0.0f, 0.0f };
+static uint32_t s_shaft_generation = 0;
+static motor_shaft_cb_t s_shaft_cb = NULL;
+
 static uint8_t s_m0_notch = 0;
 static uint8_t s_m1_notch = 0;
 static bool    s_notches_updated = false;
@@ -242,6 +252,34 @@ static void motor_comm_rx_task(void *pvParameters)
                     }
                     s_status_generation++;
                     taskEXIT_CRITICAL(&s_state_mux);
+                } else if (cmd == CMD_SHAFT_TELEMETRY && data_idx >= 10) {
+                    /* mask(1) + per-motor angle_cdeg(2 BE) + rate_ddeg_s(2 BE).
+                     * Absolute values: a lost frame costs one sample, never
+                     * an offset.  Callbacks fire outside the critical section
+                     * because the consumer may take a mutex of its own. */
+                    uint8_t mask = buf[1];
+                    float ang[2] = { 0.0f, 0.0f };
+                    float rat[2] = { 0.0f, 0.0f };
+                    taskENTER_CRITICAL(&s_state_mux);
+                    for (uint8_t m = 0; m < 2; m++) {
+                        if (!(mask & (1u << m))) continue;
+                        const uint8_t *p = &buf[2 + m * 4];
+                        uint16_t a_cd = (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+                        int16_t  v_dd = (int16_t)(((uint16_t)p[2] << 8) | p[3]);
+                        s_shaft_angle_deg[m] = (float)a_cd / 100.0f;
+                        s_shaft_rate_deg_s[m] = (float)v_dd / 10.0f;
+                        ang[m] = s_shaft_angle_deg[m];
+                        rat[m] = s_shaft_rate_deg_s[m];
+                    }
+                    s_shaft_generation++;
+                    taskEXIT_CRITICAL(&s_state_mux);
+
+                    motor_shaft_cb_t cb = s_shaft_cb;
+                    if (cb) {
+                        for (uint8_t m = 0; m < 2; m++) {
+                            if (mask & (1u << m)) cb(m, ang[m], rat[m]);
+                        }
+                    }
                 } else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
                     motor_comm_test_ack(seq);
@@ -575,6 +613,30 @@ esp_err_t motor_comm_set_looper_cascade(bool enable)
     ESP_LOGI(TAG, "CMD_LOOPER_CASCADE %d → Board B", enable ? 1 : 0);
     uint8_t data[1] = { enable ? 1 : 0 };
     return motor_comm_send_frame(CMD_LOOPER_CASCADE, data, sizeof(data));
+}
+
+void motor_comm_set_shaft_cb(motor_shaft_cb_t cb)
+{
+    s_shaft_cb = cb;
+}
+
+esp_err_t motor_comm_get_shaft(uint8_t motor_idx, float *angle_deg,
+                               float *rate_deg_s)
+{
+    if (motor_idx > 1) return ESP_ERR_INVALID_ARG;
+    taskENTER_CRITICAL(&s_state_mux);
+    if (angle_deg) *angle_deg = s_shaft_angle_deg[motor_idx];
+    if (rate_deg_s) *rate_deg_s = s_shaft_rate_deg_s[motor_idx];
+    taskEXIT_CRITICAL(&s_state_mux);
+    return ESP_OK;
+}
+
+uint32_t motor_comm_shaft_generation(void)
+{
+    taskENTER_CRITICAL(&s_state_mux);
+    uint32_t gen = s_shaft_generation;
+    taskEXIT_CRITICAL(&s_state_mux);
+    return gen;
 }
 
 bool motor_comm_poll_angles(float *m0_deg, float *m1_deg)

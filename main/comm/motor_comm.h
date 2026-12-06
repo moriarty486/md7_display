@@ -119,6 +119,28 @@ esp_err_t motor_comm_get_angle_f(uint8_t motor_idx, float *angle_deg);
 /** Latest signed encoder velocity in degrees/second. */
 esp_err_t motor_comm_get_velocity_f(uint8_t motor_idx, float *velocity_deg_s);
 
+/* ── Fast shaft telemetry (CMD_SHAFT_TELEMETRY) ──────────────────────────
+ * Board B sends the absolute shaft angle and the FOC observer's rate every
+ * 2 ms, in the user frame.  It exists for the Turntable, whose scratch path
+ * cannot wait for the 5 ms status frame or for the 10 ms mode-poll grid.
+ *
+ * The callback runs in the UART RX task, not in the UI/mode task: keep it
+ * short, allocation-free and never touch LVGL from it.  Pass NULL to stop. */
+typedef void (*motor_shaft_cb_t)(uint8_t motor_idx, float angle_deg,
+                                 float rate_deg_s);
+
+void motor_comm_set_shaft_cb(motor_shaft_cb_t cb);
+
+/** Latest fast-frame values (absolute angle + rate, user frame).  These are
+ *  the newest samples regardless of who consumes them, so they are also the
+ *  freshest angle the UI can show. */
+esp_err_t motor_comm_get_shaft(uint8_t motor_idx, float *angle_deg,
+                               float *rate_deg_s);
+
+/** Increments on every fast shaft frame — lets a consumer tell "fresh" from
+ *  "Board B stopped sending" without comparing timestamps across tasks. */
+uint32_t motor_comm_shaft_generation(void);
+
 /**
  * Read motor torque percentage (stub — returns 0).
  */

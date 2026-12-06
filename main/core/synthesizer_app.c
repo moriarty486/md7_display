@@ -983,6 +983,30 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned)sound_comm_get_vu_level(),
                          (int)s_hp_plugged);
             }
+            /* sf? = fast shaft telemetry health: frame rate from Board B and
+             * how fresh the last absolute angle is.  Verifies the Turntable's
+             * 2 ms path end to end. */
+            else if (strcmp(line, "sf?") == 0) {
+                uint32_t g0 = motor_comm_shaft_generation();
+                uint32_t p0 = sound_comm_get_dj_pos_count();
+                int64_t  t0 = esp_timer_get_time();
+                vTaskDelay(pdMS_TO_TICKS(500));
+                uint32_t g1 = motor_comm_shaft_generation();
+                uint32_t p1 = sound_comm_get_dj_pos_count();
+                int64_t  dt_us = esp_timer_get_time() - t0;
+                float m1_deg = 0.0f, m1_rate = 0.0f;
+                motor_comm_get_shaft(1, &m1_deg, &m1_rate);
+                uint32_t frames = g1 - g0;
+                ESP_LOGI(TAG, "sf? shaft=%lu/%lldms (%.0f Hz) "
+                              "dj_pos=%lu (%.0f Hz) M1=%.2fdeg %.1fdeg/s",
+                         (unsigned long)frames, (long long)(dt_us / 1000),
+                         dt_us > 0 ? 1000000.0f * (float)frames / (float)dt_us
+                                   : 0.0f,
+                         (unsigned long)(p1 - p0),
+                         dt_us > 0 ? 1000000.0f * (float)(p1 - p0) / (float)dt_us
+                                   : 0.0f,
+                         (double)m1_deg, (double)m1_rate);
+            }
             /* vuf<n> = pin the VU meter at n bars (0 = live audio) */
             else if (line[0] == 'v' && line[1] == 'u' && line[2] == 'f') {
                 int n = atoi(&line[3]);

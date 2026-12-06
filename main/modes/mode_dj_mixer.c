@@ -72,9 +72,28 @@ static const char *TAG = "TURNTABLE";
 #define TT_RATE_MAX_PM           2500
 #define TT_RATE_ZERO_DEG_S       5.0f
 #define TT_RATE_RESUME_DEG_S     15.0f
+/* A nudge that rocks the platter back and forth crosses zero twice per cycle.
+ * Sending rate 0 on each crossing tears the stream down, and Board C may only
+ * re-trigger a silent deck every DJ_POS_SEEK_MIN_INTERVAL_US (200 ms) — that is
+ * the "no audio, big delay" heard when nudging fast.  A crossing therefore only
+ * parks the deck once the disc has really been still this long; before that the
+ * stream is held alive at a 1 permille crawl. */
+#define TT_STOP_DWELL_US       180000
 #define TT_VEL_FILTER_TAU_S      0.012f
 #define TT_RATE_MIN_DELTA_PM     3
-#define TT_POS_SEND_INTERVAL_US  50000
+#define TT_POS_SEND_INTERVAL_US  50000   /* legacy path only — see below     */
+
+/* ── Fast shaft relay (CMD_SHAFT_TELEMETRY) ──────────────────────
+ * Board B sends absolute angle + rate every 2 ms; this path hands each one to
+ * Board C immediately, so the 50 ms position decimation, the 10 ms mode-poll
+ * grid and the 12 ms velocity filter all drop out of the scratch latency.
+ * The values are ABSOLUTE, so a lost frame costs one 2 ms sample instead of
+ * offsetting the disc→file mapping, and the "travel not yet reported"
+ * accumulator is no longer needed. */
+#define TT_FAST_STALE_US       200000   /* no fast frame → fall back to legacy */
+#define TT_FAST_STALE_ANGLE_US  50000   /* gap whose delta must not be servoed */
+#define TT_FAST_MAX_STEP_DEG     45.0f  /* larger = discontinuity, re-seed     */
+#define TT_FAST_VEL_TAU_S        0.004f /* B's rate is already filtered       */
 
 /* ── State ─────────────────────────────────────── */
 static sd_file_info_t s_files[SD_RESP_QUEUE_MAX];
@@ -105,6 +124,13 @@ static float s_disc_accum_cdeg;      /* platter travel not yet reported     */
 static int64_t s_last_pos_send_us;
 static float s_last_platter_angle;
 static float s_platter_angle;        /* live M1 angle for the UI            */
+static void dj_fast_shaft(uint8_t motor, float angle_deg, float rate_deg_s);
+
+static float   s_relay_angle;        /* last absolute angle handed to C     */
+static int64_t s_relay_us;           /* when that happened                  */
+static int64_t s_relay_seen_us;      /* last fast frame from Board B        */
+static int64_t s_motion_us;          /* last time the disc was really moving */
+static int    s_rate_sign = 1;       /* direction of the last real motion   */
 static int64_t s_last_angle_us;
 
 static int64_t s_play_started_us;
@@ -511,6 +537,14 @@ void dj_mode_enter(void)
     s_platter_angle = s_last_platter_angle;
     s_ui_angle = s_platter_angle;
 
+    /* Fast shaft relay: take over from the 5 ms status path.  The baseline is
+     * seeded with the angle we already know so the first fast frame cannot
+     * look like a hand gesture. */
+    s_relay_angle   = s_platter_angle;
+    s_relay_us      = 0;          /* 0 = first frame re-seeds, sends nothing */
+    s_relay_seen_us = 0;
+    motor_comm_set_shaft_cb(dj_fast_shaft);
+
     /* M0 is an absolute 101-detent knob, but the same disc is a menu wheel
      * in every other mode — including Settings, which parks it at 0°.  Start
      * the turntable at 0% and let the knob re-centre (E does the same). */
@@ -550,6 +584,9 @@ void dj_mode_exit(void)
     s_pitch_snap_pending = false;
     s_pitch_center_pending = false;
     s_active = false;
+    motor_comm_set_shaft_cb(NULL);   /* the RX task must not call into us */
+    s_relay_us      = 0;
+    s_relay_seen_us = 0;
     sound_comm_dj_mix(DJ_MIX_EQ_TILT, 50);
 }
 
@@ -569,6 +606,10 @@ void dj_mode_restore_motors(void)
     s_last_angle_us = 0;              /* swallow the first frame */
     s_disc_accum_cdeg = 0.0f;
     s_last_pos_send_us = 0;
+    /* Same for the fast relay: the overlay turned M1 into a volume knob, so
+     * re-seat its baseline or the next fast frame would seek the audio. */
+    s_relay_angle = s_last_platter_angle;
+    s_relay_us    = 0;
 
     if (s_browser_active) {
         motor_comm_set_velocity(TT_PLATTER_MOTOR, 0);
@@ -679,6 +720,124 @@ void dj_mode_handle_notches(uint8_t m0_notch, uint8_t m1_notch)
     }
 }
 
+/* ── Fast shaft relay ──────────────────────────────────────────────────
+ * Runs in Board A's UART RX task once per CMD_SHAFT_TELEMETRY, i.e. every
+ * ~2 ms.  This is the whole point of the fast frame: the platter's actual
+ * travel and speed reach Board C using the freshness Board B measured them
+ * with, instead of a 50 ms position sample and a 12 ms extra filter.
+ *
+ * Timing rule: Board B's rate is direction-corrected and already smoothed by
+ * its FOC observer, so it only needs a short blend here — filtering it twice
+ * was adding latency on top of a signal that was already clean.
+ *
+ * Soundness rule: the angle is ABSOLUTE.  If frames go missing the next one
+ * still states the true position, so the delta below is simply wider; only a
+ * gap long enough to hide a whole gesture, or a step too large for the disc
+ * to have made, is treated as a stale baseline and re-seeded instead of being
+ * servoed. */
+/** Map the platter's measured speed onto the deck's rate command.
+ *
+ *  The stop case is the delicate one.  Rate 0 makes Board C drop the transport,
+ *  and it throttles re-triggers to DJ_POS_SEEK_MIN_INTERVAL_US to avoid click
+ *  storms — so a zero crossing lasting 20 ms used to cost up to 200 ms of
+ *  silence.  While the disc is still "in motion" (it moved within
+ *  TT_STOP_DWELL_US) the rate therefore never becomes exactly 0: it is held at
+ *  a 1 permille crawl in the last direction, which keeps the stream up and
+ *  costs 0.1% of an advance.  Once the disc has genuinely settled the deck
+ *  parks and goes silent, like a turntable at rest. */
+static int16_t tt_rate_from_velocity(float velocity, int64_t now_us)
+{
+    if (fabsf(velocity) >= TT_RATE_ZERO_DEG_S) {
+        s_motion_us = now_us;
+        s_rate_sign = (velocity < 0.0f) ? -1 : 1;
+    }
+    bool settled = (s_motion_us == 0) ||
+                   (now_us - s_motion_us > TT_STOP_DWELL_US);
+
+    long rate = lroundf(velocity / TT_NOMINAL_DEG_S * 1000.0f);
+    if (rate > TT_RATE_MAX_PM) rate = TT_RATE_MAX_PM;
+    if (rate < -TT_RATE_MAX_PM) rate = -TT_RATE_MAX_PM;
+    if (rate == 0 && !settled) rate = s_rate_sign;   /* keep the transport up */
+    return (int16_t)rate;
+}
+
+static void dj_fast_shaft(uint8_t motor, float angle_deg, float rate_deg_s)
+{
+    if (motor != TT_PLATTER_MOTOR) return;
+    if (!s_active) return;
+
+    int64_t now_us = esp_timer_get_time();
+    s_relay_seen_us = now_us;
+    s_platter_angle = angle_deg;      /* freshest angle for the next repaint */
+
+    /* The Fn overlay turns M1 into the volume knob, so its angle is not
+     * platter travel.  The legacy path never saw those frames because the
+     * mode-poll skipped the whole callback while the overlay was up; this one
+     * runs in the RX task, so it has to check for itself. */
+    const bool ready = s_transport_on && !s_browser_active &&
+                       !mode_nav_is_active() &&
+                       (!s_playing ||
+                        now_us - s_play_started_us >= TT_SCRUB_START_GRACE_US);
+    if (!ready) {
+        s_relay_angle = angle_deg;
+        s_relay_us    = now_us;
+        return;
+    }
+
+    float delta = angle_deg - s_relay_angle;
+    if (delta > 180.0f) delta -= 360.0f;
+    if (delta < -180.0f) delta += 360.0f;
+    float dt = (float)(now_us - s_relay_us) / 1000000.0f;
+    bool stale = (s_relay_us == 0) ||
+                 (now_us - s_relay_us > TT_FAST_STALE_ANGLE_US) ||
+                 (fabsf(delta) > TT_FAST_MAX_STEP_DEG);
+    if (stale) {
+        /* Re-seat the baseline and the speed estimate: a long gap makes the
+         * next rate look like a step change to the filter. */
+        s_relay_angle   = angle_deg;
+        s_relay_us      = now_us;
+        s_platter_deg_s = rate_deg_s;
+        return;
+    }
+    s_relay_us = now_us;
+
+    /* Position: one frame of travel, straight through.  The baseline advances
+     * only by what was actually SENT, so the sub-0.01° remainder is not lost
+     * while the disc creeps — the next frame reports it instead of dropping
+     * it.  (Advancing to the raw angle here would leak up to one centidegree
+     * per frame and make a slow drag drift backwards over time.) */
+    int32_t travel = (int32_t)lroundf(delta * 100.0f);
+    if (travel != 0) {
+        sound_comm_dj_pos(TT_DECK, travel);
+        s_relay_angle += (float)travel / 100.0f;
+    }
+
+    /* Rate: short blend on Board B's own estimate. */
+    float alpha = (TT_FAST_VEL_TAU_S > 0.0f)
+                ? dt / (dt + TT_FAST_VEL_TAU_S) : 1.0f;
+    s_platter_deg_s += alpha * (rate_deg_s - s_platter_deg_s);
+    float velocity = s_platter_deg_s;
+
+    int16_t target_rate = tt_rate_from_velocity(velocity, now_us);
+    /* A 0 <-> non-zero change must always be sent: the 3 permille gate would
+     * otherwise swallow the 1 permille crawl that keeps the stream alive, and
+     * the deck would stay parked while the disc crept. */
+    bool edge = (target_rate == 0) != (s_audio_rate_pm == 0);
+    if (edge || labs((long)target_rate - (long)s_audio_rate_pm) >= TT_RATE_MIN_DELTA_PM) {
+        sound_comm_dj_rate(TT_DECK, target_rate);
+        s_audio_rate_pm = target_rate;
+    }
+}
+
+/** True while Board B's fast frames are still arriving.  False means the
+ *  legacy 5 ms-status path owns the relay (older Board B firmware, or the
+ *  board went away), so the turntable keeps working exactly as before. */
+static bool fast_shaft_live(void)
+{
+    return s_relay_seen_us != 0 &&
+           (esp_timer_get_time() - s_relay_seen_us) < TT_FAST_STALE_US;
+}
+
 void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
 {
     (void)m0_deg;
@@ -702,7 +861,10 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
     if (jump_limit > 180.0f) jump_limit = 180.0f;
     bool discontinuity = fabsf(delta) > jump_limit;
 
-    if (s_transport_on && !s_browser_active && !discontinuity && dt > 0.0f &&
+    /* Fast frames arriving?  Then dj_fast_shaft() already sent this frame's
+     * travel and rate, and this path only keeps the UI in step. */
+    if (!fast_shaft_live() &&
+        s_transport_on && !s_browser_active && !discontinuity && dt > 0.0f &&
         (!s_playing ||
          now_us - s_play_started_us >= TT_SCRUB_START_GRACE_US)) {
         /* Platter-master transport: the audio rate follows the measured
@@ -718,16 +880,10 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
         s_platter_deg_s += alpha * (inst - s_platter_deg_s);
         float velocity = s_platter_deg_s;
 
-        float stop_deg_s = (s_audio_rate_pm == 0)
-                         ? TT_RATE_RESUME_DEG_S : TT_RATE_ZERO_DEG_S;
-        long rate = (fabsf(velocity) < stop_deg_s)
-                  ? 0
-                  : lroundf(velocity / TT_NOMINAL_DEG_S * 1000.0f);
-        if (rate > TT_RATE_MAX_PM) rate = TT_RATE_MAX_PM;
-        if (rate < -TT_RATE_MAX_PM) rate = -TT_RATE_MAX_PM;
-        int16_t target_rate = (int16_t)rate;
+        int16_t target_rate = tt_rate_from_velocity(velocity, now_us);
         long change = labs((long)target_rate - (long)s_audio_rate_pm);
-        if (change >= TT_RATE_MIN_DELTA_PM) {
+        bool edge = (target_rate == 0) != (s_audio_rate_pm == 0);
+        if (edge || change >= TT_RATE_MIN_DELTA_PM) {
             sound_comm_dj_rate(TT_DECK, target_rate);
             s_audio_rate_pm = target_rate;
         }
@@ -745,7 +901,14 @@ void dj_mode_update_angles(float m0_deg, float m1_deg, int8_t octave)
         }
     }
 
-    s_platter_angle = m1_deg;
+    /* While fast frames arrive they own s_platter_angle: the 5 ms status is
+     * older and would drag the UI back.  The legacy baseline stays valid too
+     * — it is only used when the fast path stops. */
+    if (!fast_shaft_live()) {
+        s_platter_angle = m1_deg;
+        s_relay_angle   = m1_deg;
+        s_relay_us      = now_us;
+    }
     s_last_platter_angle = m1_deg;
     s_last_angle_us = now_us;
 

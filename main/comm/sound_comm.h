@@ -298,6 +298,10 @@ void sound_comm_get_dj_progress(uint32_t current_frame[2],
 /** Source sample rate of a deck's file in Hz (0 = not loaded). */
 uint32_t sound_comm_get_dj_sample_rate(uint8_t deck);
 
+/** Count of CMD_DJ_POS frames sent — the Turntable's position-report rate.
+ *  Verifies the fast shaft relay is running at Board B's frame rate. */
+uint32_t sound_comm_get_dj_pos_count(void);
+
 /** Request an immediate two-deck progress snapshot. */
 esp_err_t sound_comm_dj_request_status(void);
 

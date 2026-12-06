@@ -1438,6 +1438,13 @@ esp_err_t sound_comm_dj_rate(uint8_t deck, int16_t rate_permille)
     return sound_comm_send_frame_fast(CMD_DJ_RATE, data, sizeof(data));
 }
 
+static uint32_t s_dj_pos_count;
+
+uint32_t sound_comm_get_dj_pos_count(void)
+{
+    return s_dj_pos_count;
+}
+
 esp_err_t sound_comm_dj_pos(uint8_t deck, int32_t delta_centidegrees)
 {
     if (deck > 1 || delta_centidegrees == 0) return ESP_ERR_INVALID_ARG;
@@ -1447,6 +1454,7 @@ esp_err_t sound_comm_dj_pos(uint8_t deck, int32_t delta_centidegrees)
         (uint8_t)(raw >> 24), (uint8_t)(raw >> 16),
         (uint8_t)(raw >> 8),  (uint8_t)raw,
     };
+    s_dj_pos_count++;
     return sound_comm_send_frame_fast(CMD_DJ_POS, data, sizeof(data));
 }
 
