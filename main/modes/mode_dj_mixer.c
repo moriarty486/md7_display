@@ -57,7 +57,11 @@ static const char *TAG = "TURNTABLE";
 /* Entering through the Fn menu leaves M0 parked on the old mode's angle;
  * wait for the nav restore to finish before claiming it back. */
 #define TT_PITCH_NAV_SETTLE_US   900000
-#define TT_UI_INTERVAL_US        33333   /* ~30 fps platter/progress       */
+/* Platter repaint gate.  The app poll task ticks every 10 ms, so anything
+ * larger than that quantises up to the next tick — 33333 used to land on
+ * 40 ms, which is the lag felt on the needle.  Keep it just under the tick
+ * so every tick repaints. */
+#define TT_UI_INTERVAL_US         9000
 /* Smallest platter movement worth a repaint.  Measured against the angle last
  * PAINTED (not the per-frame delta) so a slow hand drag accumulates instead
  * of never crossing the threshold: Board B reports ~50 Hz, so a 0.2°/frame
@@ -69,7 +73,9 @@ static const char *TAG = "TURNTABLE";
  *   rate = measured disc speed / nominal * 1000
  * so the disc's direction and speed are the deck's direction and speed. */
 #define TT_NOMINAL_DEG_S         200.0f
-#define TT_RATE_MAX_PM           2500
+/* Must match DJ_RATE_MAX_PERMILLE on Board C: clamping lower here would
+ * starve the servo of a target it could actually reach. */
+#define TT_RATE_MAX_PM           3000
 #define TT_RATE_ZERO_DEG_S       5.0f
 #define TT_RATE_RESUME_DEG_S     15.0f
 /* A nudge that rocks the platter back and forth crosses zero twice per cycle.

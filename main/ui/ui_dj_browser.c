@@ -1,26 +1,86 @@
 /*
- * ui_dj_browser.c — single-list WAV picker for the Turntable page
+ * ui_dj_browser.c — WAV picker for the Turntable page, iOS 6 iPod styling
  *
- * Left: 7 file rows with the selected row highlighted teal.  Right: file
- * count, loaded marker and the key/button legend.
+ * Sibling of ui_dj_mixer.c and drawn with the same vocabulary: a solid title
+ * strip carrying the accent title, the key hints and the album-art tile, a
+ * grouped-list card on the left holding the file rows, and a card on the right
+ * with the library count, the load state and the key legend.
+ *
+ * Left: DJ_BROWSER_ROWS file rows; the cursor row is tinted iOS blue and the
+ * row holding the loaded file keeps the accent colour.  Right: count, state,
+ * legend.
  */
 #include "ui/ui_dj_browser.h"
 #include "esp_lvgl_port.h"
 
-#define TT_ACCENT  0x00DDC5
-#define TT_MUTED   0x7D8996
-#define TT_TEXT    0xF2F5F7
-#define TT_WARN    0xFFCC44
-#define TT_DIM     0x42506A
+#define TT_ACCENT     0x1E7CF2
+#define TT_MUTED      0x9C9C9C
+#define TT_TEXT       0xFFFFFF
+#define TT_WARN       0xFFB93C
+#define TT_DIM        0x606060
+#define TT_BLACK      0x000000
+#define TT_NAV_SOLID  0x1C1C1C
+#define TT_CARD_HI    0x272727
+#define TT_CARD_LO    0x0E0E0E
+#define TT_SEP        0x3C3C3C
+#define TT_CHROME     0xC8C8C8
 
-#define C_ROW_BG       0x14161C
-#define C_ROW_SEL_BG   0x123A2C
-#define C_ROW_BORDER   0x2A2E38
+#define C_ROW_SEL_BG  0x17395E   /* iOS 6 list selection */
+
+#define TT_NAV_H      26
+#define TT_CARD_Y     28
+#define TT_CARD_H     114
+#define TT_ROW_H      16        /* 7 rows + a 1 px inset = TT_CARD_H      */
+#define TT_LIST_X     2
+#define TT_LIST_W     288
+#define TT_SIDE_X     292
+#define TT_SIDE_W     134
+#define TT_PAD        8
 
 static lv_obj_t *s_row[DJ_BROWSER_ROWS];
 static lv_obj_t *s_name[DJ_BROWSER_ROWS];
 static lv_obj_t *s_count;
 static lv_obj_t *s_status;
+
+static void gloss(lv_obj_t *obj, uint32_t hi, uint32_t lo)
+{
+    lv_obj_set_style_bg_color(obj, lv_color_hex((int)hi), 0);
+    lv_obj_set_style_bg_grad_color(obj, lv_color_hex((int)lo), 0);
+    lv_obj_set_style_bg_grad_dir(obj, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+}
+
+static lv_obj_t *make_panel(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
+                            lv_coord_t w, lv_coord_t h, uint32_t hi,
+                            uint32_t lo, lv_coord_t radius)
+{
+    lv_obj_t *panel = lv_obj_create(parent);
+    lv_obj_set_pos(panel, x, y);
+    lv_obj_set_size(panel, w, h);
+    gloss(panel, hi, lo);
+    lv_obj_set_style_border_width(panel, 1, 0);
+    lv_obj_set_style_border_color(panel, lv_color_hex(TT_BLACK), 0);
+    lv_obj_set_style_radius(panel, radius, 0);
+    lv_obj_set_style_pad_all(panel, 0, 0);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE);
+    return panel;
+}
+
+static void make_sep(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
+                     lv_coord_t w)
+{
+    lv_obj_t *sep = lv_obj_create(parent);
+    lv_obj_set_pos(sep, x, y);
+    lv_obj_set_size(sep, w, 1);
+    lv_obj_set_style_bg_color(sep, lv_color_hex(TT_SEP), 0);
+    lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(sep, 0, 0);
+    lv_obj_set_style_radius(sep, 0, 0);
+    lv_obj_set_style_pad_all(sep, 0, 0);
+    lv_obj_clear_flag(sep, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(sep, LV_OBJ_FLAG_CLICKABLE);
+}
 
 static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
                             uint32_t color, const lv_font_t *font)
@@ -36,70 +96,110 @@ void dj_browser_page_create(lv_obj_t *parent)
 {
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_bg_color(parent, lv_color_hex(TT_BLACK), 0);
+    lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
 
-    lv_obj_t *title = make_label(parent, "TURNTABLE FILES", TT_ACCENT,
+    /* ── Title strip ───────────────────────────── */
+    lv_obj_t *nav = lv_obj_create(parent);
+    lv_obj_set_pos(nav, 0, 0);
+    lv_obj_set_size(nav, 428, TT_NAV_H);
+    lv_obj_set_style_bg_color(nav, lv_color_hex(TT_NAV_SOLID), 0);
+    lv_obj_set_style_bg_opa(nav, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(nav, 0, 0);
+    lv_obj_set_style_radius(nav, 0, 0);
+    lv_obj_set_style_pad_all(nav, 0, 0);
+    lv_obj_clear_flag(nav, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(nav, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *title = make_label(nav, "Turntable Files", TT_ACCENT,
                                  &lv_font_montserrat_14);
-    lv_obj_set_pos(title, 1, -3);
+    lv_obj_set_pos(title, 2, 4);
 
-    lv_obj_t *hint = make_label(parent,
-        "M1 SCROLL FILES", TT_MUTED,
+    lv_obj_t *hint = make_label(nav,
+        "M1 SCROLL  AUX3 LOAD  AUX2 BACK", TT_MUTED,
         &lv_font_montserrat_12);
-    lv_obj_set_pos(hint, 140, -2);
-    lv_obj_set_width(hint, 285);
+    lv_obj_set_pos(hint, 118, 5);
+    lv_obj_set_width(hint, 279);
+    lv_obj_set_height(hint, 15);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_RIGHT, 0);
 
-    lv_obj_t *wav = make_label(parent, "WAV", TT_ACCENT,
-                               &lv_font_montserrat_14);
-    lv_obj_set_pos(wav, 310, 14);
+    /* Album-art tile, sized to the strip — same as the Turntable page.  The
+     * note is drawn from primitives (Montserrat has no U+266A). */
+    lv_obj_t *art = make_panel(nav, 401, 1, 24, 24, TT_CHROME, TT_CHROME, 4);
+    lv_obj_set_style_border_color(art, lv_color_hex(0x3A3A3A), 0);
+    lv_obj_t *note[3] = {
+        make_panel(art, 3, 12, 8, 8, 0x333333, 0x333333, LV_RADIUS_CIRCLE),
+        make_panel(art, 9, 2, 2, 13, 0x333333, 0x333333, 0),
+        make_panel(art, 11, 2, 5, 4, 0x333333, 0x333333, 0),
+    };
+    for (int i = 0; i < 3; i++) {
+        lv_obj_set_style_border_width(note[i], 0, 0);
+    }
 
-    s_count = make_label(parent, "0 FILES ON SD", TT_MUTED,
-                         &lv_font_montserrat_12);
-    lv_obj_set_pos(s_count, 310, 36);
-    lv_obj_set_width(s_count, 116);
-    lv_obj_set_height(s_count, 15);
-    lv_label_set_long_mode(s_count, LV_LABEL_LONG_DOT);
-
-    s_status = make_label(parent, "SELECT", TT_MUTED,
-                          &lv_font_montserrat_12);
-    lv_obj_set_pos(s_status, 310, 54);
-    lv_obj_set_width(s_status, 116);
-    lv_obj_set_height(s_status, 15);
-    lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
-
-    lv_obj_t *a1 = make_label(parent, "AUX3 LOAD+PLAY", TT_ACCENT,
-                              &lv_font_montserrat_10);
-    lv_obj_set_pos(a1, 306, 74);
-    lv_obj_t *a2 = make_label(parent, "AUX1 NEXT", TT_MUTED,
-                              &lv_font_montserrat_10);
-    lv_obj_set_pos(a2, 306, 88);
-    lv_obj_t *a3 = make_label(parent, "AUX2 BACK", TT_MUTED,
-                              &lv_font_montserrat_10);
-    lv_obj_set_pos(a3, 306, 102);
-    lv_obj_t *a4 = make_label(parent, "C PLAY  C# BACK", TT_DIM,
-                              &lv_font_montserrat_10);
-    lv_obj_set_pos(a4, 306, 116);
-
+    /* ── File list card ────────────────────────── */
+    lv_obj_t *list = make_panel(parent, TT_LIST_X, TT_CARD_Y, TT_LIST_W,
+                                TT_CARD_H, TT_CARD_HI, TT_CARD_LO, 6);
+    lv_obj_set_style_clip_corner(list, true, 0);
     for (int i = 0; i < DJ_BROWSER_ROWS; i++) {
-        lv_obj_t *row = lv_obj_create(parent);
+        lv_obj_t *row = lv_obj_create(list);
         s_row[i] = row;
-        lv_obj_set_size(row, 300, 18);
-        lv_obj_set_pos(row, 3, 15 + i * 18);
-        lv_obj_set_style_bg_color(row, lv_color_hex(C_ROW_BG), 0);
-        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(row, 1, 0);
-        lv_obj_set_style_border_color(row, lv_color_hex(C_ROW_BORDER), 0);
-        lv_obj_set_style_radius(row, 4, 0);
+        lv_obj_set_pos(row, 0, 1 + i * TT_ROW_H);
+        lv_obj_set_size(row, TT_LIST_W - 2, TT_ROW_H);
+        lv_obj_set_style_bg_color(row, lv_color_hex(C_ROW_SEL_BG), 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_radius(row, 0, 0);
         lv_obj_set_style_pad_all(row, 0, 0);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
 
         s_name[i] = make_label(row, "", TT_MUTED, &lv_font_montserrat_14);
-        lv_obj_set_width(s_name[i], 284);
-        lv_obj_set_height(s_name[i], 16);
+        lv_obj_set_width(s_name[i], TT_LIST_W - 24);
+        lv_obj_set_height(s_name[i], TT_ROW_H);
         lv_label_set_long_mode(s_name[i], LV_LABEL_LONG_DOT);
         lv_obj_align(s_name[i], LV_ALIGN_LEFT_MID, 8, 0);
+
+        if (i < DJ_BROWSER_ROWS - 1) {
+            make_sep(list, TT_PAD, 1 + (i + 1) * TT_ROW_H - 1,
+                     TT_LIST_W - 2 * TT_PAD);
+        }
     }
+
+    /* ── Library card ──────────────────────────── */
+    lv_obj_t *side = make_panel(parent, TT_SIDE_X, TT_CARD_Y, TT_SIDE_W,
+                                TT_CARD_H, TT_CARD_HI, TT_CARD_LO, 6);
+
+    lv_obj_t *wav = make_label(side, "WAV LIBRARY", TT_MUTED,
+                               &lv_font_montserrat_12);
+    lv_obj_set_pos(wav, TT_PAD, 1);
+    make_sep(side, TT_PAD, 18, TT_SIDE_W - 2 * TT_PAD);
+
+    s_count = make_label(side, "0 FILES ON SD", TT_TEXT,
+                         &lv_font_montserrat_14);
+    lv_obj_set_pos(s_count, TT_PAD, 20);
+    lv_obj_set_width(s_count, TT_SIDE_W - 2 * TT_PAD);
+    lv_obj_set_height(s_count, 18);
+    lv_label_set_long_mode(s_count, LV_LABEL_LONG_DOT);
+
+    s_status = make_label(side, "SELECT", TT_MUTED, &lv_font_montserrat_16);
+    lv_obj_set_pos(s_status, TT_PAD, 39);
+    lv_obj_set_width(s_status, TT_SIDE_W - 2 * TT_PAD);
+    lv_obj_set_height(s_status, 20);
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
+
+    make_sep(side, TT_PAD, 62, TT_SIDE_W - 2 * TT_PAD);
+
+    lv_obj_t *a1 = make_label(side, "AUX3 LOAD+PLAY", TT_ACCENT,
+                              &lv_font_montserrat_12);
+    lv_obj_set_pos(a1, TT_PAD, 65);
+    lv_obj_t *a2 = make_label(side, "AUX1 NEXT", TT_MUTED,
+                              &lv_font_montserrat_12);
+    lv_obj_set_pos(a2, TT_PAD, 80);
+    lv_obj_t *a3 = make_label(side, "AUX2 BACK", TT_MUTED,
+                              &lv_font_montserrat_12);
+    lv_obj_set_pos(a3, TT_PAD, 95);
 }
 
 void dj_browser_page_update(const dj_browser_view_t *view)
@@ -113,19 +213,18 @@ void dj_browser_page_update(const dj_browser_view_t *view)
 
         lv_label_set_text(s_name[i], text);
         lv_obj_set_style_text_color(s_name[i],
-            lv_color_hex(sel ? TT_ACCENT : (loaded ? TT_TEXT : TT_MUTED)), 0);
-        lv_obj_set_style_bg_color(s_row[i],
-            lv_color_hex(sel ? C_ROW_SEL_BG : C_ROW_BG), 0);
-        lv_obj_set_style_border_color(s_row[i],
-            lv_color_hex(sel ? TT_ACCENT : C_ROW_BORDER), 0);
+            lv_color_hex(sel ? TT_TEXT : (loaded ? TT_ACCENT : TT_MUTED)), 0);
+        lv_obj_set_style_bg_opa(s_row[i],
+            sel ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
 
     if (view->loading) {
         lv_label_set_text(s_count, "LOADING...");
         lv_obj_set_style_text_color(s_count, lv_color_hex(TT_WARN), 0);
     } else if (view->count > 0) {
-        lv_label_set_text_fmt(s_count, "%u FILES ON SD", (unsigned)view->count);
-        lv_obj_set_style_text_color(s_count, lv_color_hex(TT_MUTED), 0);
+        lv_label_set_text_fmt(s_count, "%u %s ON SD", (unsigned)view->count,
+                              view->count == 1 ? "FILE" : "FILES");
+        lv_obj_set_style_text_color(s_count, lv_color_hex(TT_TEXT), 0);
     } else {
         lv_label_set_text(s_count, "NO WAV FILES");
         lv_obj_set_style_text_color(s_count, lv_color_hex(TT_DIM), 0);

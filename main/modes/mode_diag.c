@@ -11,6 +11,10 @@
  *   7. Speaker   — 880 Hz test tone via Board C (CMD_DIAG_TONE)
  *   8. Motors    — MT6701 magnet health + spin test via Board B
  *                  (CMD_DIAG_MOTOR + existing mode/velocity commands)
+ *   9. Motor drive — per-phase winding response (CMD_DIAG_MOTOR_DRIVE)
+ *  10. SD card   — read/write/verify speed via Board C (CMD_DIAG_SD)
+ *
+ * (Board build ids live on their own Settings page, not in this self-test.)
  *
  * Controls: M0 selects a step, M1 advances / runs the selected test,
  * hold AUX2 (~1.5 s) to leave the page.
@@ -176,6 +180,7 @@ static lv_obj_t *s_motor_label = NULL;
 static lv_obj_t *s_elec_label = NULL;
 static lv_obj_t *s_sd_label = NULL;
 
+
 static const uint32_t s_colours[5] = {
     0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF, 0x000000
 };
@@ -334,6 +339,7 @@ void diag_page_create(lv_obj_t *parent)
     /* ── Step 9: SD card speed ── */
     s_panel[DIAG_STEP_SD] = make_panel(parent);
     s_sd_label = make_label(s_panel[DIAG_STEP_SD], "", C_IDLE, 4, 6);
+
 
     s_ui_dirty = true;
 }

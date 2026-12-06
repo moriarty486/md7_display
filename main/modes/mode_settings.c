@@ -4,6 +4,7 @@
  */
 #include "mode_settings.h"
 #include "mode_diag.h"
+#include "mode_fw_page.h"
 #include "state/synth_state.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
@@ -27,7 +28,8 @@ bool   s_calibration_active = false;
 /* Row labels.  Mic Gain is NOT here — the USB MIC page (Beat & Sampler →
  * loader → AUX3) owns the input-gain knob (same persisted value). */
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
-    "USB-Audio", "Dual Out", "LED Bright", "Disc Notch Zero", "Diagnostics"
+    "USB-Audio", "Dual Out", "LED Bright", "Disc Notch Zero", "Diagnostics",
+    "Firmware"
 };
 
 /* Row order — the indices are also used by board_led.c (cursor 0 lights the
@@ -37,7 +39,8 @@ enum {
     SET_ROW_DUAL_OUT,
     SET_ROW_LED,
     SET_ROW_CALIBRATION,
-    SET_ROW_DIAGNOSTICS
+    SET_ROW_DIAGNOSTICS,
+    SET_ROW_FIRMWARE
 };
 
 /* ── UI objects (set by settings_page_create) ────── */
@@ -234,6 +237,7 @@ void settings_handle_aux1(void)
     case SET_ROW_DUAL_OUT:    settings_toggle_dual_out();    break;
     case SET_ROW_CALIBRATION: settings_enter_calibration();  break;
     case SET_ROW_DIAGNOSTICS: diag_mode_enter();             break;
+    case SET_ROW_FIRMWARE:    fw_page_open();                break;
     default: break;   /* LED Bright is adjusted with M1 */
     }
 }
@@ -264,6 +268,7 @@ void settings_handle_c_sharp(void)
     /* Aliases for the highlighted row; AUX1 does the same thing. */
     if (s_calibration_active) return;
     if (s_settings_cursor == SET_ROW_DIAGNOSTICS) { diag_mode_enter(); return; }
+    if (s_settings_cursor == SET_ROW_FIRMWARE)    { fw_page_open();    return; }
     if (s_settings_cursor == SET_ROW_USB_AUDIO)   settings_toggle_usb_audio();
     if (s_settings_cursor == SET_ROW_DUAL_OUT)    settings_toggle_dual_out();
 }
@@ -301,6 +306,7 @@ void settings_refresh_ui(void)
             val_str = s_calibration_active ? "saving…" : "AUX1";
             break;
         case SET_ROW_DIAGNOSTICS:
+        case SET_ROW_FIRMWARE:
             val_str = "AUX1";
             break;
         }

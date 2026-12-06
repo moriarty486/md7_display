@@ -208,6 +208,14 @@ uint32_t sound_comm_get_csum_errors(void);
  *
  * @return true if a CMD_PONG response was received recently
  */
+/** Ask Board C for its firmware version (CMD_FW_VERSION).  The reply is
+ *  decoded by the RX task; poll it with sound_comm_get_fw_version(). */
+esp_err_t sound_comm_fw_version_req(void);
+
+/** Copy Board C's firmware version as {major, minor, patch}.
+ *  @return false if no reply has arrived since the last request. */
+bool sound_comm_get_fw_version(uint8_t out[3]);
+
 bool sound_comm_is_alive(void);
 
 /**

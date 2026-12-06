@@ -80,6 +80,10 @@ static bool     s_elec_updated = false;
 void motor_comm_test_ack(uint16_t seq);
 
 /* ── Internal: assemble and send a frame ─────────── */
+/* Firmware version reported by Board B (CMD_FW_VERSION). */
+static uint8_t s_fw_ver[3];
+static volatile bool s_fw_ver_ok = false;
+
 static esp_err_t motor_comm_send_frame(uint8_t cmd, const uint8_t *data,
                                        size_t data_len)
 {
@@ -211,7 +215,12 @@ static void motor_comm_rx_task(void *pvParameters)
             for (uint8_t i = 0; i < data_idx; i++) calc ^= buf[i];
             if (b == calc) {
                 cmd = buf[0];
-                if (cmd == CMD_PONG) {
+                if (cmd == CMD_FW_VERSION && data_idx >= 4) {
+                    s_fw_ver[0] = buf[1];
+                    s_fw_ver[1] = buf[2];
+                    s_fw_ver[2] = buf[3];
+                    s_fw_ver_ok = true;
+                } else if (cmd == CMD_PONG) {
                     taskENTER_CRITICAL(&s_state_mux);
                     s_last_pong_us = esp_timer_get_time();
                     taskEXIT_CRITICAL(&s_state_mux);
@@ -528,6 +537,21 @@ esp_err_t motor_comm_ping(void)
 {
     /* PING is command byte 0xFF with no payload */
     return motor_comm_send_frame(CMD_PING, NULL, 0);
+}
+
+esp_err_t motor_comm_fw_version_req(void)
+{
+    s_fw_ver_ok = false;
+    return motor_comm_send_frame(CMD_FW_VERSION, NULL, 0);
+}
+
+bool motor_comm_get_fw_version(uint8_t out[3])
+{
+    if (!s_fw_ver_ok) return false;
+    out[0] = s_fw_ver[0];
+    out[1] = s_fw_ver[1];
+    out[2] = s_fw_ver[2];
+    return true;
 }
 
 bool motor_comm_is_alive(void)

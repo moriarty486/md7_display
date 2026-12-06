@@ -181,6 +181,14 @@ esp_err_t motor_comm_ping(void);
  *
  * @return true if a CMD_PONG response was received recently
  */
+/** Ask Board B for its firmware version (CMD_FW_VERSION).  The reply is
+ *  decoded by the RX task; poll it with motor_comm_get_fw_version(). */
+esp_err_t motor_comm_fw_version_req(void);
+
+/** Copy Board B's firmware version as {major, minor, patch}.
+ *  @return false if no reply has arrived since the last request. */
+bool motor_comm_get_fw_version(uint8_t out[3]);
+
 bool motor_comm_is_alive(void);
 
 /** Monotonic count of valid CMD_MOTOR_STATUS frames received. */

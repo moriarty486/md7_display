@@ -183,6 +183,10 @@ static void log_usb_headset_report(const uint8_t *report, uint8_t length,
     }
 }
 
+/* Firmware version reported by Board C (CMD_FW_VERSION). */
+static uint8_t s_fw_ver[3];
+static volatile bool s_fw_ver_ok = false;
+
 /* Headphone detect — updated by CMD_HP_STATUS from Board C */
 bool s_hp_plugged = false;
 
@@ -544,6 +548,12 @@ static void sound_comm_rx_task(void *pvParameters)
                             s_wf_ready = true;
                         }
                     }
+                }
+                else if (cmd == CMD_FW_VERSION && data_idx >= 4) {
+                    s_fw_ver[0] = buf[1];
+                    s_fw_ver[1] = buf[2];
+                    s_fw_ver[2] = buf[3];
+                    s_fw_ver_ok = true;
                 }
                 else if (cmd == CMD_TRIM_SET_RESP && data_idx >= 4) {
                     s_trim_ack_slot = (uint16_t)(buf[1] | (buf[2] << 8));
@@ -1346,6 +1356,23 @@ void sound_comm_sd_discard_responses(void)
     s_kit_get_pending = false;
     s_kit_set_pending = false;
     s_mic_pending = false;
+}
+
+esp_err_t sound_comm_fw_version_req(void)
+{
+    /* Clears the last answer so the caller cannot show a stale build id
+     * from a board that has since been reflashed or unplugged. */
+    s_fw_ver_ok = false;
+    return sound_comm_send_frame(CMD_FW_VERSION, NULL, 0);
+}
+
+bool sound_comm_get_fw_version(uint8_t out[3])
+{
+    if (!s_fw_ver_ok) return false;
+    out[0] = s_fw_ver[0];
+    out[1] = s_fw_ver[1];
+    out[2] = s_fw_ver[2];
+    return true;
 }
 
 esp_err_t sound_comm_sd_request_list(const char *path)

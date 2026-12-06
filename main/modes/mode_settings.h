@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #ifndef SETTINGS_ITEM_COUNT
-#define SETTINGS_ITEM_COUNT 5
+#define SETTINGS_ITEM_COUNT 6
 #endif
 
 /* ── Shared state (extern for synthesizer_app.c + board_led.c) ── */
@@ -49,7 +49,7 @@ void settings_handle_c_high(void);
 void settings_handle_c_sharp(void);
 
 /** Handle AUX1 — the page's one action button: toggles a switch row or opens
- *  the highlighted sub-page (Disc Notch Zero / Diagnostics). */
+ *  the highlighted sub-page (Disc Notch Zero / Diagnostics / Firmware). */
 void settings_handle_aux1(void);
 
 /** Returns true if calibration is currently active. */

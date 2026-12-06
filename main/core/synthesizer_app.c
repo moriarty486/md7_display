@@ -22,6 +22,7 @@
 #include "modes/mode_beat_sampler.h"
 #include "modes/mode_settings.h"
 #include "modes/mode_diag.h"
+#include "modes/mode_fw_page.h"
 #include "modes/mode_sfx.h"
 #include "modes/mode_drum_looper.h"
 #include "modes/mode_dj_mixer.h"
@@ -102,6 +103,11 @@ static const char *TAG = "SYNTH";
 
 /* ── UI objects for cross-task updates ─────────── */
 static lv_obj_t *s_status_bar = NULL;
+
+/* Counts flushes so the console can report the real paint rate — the
+ * refresh-period and UI-tick settings only matter if this actually
+ * rises with them. */
+static volatile uint32_t s_flush_count;
 
 /* TEST HOOK: console "tfn"/"tfu" press/release Fn through the real path. */
 static volatile int s_sim_fn_req = 0;
@@ -393,6 +399,36 @@ static void uart_test_run(void);
  * draw buffer only ever holds the last flushed chunk. */
 static volatile bool s_capture_req = false;
 
+/* Scrolling labels are an animation, and lv_refr_now() advances animations
+ * (lv_display_refr_timer -> lv_anim_refr_now).  Every strip refresh would
+ * therefore shift the marquee, invalidate its own area, and leave THAT in
+ * the draw buffer instead of the strip.  Pin them to CLIP for the dump. */
+#define CAPTURE_MAX_PINNED 8
+
+typedef struct {
+    lv_obj_t *obj[CAPTURE_MAX_PINNED];
+    lv_label_long_mode_t mode[CAPTURE_MAX_PINNED];
+    int count;
+} capture_pinned_t;
+
+static lv_obj_tree_walk_res_t capture_pin_cb(lv_obj_t *obj, void *user)
+{
+    capture_pinned_t *pinned = user;
+    if (!lv_obj_check_type(obj, &lv_label_class)) {
+        return LV_OBJ_TREE_WALK_NEXT;
+    }
+    lv_label_long_mode_t mode = lv_label_get_long_mode(obj);
+    if (mode != LV_LABEL_LONG_SCROLL && mode != LV_LABEL_LONG_SCROLL_CIRCULAR) {
+        return LV_OBJ_TREE_WALK_NEXT;
+    }
+    if (pinned->count >= CAPTURE_MAX_PINNED) return LV_OBJ_TREE_WALK_END;
+    pinned->obj[pinned->count] = obj;
+    pinned->mode[pinned->count] = mode;
+    pinned->count++;
+    lv_label_set_long_mode(obj, LV_LABEL_LONG_CLIP);
+    return LV_OBJ_TREE_WALK_NEXT;
+}
+
 static void screen_capture_dump(void)
 {
     /* Hold the LVGL lock for the WHOLE dump: while the strips stream
@@ -401,6 +437,13 @@ static void screen_capture_dump(void)
      * captured chunk (draw-buffer header follows the last render). */
     if (!lvgl_port_lock(0)) return;
     lv_obj_t *scr = lv_screen_active();
+
+    capture_pinned_t pinned = { 0 };
+    uint16_t anims_before = lv_anim_count_running();
+    lv_obj_tree_walk(scr, capture_pin_cb, &pinned);
+    ESP_LOGI(TAG, "capture: pinned %d scrolling label(s), anims %u->%u",
+             pinned.count, (unsigned)anims_before,
+             (unsigned)lv_anim_count_running());
 
     /* Settle: two full refreshes so any pending dirty areas are flushed
      * BEFORE the chunks are flopped through the single draw buffer. */
@@ -421,6 +464,9 @@ static void screen_capture_dump(void)
         lv_obj_invalidate_area(scr, &area);
         lv_refr_now(NULL);               /* strip -> draw buffer        */
         screen_capture();
+    }
+    for (int i = 0; i < pinned.count; i++) {
+        lv_label_set_long_mode(pinned.obj[i], pinned.mode[i]);
     }
     lvgl_port_unlock();
 }
@@ -983,6 +1029,22 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned)sound_comm_get_vu_level(),
                          (int)s_hp_plugged);
             }
+            /* an? = running LVGL animations (a scrolling label keeps one
+             * alive; 0 on a page where nothing is animating) plus the real
+             * paint rate, measured over 500 ms. */
+            else if (strcmp(line, "an?") == 0) {
+                uint32_t f0 = s_flush_count;
+                int64_t  t0 = esp_timer_get_time();
+                vTaskDelay(pdMS_TO_TICKS(500));
+                int64_t  dt_us = esp_timer_get_time() - t0;
+                uint32_t flushes = s_flush_count - f0;
+                ESP_LOGI(TAG, "an? running=%u flush=%lu/s",
+                         (unsigned)lv_anim_count_running(),
+                         (unsigned long)(dt_us > 0
+                             ? (uint32_t)((uint64_t)flushes * 1000000ULL
+                                          / (uint64_t)dt_us)
+                             : 0U));
+            }
             /* sf? = fast shaft telemetry health: frame rate from Board B and
              * how fresh the last absolute angle is.  Verifies the Turntable's
              * 2 ms path end to end. */
@@ -1123,7 +1185,8 @@ static void screen_capture_cmd_task(void *arg)
              * dfake — simulated first self-test (12 keys) + record result
              * dauto — auto-run ALL steps (injected inputs, patterns,
              *         links/codec/speaker/motors) + record each result
-             * dgoN  — park the page on step N (0-8) and run that step
+             * fw    — toggle the Firmware page (enters Settings when elsewhere)
+ * dgoN  — park the page on step N (0-8) and run that step
              * dch   — simulate one C-High press (run/rerun current check)
              * dkeyN — simulate piano key N (0-9 → C..A)
              * dfn   — simulate one Fn press (cycles to the next check)
@@ -1139,6 +1202,21 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "diag") == 0) {
                 ESP_LOGI(TAG, "DIAG: open requested by harness");
                 diag_harness_open();
+            }
+            /* fw — switch to Settings and open the Firmware page (same idea
+             * as "diag": the knobs may not be reachable on a bare board). */
+            else if (strcmp(line, "fw") == 0) {
+                if (s_current_mode != SYNTH_MODE_SETTINGS) {
+                    ESP_LOGI(TAG, "SIM: open firmware page");
+                    synthesizer_app_set_mode(SYNTH_MODE_SETTINGS);
+                    fw_page_open();
+                } else if (fw_page_is_active()) {
+                    ESP_LOGI(TAG, "SIM: close firmware page");
+                    fw_page_close();
+                } else {
+                    ESP_LOGI(TAG, "SIM: open firmware page");
+                    fw_page_open();
+                }
             }
             else if (strcmp(line, "dfake") == 0) {
                 ESP_LOGI(TAG, "DIAG: fake self-test requested by harness");
@@ -1458,6 +1536,19 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_add_flag(s_page_objs[PAGE_DIAGNOSE], LV_OBJ_FLAG_HIDDEN);
     diag_page_create(s_page_objs[PAGE_DIAGNOSE]);
     ESP_LOGI(TAG, "create_ui: factory diag");
+
+    /* PAGE_FIRMWARE — board build ids (Settings → Firmware) */
+    s_page_objs[PAGE_FIRMWARE] = lv_obj_create(scr);
+    lv_obj_set_size(s_page_objs[PAGE_FIRMWARE], LCD_H_RES, LCD_V_RES);
+    lv_obj_set_pos(s_page_objs[PAGE_FIRMWARE], 0, 0);
+    lv_obj_set_style_bg_color(s_page_objs[PAGE_FIRMWARE], lv_color_hex(0x0a0a0e), 0);
+    lv_obj_set_style_bg_opa(s_page_objs[PAGE_FIRMWARE], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_page_objs[PAGE_FIRMWARE], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_FIRMWARE], 0, 0);
+    lv_obj_set_scrollbar_mode(s_page_objs[PAGE_FIRMWARE], LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(s_page_objs[PAGE_FIRMWARE], LV_OBJ_FLAG_HIDDEN);
+    fw_page_create(s_page_objs[PAGE_FIRMWARE]);
+    ESP_LOGI(TAG, "create_ui: firmware");
 
     /* PAGE_MODE_NAV — Fn mode-navigation overlay (created last = top-most) */
     s_page_objs[PAGE_MODE_NAV] = lv_obj_create(scr);
@@ -1847,6 +1938,17 @@ static void btn_gpio_poll(void) {
         return;
     }
 
+    /* Settings → Firmware is read-only: its own page takes the buttons so
+     * AUX2/Fn can go back instead of acting on the mode underneath. */
+    if (fw_page_is_active()) {
+        fw_page_update_buttons(fn, aux1, aux2, aux3);
+        s_btn_fn_pressed     = fn;
+        s_btn_aux1_pressed   = aux1;
+        s_btn_aux2_pressed   = aux2;
+        s_btn_aux3_pressed   = aux3;
+        return;
+    }
+
     /* ── AUX1 press edge (was btn_dispatch_task) ── */
     if (aux1 && !s_btn_aux1_pressed && !mode_nav_is_active()) {
         int m = synthesizer_app_get_mode();
@@ -2121,6 +2223,7 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
     /* Exit cleanup for current mode */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
         if (diag_mode_is_active()) diag_mode_abort();
+        fw_page_close();
         synth_state_save_presets(&s_synth_state);
         synth_state_set_mute(&s_synth_state, false);
         piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
@@ -2514,6 +2617,7 @@ static void synth_octave_poll_task(void *pvParameters)
         led_refresh();
         fn_key_poll();
         diag_tick();
+        fw_page_tick();
 
         /* ── Deferred sequencer UI refresh (avoids LVGL calls from RX task) ── */
         sequencer_process_deferred();
@@ -2799,7 +2903,8 @@ void synthesizer_app_show_page(synthesizer_page_t page) {
              page == PAGE_BEAT_SAMPLER ? "Beat & Sampler" :
              page == PAGE_TRIM ? "Waveform Trim" :
              page == PAGE_MIC ? "USB Mic" :
-             page == PAGE_DIAGNOSE ? "Factory Diag" : "?");
+             page == PAGE_DIAGNOSE ? "Factory Diag" :
+             page == PAGE_FIRMWARE ? "Firmware" : "?");
 
     if (page >= PAGE_COUNT) return;
     s_current_page = page;
@@ -2837,6 +2942,7 @@ void synthesizer_app_run(void) {
 static void app_flush_cb(lv_display_t *disp, const lv_area_t *area,
                          uint8_t *px_map)
 {
+    s_flush_count++;
     uint16_t x1 = (uint16_t)area->x1;
     uint16_t x2 = (uint16_t)area->x2;
     /* MADCTL 0xA0: physical column = logical row + 12 offset (see driver) */
@@ -2927,6 +3033,16 @@ esp_err_t synthesizer_app_init(void) {
                                LV_DISPLAY_RENDER_MODE_PARTIAL);
         lv_display_set_flush_cb(disp, app_flush_cb);
         lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_0);
+        /* Paint faster than the Kconfig default (CONFIG_LV_DEF_REFR_PERIOD).
+         * That 20 ms timer is pure latency on top of the app's own update
+         * tick, and the Turntable needle is the only thing that animates
+         * continuously — its dirty area is a small wedge, so the extra
+         * refreshes cost a fraction of a full-screen flush. */
+        lv_timer_t *refr = lv_display_get_refr_timer(disp);
+        if (refr) {
+            lv_timer_set_period(refr, 10);
+            ESP_LOGI(TAG, "Refresh timer: 10 ms (was CONFIG_LV_DEF_REFR_PERIOD)");
+        }
         ESP_LOGI(TAG, "Display config done — calling create_ui");
 
         create_ui(disp);

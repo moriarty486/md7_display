@@ -32,6 +32,7 @@ typedef enum {
     PAGE_TRIM,         /* waveform trim editor (Beat & Sampler) */
     PAGE_MIC,          /* USB mic recorder (Beat & Sampler) */
     PAGE_DIAGNOSE,     /* factory self-test (Settings → Diagnostics) */
+    PAGE_FIRMWARE,     /* board build ids (Settings → Firmware) */
     PAGE_MODE_NAV,     /* Fn mode-navigation overlay */
     PAGE_COUNT
 } synthesizer_page_t;

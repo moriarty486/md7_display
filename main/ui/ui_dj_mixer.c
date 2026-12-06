@@ -1,8 +1,15 @@
-/* ui_dj_mixer.c — single-deck Turntable screen
+/* ui_dj_mixer.c — single-deck Turntable screen, iOS 6 iPod styling
  *
- * One WAV, one platter: the left panel is the live M1 record (progress ring,
- * spinning marker), the right panel carries the file, transport state and the
- * M0 ±50% pitch read-out. */
+ * Laid out like the iOS 6 music player: a chrome nav bar (back chevron, title,
+ * album-art tile), then a grouped-list card on the left holding the file name,
+ * elapsed time, transport progress and the M0 ±50% pitch, and a card on the
+ * right holding the record — a black disc with chrome grooves, a silver label
+ * and the live M1 needle.
+ *
+ * The vocabulary is deliberately iOS 6: every surface is a top-to-bottom
+ * gradient with a 1 px dark border, buttons carry a 30 % white band across
+ * their top half, sliders are dark grooves with chrome sphere knobs, and the
+ * accent is the iOS blue used for anything "current". */
 #include "ui_dj_mixer.h"
 #include "esp_lvgl_port.h"
 #include <math.h>
@@ -10,34 +17,55 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TT_ACCENT  0x00DDC5
-#define TT_NEG     0xFF9A3D
-#define TT_PANEL   0x11161C
-#define TT_BORDER  0x2B333D
-#define TT_MUTED   0x7D8996
-#define TT_TEXT    0xF2F5F7
-#define TT_BLUE    0x7DD3FF
-#define TT_WARN    0xFFCC44
-#define TT_DIM     0x42506A
+/* ── iOS 6 iPod palette ──────────────────────────────────────────
+ * Chrome greys with a vertical gloss, black content, white text and the
+ * iOS blue accent.  Nothing is a flat fill: every bar, card and button is a
+ * top-to-bottom gradient with a 1 px dark border, which is what gives the
+ * iOS 6 chrome its raised look. */
+#define TT_BLACK      0x000000
+#define TT_NAV_SOLID  0x1C1C1C   /* flat title strip                    */
+#define TT_CARD_HI    0x272727   /* grouped-list card gradient (top)    */
+#define TT_CARD_LO    0x0E0E0E   /* grouped-list card gradient (bottom) */
+#define TT_SEP        0x3C3C3C   /* hairline between rows               */
+#define TT_CHROME_HI  0xF6F6F6   /* chrome highlight (knob, track fill) */
+#define TT_CHROME_LO  0x9A9A9A   /* chrome shadow                       */
+#define TT_CHROME_BD  0x383838
+#define TT_TRACK      0x1A1A1A   /* slider groove                       */
+#define TT_TEXT       0xFFFFFF
+#define TT_MUTED      0x9C9C9C
+#define TT_BLUE       0x1E7CF2
+#define TT_WARN       0xFFB93C
+#define TT_DIM        0x606060
+
+/* Names the rest of the page already uses. */
+#define TT_ACCENT     TT_BLUE
+#define TT_NEG        0xFF6B4A
 
 #define TT_NAME_MAX      128
 
-/* Both panels fill the 428x142 page: 2 px side margins, a 14 px title strip,
- * and the panel bottoms land exactly on the last row. */
+/* 428x142: a 24 px nav bar, then two cards 2 px in from each side and
+ * landing on the last row.  The left card is the iOS 6 grouped list (file,
+ * time, transport, pitch); the right card is the record. */
+#define TT_NAV_H         26
+#define TT_CARD_Y        28
+#define TT_CARD_H        114
 #define TT_INFO_X        2
-#define TT_INFO_Y        14
-#define TT_INFO_W        280
-#define TT_DECK_X        284
-#define TT_DECK_Y        14
-#define TT_DECK_W        142   /* also the needle's fixed frame */
-#define TT_DECK_H        128
+#define TT_INFO_Y        TT_CARD_Y
+#define TT_INFO_W        276
+#define TT_DECK_X        282
+#define TT_DECK_Y        TT_CARD_Y
+#define TT_DECK_W        144   /* also the needle's fixed frame */
+#define TT_DECK_H        TT_CARD_H
+#define TT_PAD           8     /* card inset                             */
+#define TT_ROW_W         (TT_INFO_W - 2 * TT_PAD)   /* 260 px            */
 
-#define TT_PLATTER_SIZE  108   /* progress ring / record outline */
-#define TT_PLATTER_CX    71    /* record centre inside the deck panel */
-#define TT_PLATTER_CY    56
-#define TT_NEEDLE_LEN    41
+#define TT_PLATTER_SIZE  100   /* progress ring / record outline */
+#define TT_PLATTER_CX    72    /* record centre inside the deck card */
+#define TT_PLATTER_CY    57
+#define TT_NEEDLE_LEN    38
 #define TT_NEEDLE_W      4
-#define TT_PITCH_SPAN    132   /* half of the 264 px pitch rail */
+#define TT_PITCH_SPAN    (TT_ROW_W / 2)   /* half of the pitch track */
+#define TT_KNOB          12    /* slider knob diameter */
 
 /* Last painted values — the 30 fps platter refresh must only repaint the
  * needle wedge, not re-lay-out every label on the page. */
@@ -87,22 +115,102 @@ static lv_obj_t *s_info;
 static lv_obj_t *s_progress;
 static lv_obj_t *s_pitch_value;
 static lv_obj_t *s_pitch_fill;
+static lv_obj_t *s_prog_knob;
+static lv_obj_t *s_pitch_knob;
+static lv_obj_t *s_play_tri;
+
+/* One vertical gloss pass: `hi` at the top fading to `lo` at the bottom. */
+static void gloss(lv_obj_t *obj, uint32_t hi, uint32_t lo)
+{
+    lv_obj_set_style_bg_color(obj, lv_color_hex((int)hi), 0);
+    lv_obj_set_style_bg_grad_color(obj, lv_color_hex((int)lo), 0);
+    lv_obj_set_style_bg_grad_dir(obj, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+}
 
 static lv_obj_t *make_panel(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
-                            lv_coord_t w, lv_coord_t h)
+                            lv_coord_t w, lv_coord_t h, uint32_t hi,
+                            uint32_t lo, lv_coord_t radius)
 {
     lv_obj_t *panel = lv_obj_create(parent);
     lv_obj_set_size(panel, w, h);
     lv_obj_set_pos(panel, x, y);
-    lv_obj_set_style_bg_color(panel, lv_color_hex(TT_PANEL), 0);
-    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    gloss(panel, hi, lo);
     lv_obj_set_style_border_width(panel, 1, 0);
-    lv_obj_set_style_border_color(panel, lv_color_hex(TT_BORDER), 0);
-    lv_obj_set_style_radius(panel, 5, 0);
+    lv_obj_set_style_border_color(panel, lv_color_hex(TT_BLACK), 0);
+    lv_obj_set_style_radius(panel, radius, 0);
     lv_obj_set_style_pad_all(panel, 0, 0);
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE);
     return panel;
+}
+
+/* iOS 6's chrome button, flattened: a solid silver capsule.  No gradient and
+ * no highlight band — the band doubled the object count for a 4 px sliver of
+ * gloss that the 16-bit panel renders as banding anyway. */
+static lv_obj_t *make_chrome_button(lv_obj_t *parent, lv_coord_t x,
+                                    lv_coord_t y, lv_coord_t w, lv_coord_t h)
+{
+    lv_obj_t *btn = lv_obj_create(parent);
+    lv_obj_set_pos(btn, x, y);
+    lv_obj_set_size(btn, w, h);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(0xC8C8C8), 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(btn, 1, 0);
+    lv_obj_set_style_border_color(btn, lv_color_hex(0x3A3A3A), 0);
+    lv_obj_set_style_radius(btn, 4, 0);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+    lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+    return btn;
+}
+
+/* Hairline between list rows: iOS 6 uses a light rule over black. */
+static void make_sep(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
+                     lv_coord_t w, uint32_t color)
+{
+    lv_obj_t *sep = lv_obj_create(parent);
+    lv_obj_set_pos(sep, x, y);
+    lv_obj_set_size(sep, w, 1);
+    lv_obj_set_style_bg_color(sep, lv_color_hex((int)color), 0);
+    lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(sep, 0, 0);
+    lv_obj_set_style_radius(sep, 0, 0);
+    lv_obj_set_style_pad_all(sep, 0, 0);
+    lv_obj_clear_flag(sep, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(sep, LV_OBJ_FLAG_CLICKABLE);
+}
+
+/* Slider groove: dark inside with a light rule along the bottom, i.e. the
+ * iOS 6 inset track. */
+static lv_obj_t *make_track(lv_obj_t *parent, lv_coord_t x, lv_coord_t y,
+                            lv_coord_t w, lv_coord_t h)
+{
+    lv_obj_t *track = make_panel(parent, x, y, w, h, TT_TRACK, 0x565656,
+                                 h / 2);
+    lv_obj_set_style_border_color(track, lv_color_hex(TT_BLACK), 0);
+    return track;
+}
+
+/* Chrome knob: sphere shading is a light disc with a darker rim and a small
+ * white catchlight, which is how iOS 6 draws the slider thumb. */
+static lv_obj_t *make_knob(lv_obj_t *parent, lv_coord_t x, lv_coord_t y)
+{
+    lv_obj_t *knob = make_panel(parent, x, y, TT_KNOB, TT_KNOB,
+                                TT_CHROME_HI, TT_CHROME_LO, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_color(knob, lv_color_hex(TT_CHROME_BD), 0);
+
+    lv_obj_t *catch = lv_obj_create(knob);
+    lv_obj_set_pos(catch, 3, 2);
+    lv_obj_set_size(catch, TT_KNOB - 6, 4);
+    lv_obj_set_style_radius(catch, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(catch, lv_color_hex(TT_TEXT), 0);
+    lv_obj_set_style_bg_opa(catch, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(catch, 0, 0);
+    lv_obj_set_style_pad_all(catch, 0, 0);
+    lv_obj_clear_flag(catch, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(catch, LV_OBJ_FLAG_CLICKABLE);
+    return knob;
 }
 
 static lv_obj_t *make_circle(lv_obj_t *parent, lv_coord_t size,
@@ -193,7 +301,7 @@ static void needle_color(bool playing)
 {
     if (!s_needle) return;
     lv_obj_set_style_line_color(s_needle,
-        lv_color_hex(playing ? TT_ACCENT : 0x5A6672), 0);
+        lv_color_hex(playing ? TT_TEXT : TT_DIM), 0);
 }
 
 static void create_platter(lv_obj_t *deck)
@@ -214,18 +322,32 @@ static void create_platter(lv_obj_t *deck)
     lv_obj_set_style_arc_width(s_arc, 4, LV_PART_MAIN);
     lv_obj_set_style_arc_width(s_arc, 4, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_arc, true, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x29323A), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x2C2C2C), LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_arc, lv_color_hex(TT_ACCENT), LV_PART_INDICATOR);
 
-    /* Concentric record: outer disc, two grooves, label area, spindle. */
-    make_circle(deck, 94, TT_PLATTER_CX - 47, TT_PLATTER_CY - 47,
-                0x0B0F13, TT_BORDER, 1);
-    make_circle(deck, 78, TT_PLATTER_CX - 39, TT_PLATTER_CY - 39,
-                0, 0x1B232A, 1);
-    make_circle(deck, 64, TT_PLATTER_CX - 32, TT_PLATTER_CY - 32,
-                0, 0x1B232A, 1);
-    make_circle(deck, 36, TT_PLATTER_CX - 18, TT_PLATTER_CY - 18,
-                0x16232B, TT_BORDER, 1);
+    /* Record: black vinyl, two chrome grooves, a silver label and a spindle
+     * — the iOS 6 chrome vocabulary applied to a platter. */
+    make_circle(deck, 88, TT_PLATTER_CX - 44, TT_PLATTER_CY - 44,
+                0x060606, 0x5A5A5A, 1);
+    make_circle(deck, 74, TT_PLATTER_CX - 37, TT_PLATTER_CY - 37,
+                0, 0x2E2E2E, 1);
+    make_circle(deck, 62, TT_PLATTER_CX - 31, TT_PLATTER_CY - 31,
+                0, 0x242424, 1);
+    lv_obj_t *label = make_panel(deck, TT_PLATTER_CX - 13, TT_PLATTER_CY - 13,
+                                 26, 26, 0xC4C4C4, 0x7A7A7A,
+                                 LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_color(label, lv_color_hex(0x4A4A4A), 0);
+    /* Label shine, so the centre catches the same light as the buttons. */
+    lv_obj_t *shine = lv_obj_create(label);
+    lv_obj_set_pos(shine, 4, 3);
+    lv_obj_set_size(shine, 18, 7);
+    lv_obj_set_style_radius(shine, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(shine, lv_color_hex(TT_TEXT), 0);
+    lv_obj_set_style_bg_opa(shine, LV_OPA_50, 0);
+    lv_obj_set_style_border_width(shine, 0, 0);
+    lv_obj_set_style_pad_all(shine, 0, 0);
+    lv_obj_clear_flag(shine, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(shine, LV_OBJ_FLAG_CLICKABLE);
 
     s_needle = lv_line_create(deck);
     lv_obj_set_pos(s_needle, 0, 0);
@@ -234,7 +356,7 @@ static void create_platter(lv_obj_t *deck)
     lv_obj_clear_flag(s_needle, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_line_width(s_needle, TT_NEEDLE_W, 0);
     lv_obj_set_style_line_rounded(s_needle, true, 0);
-    lv_obj_set_style_line_color(s_needle, lv_color_hex(0x5A6672), 0);
+    lv_obj_set_style_line_color(s_needle, lv_color_hex(TT_DIM), 0);
     s_needle_pts[0].x = TT_PLATTER_CX;
     s_needle_pts[0].y = TT_PLATTER_CY;
     s_needle_pts[1].x = TT_PLATTER_CX;
@@ -243,93 +365,120 @@ static void create_platter(lv_obj_t *deck)
     lv_line_set_points_mutable(s_needle, s_needle_pts, 2);
 
     make_circle(deck, 8, TT_PLATTER_CX - 4, TT_PLATTER_CY - 4,
-                TT_ACCENT, TT_ACCENT, 0);
+                0xB4B4B4, 0x3A3A3A, 1);
 }
 
 void dj_mixer_page_create(lv_obj_t *parent)
 {
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_bg_color(parent, lv_color_hex(TT_BLACK), 0);
+    lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
 
-    make_label(parent, "TURNTABLE", 2, -2, 110, 18, TT_ACCENT,
+    /* ── Title strip ─────────────────────────────
+     * Solid, not a gradient: it reads as the same flat title row the other
+     * pages use, with the two chrome tiles as the only raised elements. */
+    lv_obj_t *nav = lv_obj_create(parent);
+    lv_obj_set_pos(nav, 0, 0);
+    lv_obj_set_size(nav, 428, TT_NAV_H);
+    lv_obj_set_style_bg_color(nav, lv_color_hex(TT_NAV_SOLID), 0);
+    lv_obj_set_style_bg_opa(nav, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(nav, 0, 0);
+    lv_obj_set_style_radius(nav, 0, 0);
+    lv_obj_set_style_pad_all(nav, 0, 0);
+    lv_obj_clear_flag(nav, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(nav, LV_OBJ_FLAG_CLICKABLE);
+    make_sep(nav, 0, TT_NAV_H - 1, 428, TT_BLACK);
+
+    /* Title and AUX hints in the house style the other pages use: accent
+     * title top-left, muted key hints on the right. */
+    make_label(nav, "Turntable", 2, 4, 130, 17, TT_ACCENT,
                &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
-    make_label(parent, "AUX1 NEXT   AUX2 FILES   AUX3 PLAY/STOP", 112, -2,
-               314, 18, TT_MUTED, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
+    make_label(nav, "AUX1 NEXT  AUX2 FILES  AUX3 PLAY/STOP", 84, 5, 313, 15,
+               TT_MUTED, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
 
-    /* ── Info panel (left) ─────────────────────── */
+    /* Album-art tile beside the title, sized to the bar.  The note is drawn
+     * from primitives: Montserrat has no U+266A, and a missing glyph renders
+     * as a box. */
+    lv_obj_t *art = make_chrome_button(nav, 401, 1, 24, 24);
+    make_circle(art, 8, 3, 12, 0x333333, 0x333333, 0);
+    make_panel(art, 9, 2, 2, 13, 0x333333, 0x333333, 0);
+    make_panel(art, 11, 2, 5, 4, 0x333333, 0x333333, 0);
+
+    /* ── Left card: iOS 6 grouped list ─────────── */
     lv_obj_t *info = make_panel(parent, TT_INFO_X, TT_INFO_Y, TT_INFO_W,
-                                TT_DECK_H);
+                                TT_CARD_H, TT_CARD_HI, TT_CARD_LO, 6);
+    lv_obj_set_style_border_color(info, lv_color_hex(TT_BLACK), 0);
 
-    s_file = make_label(info, "SCANNING SD...", 8, 4, 264, 18, TT_TEXT,
-                        &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
+    /* row 1 — file name */
+    s_file = make_label(info, "SCANNING SD...", TT_PAD, 2, TT_ROW_W, 26,
+                        TT_TEXT, &lv_font_montserrat_20, LV_TEXT_ALIGN_LEFT);
+    /* Long names marquee instead of truncating with "..." */
+    lv_label_set_long_mode(s_file, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    make_sep(info, 0, 29, TT_INFO_W, TT_BLACK);
+    make_sep(info, TT_PAD, 30, TT_ROW_W, TT_SEP);
 
+    /* row 2 — elapsed / length, transport state on the right */
+    s_play_tri = make_circle(info, 7, TT_PAD + 1, 38, TT_ACCENT, TT_ACCENT, 0);
+    lv_obj_add_flag(s_play_tri, LV_OBJ_FLAG_HIDDEN);
+
+    s_info = make_label(info, "POS --", TT_PAD + 13, 32, 140, 20, TT_TEXT,
+                        &lv_font_montserrat_16, LV_TEXT_ALIGN_LEFT);
+    s_state_deck = make_label(info, "READY", TT_PAD, 34, TT_ROW_W, 17, TT_MUTED,
+                              &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
+    make_sep(info, 0, 53, TT_INFO_W, TT_BLACK);
+    make_sep(info, TT_PAD, 54, TT_ROW_W, TT_SEP);
+
+    /* row 3 — transport progress slider */
     s_progress = lv_bar_create(info);
-    lv_obj_set_size(s_progress, 264, 10);
-    lv_obj_set_pos(s_progress, 8, 30);
+    lv_obj_set_size(s_progress, TT_ROW_W, 8);
+    lv_obj_set_pos(s_progress, TT_PAD, 60);
     lv_bar_set_range(s_progress, 0, 1000);
     lv_bar_set_value(s_progress, 0, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_progress, lv_color_hex(0x161D24), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_progress, lv_color_hex(TT_TRACK), LV_PART_MAIN);
+    lv_obj_set_style_bg_grad_color(s_progress, lv_color_hex(0x565656),
+                                   LV_PART_MAIN);
+    lv_obj_set_style_bg_grad_dir(s_progress, LV_GRAD_DIR_VER, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_progress, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(s_progress, 5, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_progress, lv_color_hex(TT_ACCENT),
+    lv_obj_set_style_border_width(s_progress, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(s_progress, lv_color_hex(TT_BLACK),
+                                  LV_PART_MAIN);
+    lv_obj_set_style_radius(s_progress, 4, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_progress, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_progress, lv_color_hex(TT_CHROME_HI),
                               LV_PART_INDICATOR);
-    lv_obj_set_style_radius(s_progress, 5, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(s_progress, lv_color_hex(TT_CHROME_LO),
+                                   LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(s_progress, LV_GRAD_DIR_VER,
+                                 LV_PART_INDICATOR);
+    s_prog_knob = make_knob(info, TT_PAD - TT_KNOB / 2, 58);
 
-    s_info = make_label(info, "POS --", 8, 46, 264, 12, TT_MUTED,
-                        &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
+    /* row 4 — pitch: label left, value right (the deck's big number) */
+    make_label(info, "PITCH  (M0)", TT_PAD, 80, 110, 16, TT_MUTED,
+               &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    s_pitch_value = make_label(info, "0%", TT_PAD + 110, 70, TT_ROW_W - 110, 0,
+                               TT_TEXT, &lv_font_montserrat_22,
+                               LV_TEXT_ALIGN_RIGHT);
 
-    make_label(info, "PITCH  (M0)", 8, 68, 110, 14, TT_MUTED,
-               &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
-    s_pitch_value = make_label(info, "0%", 120, 56, 152, 0, TT_TEXT,
-                               &lv_font_montserrat_22, LV_TEXT_ALIGN_RIGHT);
-
-    lv_obj_t *rail = lv_obj_create(info);
-    lv_obj_set_size(rail, 264, 10);
-    lv_obj_set_pos(rail, 8, 92);
-    lv_obj_set_style_bg_color(rail, lv_color_hex(0x161D24), 0);
-    lv_obj_set_style_bg_opa(rail, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(rail, 0, 0);
-    lv_obj_set_style_radius(rail, 5, 0);
-    lv_obj_set_style_pad_all(rail, 0, 0);
-    lv_obj_clear_flag(rail, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(rail, LV_OBJ_FLAG_CLICKABLE);
-
+    /* row 5 — pitch slider, filled from the centre detent */
+    lv_obj_t *rail = make_track(info, TT_PAD, 100, TT_ROW_W, 8);
     s_pitch_fill = lv_obj_create(rail);
-    lv_obj_set_size(s_pitch_fill, 2, 6);
+    lv_obj_set_size(s_pitch_fill, 2, 4);
     lv_obj_set_pos(s_pitch_fill, TT_PITCH_SPAN, 2);
     lv_obj_set_style_bg_color(s_pitch_fill, lv_color_hex(TT_TEXT), 0);
     lv_obj_set_style_bg_opa(s_pitch_fill, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_pitch_fill, 0, 0);
-    lv_obj_set_style_radius(s_pitch_fill, 3, 0);
+    lv_obj_set_style_radius(s_pitch_fill, 2, 0);
     lv_obj_set_style_pad_all(s_pitch_fill, 0, 0);
     lv_obj_clear_flag(s_pitch_fill, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(s_pitch_fill, LV_OBJ_FLAG_CLICKABLE);
+    s_pitch_knob = make_knob(info, TT_PAD + TT_PITCH_SPAN - TT_KNOB / 2, 98);
 
-    lv_obj_t *mark = lv_obj_create(rail);
-    lv_obj_set_size(mark, 2, 10);
-    lv_obj_set_pos(mark, TT_PITCH_SPAN, 0);
-    lv_obj_set_style_bg_color(mark, lv_color_hex(0xEAF0F3), 0);
-    lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(mark, 0, 0);
-    lv_obj_set_style_radius(mark, 1, 0);
-    lv_obj_set_style_pad_all(mark, 0, 0);
-    lv_obj_clear_flag(mark, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE);
-
-    make_label(info, "-50", 8, 104, 40, 12, TT_MUTED,
-               &lv_font_montserrat_10, LV_TEXT_ALIGN_LEFT);
-    make_label(info, "0", 112, 104, 56, 12, TT_MUTED,
-               &lv_font_montserrat_10, LV_TEXT_ALIGN_CENTER);
-    make_label(info, "+50", 224, 104, 48, 12, TT_MUTED,
-               &lv_font_montserrat_10, LV_TEXT_ALIGN_RIGHT);
-
-    /* ── Platter panel (right) ─────────────────── */
+    /* ── Right card: the record ────────────────── */
     lv_obj_t *deck = make_panel(parent, TT_DECK_X, TT_DECK_Y, TT_DECK_W,
-                                TT_DECK_H);
+                                TT_DECK_H, 0x141414, 0x000000, 6);
+    lv_obj_set_style_border_color(deck, lv_color_hex(TT_BLACK), 0);
     create_platter(deck);
-    s_state_deck = make_label(deck, "SCANNING", 4, 112, TT_DECK_W - 8, 14,
-                              TT_MUTED, &lv_font_montserrat_12,
-                              LV_TEXT_ALIGN_CENTER);
 }
 
 void dj_mixer_page_update(const dj_mixer_view_t *view)
@@ -356,6 +505,11 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
     if (playing != s_last_playing) {
         s_last_playing = playing;
         needle_color(playing);
+        /* iOS 6 marks the now-playing row with a blue triangle. */
+        if (s_play_tri) {
+            if (playing) lv_obj_clear_flag(s_play_tri, LV_OBJ_FLAG_HIDDEN);
+            else         lv_obj_add_flag(s_play_tri, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 
     if (s_file) {
@@ -406,6 +560,13 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
         if (value != s_last_progress) {
             s_last_progress = value;
             lv_bar_set_value(s_progress, value, LV_ANIM_OFF);
+            if (s_prog_knob) {
+                /* Knob centre travels the full track width, so it lands on
+                 * the groove's end at 100 %. */
+                lv_obj_set_x(s_prog_knob,
+                             TT_PAD - TT_KNOB / 2 +
+                             (lv_coord_t)(((int32_t)value * TT_ROW_W) / 1000));
+            }
         }
     }
     if (s_info) {
@@ -453,6 +614,15 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
             lv_obj_set_width(s_pitch_fill, width);
             lv_obj_set_style_bg_color(s_pitch_fill,
                                       lv_color_hex((int)color), 0);
+        }
+        if (s_pitch_knob) {
+            /* Knob sits on the leading edge of the fill, like an iOS 6
+             * slider thumb rather than a bar. */
+            int width = abs(pitch) * TT_PITCH_SPAN / 50;
+            int edge = pitch >= 0 ? TT_PITCH_SPAN + width
+                                  : TT_PITCH_SPAN - width;
+            lv_obj_set_x(s_pitch_knob,
+                         TT_PAD + edge - TT_KNOB / 2);
         }
     }
 
