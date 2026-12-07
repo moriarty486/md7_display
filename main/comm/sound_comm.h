@@ -210,6 +210,8 @@ uint32_t sound_comm_get_csum_errors(void);
  */
 /** Ask Board C for its firmware version (CMD_FW_VERSION).  The reply is
  *  decoded by the RX task; poll it with sound_comm_get_fw_version(). */
+esp_err_t sound_comm_dj_reanchor(uint8_t deck);
+
 esp_err_t sound_comm_fw_version_req(void);
 
 /** Copy Board C's firmware version as {major, minor, patch}.

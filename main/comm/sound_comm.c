@@ -14,6 +14,7 @@
 #include "md7_uart_frame.h"
 #include "state/synth_state.h"
 #include "core/pin_config_a.h"
+#include "modes/mode_dj_mixer.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -921,8 +922,37 @@ esp_err_t sound_comm_get_status(uint8_t *cpu_load_pct, uint8_t *underrun)
     return err;
 }
 
+/* Patches that need the output to themselves.  Selecting one stops a
+ * Turntable deck that is still streaming in the background.
+ *
+ * #256 (dpwe piano) is 25 oscillators per voice.  Measured render cost on
+ * Board C: ~40 us per oscillator per 5.33 ms block, so its four voices
+ * (100 oscs) are 3.4 ms with a five-note chord held — 64 % of real time.
+ * A streaming deck adds SD reads inside the same block, and the pair does
+ * not fit: the DAC starves and the audio stutters.  It is not a patch the
+ * engine can make cheaper without changing its partials, so the deck is
+ * stopped instead of letting the mix break up. */
+static const uint16_t s_fx_needs_output_to_itself[] = { 256 };
+
+static bool fx_needs_output_to_itself(uint16_t fx_id)
+{
+    for (size_t i = 0; i < sizeof(s_fx_needs_output_to_itself) /
+                           sizeof(*s_fx_needs_output_to_itself); i++) {
+        if (s_fx_needs_output_to_itself[i] == fx_id) return true;
+    }
+    return false;
+}
+
 esp_err_t sound_comm_set_sound_fx(uint16_t fx_id)
 {
+    /* Single choke point for every patch change (SFX browser, live preview
+     * while scrolling, Free Play apply, sequencer FX), so the guard cannot be
+     * bypassed by a caller. */
+    if (fx_needs_output_to_itself(fx_id) && dj_mode_bg_playing()) {
+        ESP_LOGI(TAG, "FX %u needs the output to itself — stopping the "
+                 "background deck", (unsigned)fx_id);
+        dj_mode_stop_background();
+    }
     uint8_t data[2] = { (uint8_t)(fx_id & 0xFF), (uint8_t)((fx_id >> 8) & 0xFF) };
     ESP_LOGI(TAG, "SET_SOUND_FX  id=%d", fx_id);
     return sound_comm_send_frame(CMD_SET_SOUND_FX, data, sizeof(data));
@@ -1356,6 +1386,17 @@ void sound_comm_sd_discard_responses(void)
     s_kit_get_pending = false;
     s_kit_set_pending = false;
     s_mic_pending = false;
+}
+
+esp_err_t sound_comm_dj_reanchor(uint8_t deck)
+{
+    /* Re-latch Board C's disc→file mapping at the stream's current frame.
+     * Sent when the Turntable page re-attaches to a deck that kept playing in
+     * the background; without it the position servo treats the whole
+     * background interval as error and seeks backwards. */
+    uint8_t data = deck;
+    ESP_LOGI(TAG, "DJ_REANCHOR deck=%u", deck);
+    return sound_comm_send_frame(CMD_DJ_REANCHOR, &data, 1);
 }
 
 esp_err_t sound_comm_fw_version_req(void)

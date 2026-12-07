@@ -10,6 +10,15 @@ extern "C" {
 
 void dj_mode_enter(void);
 void dj_mode_exit(void);
+
+/** True while the deck is playing in the background: the page was left while
+ *  the record was playing, so it keeps streaming at the current pitch while
+ *  another mode runs on top of it. */
+bool dj_mode_bg_playing(void);
+
+/** Stop that background playback (no-op when the page owns the deck).
+ *  Called when a mode that shares the SD WAV banks takes over. */
+void dj_mode_stop_background(void);
 void dj_mode_poll(void);
 void dj_mode_handle_aux1(void);   /* next WAV */
 void dj_mode_handle_aux2(void);   /* file browser */

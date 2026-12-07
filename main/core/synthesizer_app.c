@@ -1108,6 +1108,23 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "t2") == 0) { ESP_LOGI(TAG, "SIM: TRIM start +2%%"); beat_sampler_debug_trim_nudge(0, 2.0f); }
             else if (strcmp(line, "t3") == 0) { ESP_LOGI(TAG, "SIM: TRIM end -2%%"); beat_sampler_debug_trim_nudge(1, 2.0f); }
             else if (strcmp(line, "n1") == 0) { ESP_LOGI(TAG, "SIM: key C press"); sound_comm_send_keypress_bits(0x0001); vTaskDelay(pdMS_TO_TICKS(200)); sound_comm_send_keypress_bits(0x0000); }
+            else if (strncmp(line, "kb", 2) == 0 && line[2] != '\0') {
+                /* kb<hex> = hold that key bitmask for 3 s (SIM). */
+                const uint32_t mask = (uint32_t)strtoul(line + 2, NULL, 16);
+                ESP_LOGI(TAG, "SIM: key bits 0x%04x hold", (unsigned)mask);
+                /* Board C diffs consecutive masks: the first frame after a
+                 * gap is adopted as the baseline, so prime it with "no keys"
+                 * or the whole hold looks like "no change". */
+                sound_comm_send_keypress_bits(0);
+                vTaskDelay(pdMS_TO_TICKS(60));
+                for (int i = 0; i < 40; i++) {
+                    sound_comm_send_keypress_bits((uint16_t)mask);
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                }
+                sound_comm_send_keypress_bits(0);
+                vTaskDelay(pdMS_TO_TICKS(100));
+                sound_comm_send_keypress_bits(0);
+            }
             else if (strcmp(line, "nf") == 0) {
                 /* Fn tap: opens the mode-nav overlay, releasing jumps to the
                  * highlighted mode.  Call the edge handler directly — the GPIO
@@ -1149,6 +1166,15 @@ static void screen_capture_cmd_task(void *arg)
                 sfx_mode_exit();
                 synthesizer_app_show_page(PAGE_MAIN);
             }
+            /* sfx<N> = apply factory FX N directly on Board C, bypassing the
+             * browser.  Lets a specific patch be tested without spinning M0
+             * through hundreds of detents (e.g. sfx256, the 100-osc piano). */
+            else if (strncmp(line, "sfx", 3) == 0 && line[3] >= '0' &&
+                     line[3] <= '9') {
+                int fx = atoi(&line[3]);
+                ESP_LOGI(TAG, "SIM: apply FX %d", fx);
+                sound_comm_set_sound_fx((uint16_t)fx);
+            }
             /* ng = trace the mode-nav selection bar (60 samples) */
             else if (strcmp(line, "ng") == 0) {
                 ESP_LOGI(TAG, "SIM: trace menu bar");
@@ -1185,7 +1211,9 @@ static void screen_capture_cmd_task(void *arg)
              * dfake — simulated first self-test (12 keys) + record result
              * dauto — auto-run ALL steps (injected inputs, patterns,
              *         links/codec/speaker/motors) + record each result
-             * fw    — toggle the Firmware page (enters Settings when elsewhere)
+             * sfx<N> — apply factory FX N on Board C (test hook)
+ * bg?   — background Turntable deck state; bgs = stop it
+ * fw    — toggle the Firmware page (enters Settings when elsewhere)
  * dgoN  — park the page on step N (0-8) and run that step
              * dch   — simulate one C-High press (run/rerun current check)
              * dkeyN — simulate piano key N (0-9 → C..A)
@@ -1205,6 +1233,16 @@ static void screen_capture_cmd_task(void *arg)
             }
             /* fw — switch to Settings and open the Firmware page (same idea
              * as "diag": the knobs may not be reachable on a bare board). */
+            /* bg? = background deck state; bgs = stop it (the deck keeps
+             * playing after the Turntable page is left). */
+            else if (strcmp(line, "bg?") == 0) {
+                ESP_LOGI(TAG, "bg? background=%d",
+                         dj_mode_bg_playing() ? 1 : 0);
+            }
+            else if (strcmp(line, "bgs") == 0) {
+                ESP_LOGI(TAG, "SIM: stop background deck");
+                dj_mode_stop_background();
+            }
             else if (strcmp(line, "fw") == 0) {
                 if (s_current_mode != SYNTH_MODE_SETTINGS) {
                     ESP_LOGI(TAG, "SIM: open firmware page");
@@ -2242,8 +2280,11 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         chord_mode_exit();
     }
     if (s_current_mode == SYNTH_MODE_DJ_MIXER && mode != SYNTH_MODE_DJ_MIXER) {
-        dj_mode_exit();
+        dj_mode_exit();   /* leaves a playing deck streaming in the background */
     }
+    /* Beat & Sampler loads WAVs into the SAME SD presets the DJ deck streams
+     * from, so it must not run on top of a background deck. */
+    if (mode == SYNTH_MODE_BEAT_SAMPLER) dj_mode_stop_background();
     if (s_current_mode == SYNTH_MODE_MIDI && mode != SYNTH_MODE_MIDI) {
         midi_mode_exit();
         /* Hand the keyboard back to the sound engine for the next mode. */

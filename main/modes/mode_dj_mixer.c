@@ -17,6 +17,13 @@
  * a hand scratch still sounds, like a turntable with its motor switched off.
  * C# takes the deck fully offline for silence.
  *
+ * Background playback: leaving the page while the record is playing hands the
+ * deck over free-running at the current pitch instead of stopping it, so Free
+ * Play, the Looper or any other mode can be played over the record.  Coming
+ * back re-attaches the platter after re-latching Board C's disc mapping
+ * (CMD_DJ_REANCHOR).  Beat & Sampler stops it, because it loads WAVs into the
+ * same SD presets the deck streams from.
+ *
  * Pitch is physical: the platter's target velocity is 200 deg/s (33 1/3 RPM)
  * scaled by the knob, and the audio rate is derived from the measured disc
  * speed exactly as before.  That keeps the platter-master invariant intact —
@@ -124,6 +131,12 @@ static bool s_pitch_center_pending;   /* centre once the nav restore ends */
 static int64_t s_pitch_center_at_us;
 static bool s_nav_was_active;
 
+/* Background playback: the deck keeps streaming after the page is left, at
+ * the current pitch, with the platter released.  Free Play / Looper (and any
+ * other mode) then plays over the record instead of cutting it.  Cleared when
+ * the page is re-opened (it re-attaches) or when the user stops the deck. */
+static bool s_bg_play;
+
 static int16_t s_audio_rate_pm;      /* last rate sent; 0 = stopped         */
 static float s_platter_deg_s;        /* filtered platter speed              */
 static float s_disc_accum_cdeg;      /* platter travel not yet reported     */
@@ -161,6 +174,18 @@ static float pitch_factor(void)
 static float platter_target_deg_s(void)
 {
     return TT_NOMINAL_DEG_S * pitch_factor();
+}
+
+/* Rate for a free-running deck: the pitch factor applied to 1.0x, clamped to
+ * the same ceiling the scrubbing path uses.  Never 0, so the transport stays
+ * up — see tt_rate_from_velocity() for why a 0 tears the stream down. */
+static int16_t bg_rate_pm(void)
+{
+    long pm = lroundf(pitch_factor() * 1000.0f);
+    if (pm > TT_RATE_MAX_PM) pm = TT_RATE_MAX_PM;
+    if (pm < -TT_RATE_MAX_PM) pm = -TT_RATE_MAX_PM;
+    if (pm == 0) pm = 1;
+    return (int16_t)pm;
 }
 
 /* M1 velocity command: signed centidegrees per second. */
@@ -298,6 +323,7 @@ static void stop_transport(void)
         sound_comm_dj_transport(TT_DECK, false);
         s_transport_on = false;
     }
+    s_bg_play = false;
     s_platter_retarget_us = 0;
     s_ui_dirty = true;
 }
@@ -501,18 +527,28 @@ static void browser_load_and_play(void)
 /* ── Mode lifecycle ────────────────────────────── */
 void dj_mode_enter(void)
 {
+    /* Coming back to a deck that kept playing in the background: keep its
+     * file and transport, and re-attach the platter below instead of
+     * reloading from scratch. */
+    const bool resume_bg = s_bg_play && s_transport_on;
+
     sound_comm_sd_discard_responses();
     s_active = true;
     s_file_count = 0;
     s_list_ready = false;
     s_cursor = 0;
-    s_loaded_name[0] = '\0';
-    s_loaded = false;
     s_loading = false;
     s_autoplay = false;
     s_playing = false;
-    s_transport_on = false;
     s_at_end = false;
+    if (!resume_bg) {
+        s_loaded_name[0] = '\0';
+        s_loaded = false;
+        s_transport_on = false;
+        s_current_frame = 0;
+        s_total_frames = 0;
+        s_sample_rate = 0;
+    }
     s_browser_active = false;
     s_pitch_snap_pending = false;
     s_pitch_center_pending = false;
@@ -525,9 +561,11 @@ void dj_mode_enter(void)
     s_last_angle_us = 0;
     s_last_ui_us = 0;
     s_ui_angle = 0.0f;
-    s_current_frame = 0;
-    s_total_frames = 0;
-    s_sample_rate = 0;
+    if (!resume_bg) {
+        s_current_frame = 0;
+        s_total_frames = 0;
+        s_sample_rate = 0;
+    }
     s_progress_generation = 0;
     s_last_status_request_us = 0;
     s_ui_dirty = true;
@@ -576,11 +614,64 @@ void dj_mode_enter(void)
     } else {
         begin_pitch_snap();
     }
+
+    if (resume_bg) {
+        /* Re-attach to the deck that kept playing.  The stream advanced while
+         * the platter did not, so Board C's disc mapping is re-latched before
+         * the first position report can be mistaken for a huge error.  From
+         * here on it is a normal playing deck and the disc scrubs again. */
+        s_bg_play = false;
+        const bool finished = s_total_frames > 0 &&
+                              s_current_frame + 1 >= s_total_frames;
+        if (finished) {
+            stop_transport();
+            s_at_end = true;
+            ESP_LOGI(TAG, "Background deck had reached the end");
+        } else {
+            s_transport_on = true;      /* start_playback skips re-trigger */
+            sound_comm_dj_reanchor(TT_DECK);
+            start_playback();
+            ESP_LOGI(TAG, "Background deck re-attached @ frame %lu",
+                     (unsigned long)s_current_frame);
+        }
+    }
+}
+
+bool dj_mode_bg_playing(void)
+{
+    return s_bg_play;
+}
+
+void dj_mode_stop_background(void)
+{
+    if (!s_bg_play) return;
+    ESP_LOGI(TAG, "Background play stopped (%s)", s_loaded_name);
+    s_bg_play = false;
+    s_audio_rate_pm = 0;
+    sound_comm_dj_rate(TT_DECK, 0);       /* Board C fades the deck out */
+    sound_comm_dj_transport(TT_DECK, false);
+    s_transport_on = false;
+    s_loaded = false;
+    s_loaded_name[0] = '\0';
 }
 
 void dj_mode_exit(void)
 {
-    stop_transport();
+    /* Background playback: leaving the page must not cut the record.  A deck
+     * that is playing is handed over free-running — the platter is released
+     * and the stream is pinned to the current pitch — so the user can play
+     * over it in Free Play or the Looper.  Everything else still tears down. */
+    const bool keep_streaming = s_transport_on && s_playing;
+    if (keep_streaming) {
+        s_bg_play = true;
+        s_audio_rate_pm = bg_rate_pm();
+        sound_comm_dj_rate(TT_DECK, s_audio_rate_pm);
+        ESP_LOGI(TAG, "Background play: %s @ %+d%% (rate %d)",
+                 s_loaded_name, (int)s_pitch_pct, (int)s_audio_rate_pm);
+    } else {
+        stop_transport();        /* also clears s_bg_play */
+    }
+
     motor_comm_set_velocity(TT_PLATTER_MOTOR, 0);
     motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_FREE_SPIN);
     s_playing = false;

@@ -12,6 +12,7 @@
 #pragma once
 
 #include "core/synthesizer_app.h"
+#include "modes/mode_settings.h"
 #include "md7_protocol.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -177,10 +178,12 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
         .on_angles = NULL,
         .on_notches = mode_settings_notches,
         .m = {
-            /* M0: menu cursor (5 items — Mic Gain moved to the USB MIC page;
-             * keep in sync with SETTINGS_ITEM_COUNT) */
+            /* M0: menu cursor — one detent per row.  Driven by
+             * SETTINGS_ITEM_COUNT so adding a row can never leave it
+             * unreachable from the knob (a literal 5 did exactly that when
+             * the Firmware row was added). */
             { .label="Menu",     .role=MOTOR_ROLE_DETENT_SELECTOR,
-                            .detents=5,        .snap_on_enter=true  },
+              .detents=SETTINGS_ITEM_COUNT, .snap_on_enter=true  },
             /* M1: value adjust (0-100 in 1% steps) */
             { .label="Value",    .role=MOTOR_ROLE_DETENT_SELECTOR,
               .detents=101,      .snap_on_enter=true  },
