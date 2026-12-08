@@ -14,6 +14,8 @@
 #include "core/synthesizer_app.h"
 #include "core/pin_config_a.h"
 #include "md7_protocol.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
 #include "comm/i2c_connection_monitor.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
@@ -747,18 +749,18 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned long)gen);
             }
             else if (strcmp(line, "la3") == 0) {
-                ESP_LOGI(TAG, "SIM: LOOPER AUX3");
+                ESP_LOGI(TAG, "SIM: LOOPER AUX3 (deferred to app task)");
                 /* looper_handle_aux3() routes to the sound menu by itself */
-                looper_handle_aux3();
+                looper_request_aux(3);
             }
             /* la1 / la2 = looper AUX1 (sound picker) and AUX2 (preset tap) */
-            else if (strcmp(line, "la1") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX1"); looper_handle_aux1(); }
+            else if (strcmp(line, "la1") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX1 (deferred)"); looper_request_aux(1); }
             /* lmx = AUX2 inside the sound menu (PITCH/PAN page toggle) */
             else if (strcmp(line, "lmx") == 0) {
                 ESP_LOGI(TAG, "SIM: LOOPER AUX2 in menu");
                 looper_debug_mix_toggle();
             }
-            else if (strcmp(line, "la2") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX2 tap"); looper_cycle_bpm(); }
+            else if (strcmp(line, "la2") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX2 tap (deferred)"); looper_request_aux(2); }
             /* le0 / le1 = BPM editor off/on (AUX2 hold without a finger) */
             else if (strcmp(line, "le0") == 0 || strcmp(line, "le1") == 0) {
                 ESP_LOGI(TAG, "SIM: BPM edit %s", line[2] == '1' ? "ON" : "OFF");
@@ -3429,7 +3431,30 @@ void uart_test_run(void)
 }
 
 /* ── ESP-IDF entry point ────────────────────────── */
+/* Log output goes to the USB-Serial-JTAG secondary console.  In its default
+ * (ROM) mode a write busy-waits until the host drains the TX FIFO, so a single
+ * ESP_LOGI with no reader attached blocks the calling task forever — closing a
+ * serial monitor while the unit is logging wedges its console until the board
+ * is power-cycled.
+ *
+ * The interrupt-driven driver writes into a ring buffer instead and gives up
+ * after ~50 ms, dropping output rather than blocking.  Install it as early as
+ * possible, and stay on the ROM path if it cannot be installed so the console
+ * keeps working either way. */
+static void console_tx_make_non_blocking(void)
+{
+    usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    if (usb_serial_jtag_driver_install(&cfg) == ESP_OK) {
+        usb_serial_jtag_vfs_use_driver();
+        ESP_LOGI(TAG, "console: USB-Serial-JTAG driver TX (bounded, drops)");
+    } else {
+        ESP_LOGW(TAG, "console: driver install failed — ROM TX path, a closed "
+                 "monitor can stall logging");
+    }
+}
+
 void app_main(void) {
+    console_tx_make_non_blocking();
     ESP_LOGI(TAG, "Starting Synthesizer Application...");
     esp_err_t ret = synthesizer_app_init();
     if (ret != ESP_OK) {

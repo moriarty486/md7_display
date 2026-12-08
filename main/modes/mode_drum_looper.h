@@ -96,6 +96,10 @@ void looper_debug_bpm_edit(bool on);
 /** Play/stop transport. */
 void looper_handle_aux3(void);
 
+/** Queue an AUX button action from a non-UI task (console test hooks).
+ *  1 = AUX1 sound menu, 2 = AUX2 preset tap, 3 = AUX3 play/pause. */
+void looper_request_aux(uint8_t which);
+
 /** Cycle BPM to the next preset: 60→80→100→120→140→160→180→60 */
 void looper_cycle_bpm(void);
 

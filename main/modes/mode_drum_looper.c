@@ -884,8 +884,30 @@ const char *looper_assign_item_name(uint8_t i)
 /* Board C is the master clock; if it ever stops (a missed hold edge, a B or C
  * reboot) nothing would be scheduled again.  Restart it when playing but
  * silent for a couple of seconds. */
+/* Console test hooks (la1/la2/la3) must not run the AUX handlers on the
+ * console task: they refresh LVGL, and doing that from the wrong task wedged
+ * the UI often enough to reboot Board A.  They post a request here and the
+ * app-task poll runs it instead. */
+static volatile uint8_t s_sim_aux_req = 0;
+
+void looper_request_aux(uint8_t which)
+{
+    if (which >= 1 && which <= 3) s_sim_aux_req = which;
+}
+
+static void looper_service_sim_aux(void)
+{
+    uint8_t which = s_sim_aux_req;
+    if (which == 0) return;
+    s_sim_aux_req = 0;
+    if (which == 1) looper_handle_aux1();
+    else if (which == 2) looper_cycle_bpm();
+    else looper_handle_aux3();
+}
+
 void looper_poll(void)
 {
+    looper_service_sim_aux();  /* deferred console AUX presses */
     looper_aux2_poll();      /* AUX2 tap = preset, hold = BPM edit */
     looper_banks_poll();     /* finish loading any user-slot WAV banks */
 
