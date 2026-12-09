@@ -454,6 +454,12 @@ static void screen_capture_dump(void)
     lv_obj_invalidate(scr);
     lv_refr_now(NULL);
 
+    /* Silence other tasks' logging for the duration.  The strips stream as a
+     * bare hex run between two markers, and any ESP_LOGI landing inside one
+     * (a motor update, a looper save) corrupts it — measured as a hex decode
+     * error part-way through the last strip, every time. */
+    esp_log_level_set("*", ESP_LOG_NONE);
+
     /* Dump chunk-by-chunk: each invalidation area is at most
      * DRAW_BUF_LINES tall, so after the refresh the active draw buffer
      * holds exactly that strip.  The host stacks the strips in order. */
@@ -467,6 +473,7 @@ static void screen_capture_dump(void)
         lv_refr_now(NULL);               /* strip -> draw buffer        */
         screen_capture();
     }
+    esp_log_level_set("*", ESP_LOG_INFO);
     for (int i = 0; i < pinned.count; i++) {
         lv_label_set_long_mode(pinned.obj[i], pinned.mode[i]);
     }
@@ -755,6 +762,12 @@ static void screen_capture_cmd_task(void *arg)
             }
             /* la1 / la2 = looper AUX1 (sound picker) and AUX2 (preset tap) */
             else if (strcmp(line, "la1") == 0) { ESP_LOGI(TAG, "SIM: LOOPER AUX1 (deferred)"); looper_request_aux(1); }
+            /* lv<n> = toggle voice n in the current step (deferred: it
+             * refreshes the grid, which must happen on the app task). */
+            else if (strncmp(line, "lv", 2) == 0 && line[2] >= '0' && line[2] <= '6') {
+                ESP_LOGI(TAG, "SIM: LOOPER voice %c", line[2]);
+                looper_request_sim_voice((uint8_t)(line[2] - '0'));
+            }
             /* lmx = AUX2 inside the sound menu (PITCH/PAN page toggle) */
             else if (strcmp(line, "lmx") == 0) {
                 ESP_LOGI(TAG, "SIM: LOOPER AUX2 in menu");

@@ -16,6 +16,8 @@
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -125,6 +127,34 @@ static int s_last_m1 = -1;
 /* Re-configuring a knob's detents changes its notch; ignore that
  * jump so closing a menu does not fire a step. */
 static int64_t s_step_ignore_until_us = 0;
+
+/* ── Persistence ────────────────────────────────
+ * The pattern, tempo, per-voice sound assignments and the mixer survive a
+ * reboot: it is a drum machine, and losing a hand-built pattern on power
+ * cycle made the mode useless as one.  NVS (namespace "synth", like the rest
+ * of the kit) holds one versioned blob; a version mismatch falls back to the
+ * factory pattern rather than trying to interpret old bytes. */
+#define LOOPER_NVS_KEY  "loop1"
+#define LOOPER_NVS_VER  1
+#define LOOPER_SAVE_DEBOUNCE_US 1500000
+
+typedef struct {
+    uint8_t  version;
+    uint8_t  pattern[LOOPER_STEPS];
+    uint16_t bpm;
+    uint8_t  cur_voice;
+    uint8_t  voice_bank_idx[LOOPER_VOICES];
+    uint8_t  vol[LOOPER_VOICES];
+    uint8_t  pan[LOOPER_VOICES];
+    int8_t   pitch[LOOPER_VOICES];
+    uint8_t  src_kind[LOOPER_VOICES];
+    uint16_t src_val[LOOPER_VOICES];
+    uint8_t  src_bank[LOOPER_VOICES];
+} looper_nvs_t;
+
+static bool     s_state_dirty = false;
+static int64_t  s_state_dirty_us = 0;
+static void     looper_state_mark_dirty(void);
 
 /* ── Transport ─────────────────────────────── */
 static uint16_t s_bpm = 120;
@@ -291,6 +321,7 @@ static void looper_voice_set_slot(uint8_t v, uint16_t slot)
              (unsigned)slot, looper_drum_names[v], (unsigned)bank);
     looper_push_kit();
     looper_play_voice(v, 100);          /* preview */
+    looper_state_mark_dirty();
     sequencer_force_full_refresh();
 }
 
@@ -319,17 +350,129 @@ static void looper_voice_reset(uint8_t v)
  *  Init / Exit
  * ═══════════════════════════════════════════════ */
 
+/* Mark the looper state as changed; looper_poll() writes it out once the
+ * edits settle, so turning a knob does not mean an NVS erase per detent. */
+static void looper_state_mark_dirty(void)
+{
+    s_state_dirty = true;
+    s_state_dirty_us = esp_timer_get_time();
+}
+
+/* Cheap identity of the pattern, so a save/restore pair can be compared in
+ * the log instead of eyeballing 16 bytes. */
+static uint16_t looper_pattern_sum(void)
+{
+    uint16_t sum = 0;
+    for (int i = 0; i < LOOPER_STEPS; i++) sum = (uint16_t)(sum * 31u + s_pattern[i]);
+    return sum;
+}
+
+static void looper_state_save(void)
+{
+    looper_nvs_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.version = LOOPER_NVS_VER;
+    memcpy(blob.pattern, s_pattern, sizeof(blob.pattern));
+    blob.bpm = s_bpm;
+    blob.cur_voice = s_cur_voice;
+    for (int v = 0; v < LOOPER_VOICES; v++) {
+        blob.voice_bank_idx[v] = s_voice_bank_idx[v];
+        blob.vol[v]   = s_vol[v];
+        blob.pan[v]   = s_pan[v];
+        blob.pitch[v] = s_pitch[v];
+        blob.src_kind[v] = s_src[v].kind;
+        blob.src_val[v]  = s_src[v].val;
+        /* A pending bank (0xFF) is re-resolved by the next enter; store the
+         * resolved one when there is one so the sound comes back immediately. */
+        blob.src_bank[v] = s_src[v].bank;
+    }
+
+    nvs_handle_t h;
+    if (nvs_open("synth", NVS_READWRITE, &h) != ESP_OK) return;
+    esp_err_t err = nvs_set_blob(h, LOOPER_NVS_KEY, &blob, sizeof(blob));
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    s_state_dirty = false;
+    ESP_LOGI(TAG, "state saved (%s): BPM=%u pattern=0x%04x",
+             err == ESP_OK ? "ok" : esp_err_to_name(err), (unsigned)s_bpm,
+             (unsigned)looper_pattern_sum());
+}
+
+/* Names are derived, not stored: a drum voice takes its name from the bank,
+ * a WAV voice from the slot it points at. */
+static void looper_state_apply_names(void)
+{
+    for (int v = 0; v < LOOPER_VOICES; v++) {
+        if (s_src[v].kind == SEQ_KIT_WAV) {
+            looper_drum_notes[v] = (uint8_t)(s_src[v].val & 0xFF);
+            looper_drum_names[v] = sfx_get_patch_name(s_src[v].val);
+        } else {
+            uint8_t b = s_voice_bank_idx[v];
+            if (b >= NUM_VOICE_BANK) b = 0;
+            s_voice_bank_idx[v] = b;
+            s_src[v].val = s_voice_bank_notes[b];
+            s_src[v].bank = 0xFF;
+            looper_drum_notes[v] = s_voice_bank_notes[b];
+            looper_drum_names[v] = s_voice_bank_names[b];
+        }
+    }
+}
+
+static bool looper_state_load(void)
+{
+    looper_nvs_t blob;
+    size_t sz = sizeof(blob);
+    nvs_handle_t h;
+    if (nvs_open("synth", NVS_READONLY, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_get_blob(h, LOOPER_NVS_KEY, &blob, &sz);
+    nvs_close(h);
+    if (err != ESP_OK || sz != sizeof(blob) || blob.version != LOOPER_NVS_VER) {
+        return false;
+    }
+    if (blob.bpm < LOOPER_BPM_MIN || blob.bpm > LOOPER_BPM_MAX) {
+        return false;                       /* implausible: keep the default */
+    }
+
+    memcpy(s_pattern, blob.pattern, sizeof(s_pattern));
+    s_bpm = blob.bpm;
+    s_cur_voice = (blob.cur_voice < LOOPER_VOICES) ? blob.cur_voice : 0;
+    for (int v = 0; v < LOOPER_VOICES; v++) {
+        s_voice_bank_idx[v] = blob.voice_bank_idx[v];
+        s_vol[v]   = (blob.vol[v] > 127) ? 100 : blob.vol[v];
+        s_pan[v]   = (blob.pan[v] > 127) ? 64  : blob.pan[v];
+        s_pitch[v] = blob.pitch[v];
+        s_src[v].kind = (blob.src_kind[v] == SEQ_KIT_WAV) ? SEQ_KIT_WAV
+                                                          : SEQ_KIT_DRUM;
+        s_src[v].val  = blob.src_val[v];
+        s_src[v].bank = blob.src_bank[v];
+    }
+    looper_state_apply_names();
+
+    /* A WAV voice needs its bank held so Board C keeps the file loaded. */
+    for (int v = 0; v < LOOPER_VOICES; v++) {
+        if (s_src[v].kind == SEQ_KIT_WAV) beat_sampler_slot_hold(s_src[v].val, true);
+    }
+    ESP_LOGI(TAG, "state restored: BPM=%u pattern=0x%04x, %u voices",
+             (unsigned)s_bpm, (unsigned)looper_pattern_sum(),
+             (unsigned)LOOPER_VOICES);
+    return true;
+}
+
 void looper_mode_enter(void)
 {
     src_defaults_once();
 
-    /* Default pattern: kick on 0,4,8,12; snare on 4,12; CHH on evens */
-    for (int i = 0; i < LOOPER_STEPS; i++) s_pattern[i] = 0;
-    s_pattern[0]  |= 0x01;
-    s_pattern[4]  |= 0x01 | 0x02;
-    s_pattern[8]  |= 0x01;
-    s_pattern[12] |= 0x01 | 0x02;
-    for (int i = 0; i < LOOPER_STEPS; i += 2) s_pattern[i] |= 0x04;  /* CHH */
+    /* The saved pattern/tempo/voices come back; only a first boot (or a
+     * corrupt blob) starts from the factory beat: kick on 0,4,8,12; snare on
+     * 4,12; CHH on evens. */
+    if (!looper_state_load()) {
+        for (int i = 0; i < LOOPER_STEPS; i++) s_pattern[i] = 0;
+        s_pattern[0]  |= 0x01;
+        s_pattern[4]  |= 0x01 | 0x02;
+        s_pattern[8]  |= 0x01;
+        s_pattern[12] |= 0x01 | 0x02;
+        for (int i = 0; i < LOOPER_STEPS; i += 2) s_pattern[i] |= 0x04;  /* CHH */
+    }
 
     s_cur_step  = 0;
     s_cur_voice = 0;
@@ -363,11 +506,20 @@ void looper_mode_enter(void)
      * which also makes Board C's beat pulses arrive once per step. */
     sound_comm_set_pattern_len(LOOPER_STEPS, 48);
     sound_comm_sequencer_run(true);
+    /* The page painted itself before this function ran, i.e. with the old
+     * (or, after a reboot, empty) pattern in s_pattern.  Repaint the whole
+     * grid now that the restored pattern and voice names are in place —
+     * otherwise the boxes stay blank until the transport advances a column
+     * and the incremental repaint happens to touch them. */
+    sequencer_force_full_refresh();
     ESP_LOGI(TAG, "Looper 16×7 entered | mode=EDIT | BPM=%d | cascade=ON", s_bpm);
 }
 
 void looper_mode_exit(void)
 {
+    /* Leaving the page is a natural commit point: the debounce may not have
+     * elapsed yet, and the user is done editing. */
+    if (s_state_dirty) looper_state_save();
     motor_comm_set_looper_cascade(false);
     clear_sequencer();
     sound_comm_sequencer_run(false);  /* stop beat pulses to other modes */
@@ -449,6 +601,7 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
                 moved = true;
             }
             if (moved) {
+                looper_state_mark_dirty();
                 sequencer_assign_refresh();
                 /* Audition the change: one hit per 150 ms so a fast sweep
                  * does not machine-gun the voice. */
@@ -502,6 +655,7 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
                  * settles on is worth a frame to Board C. */
                 s_bpm_dirty = true;
                 s_bpm_dirty_us = esp_timer_get_time();
+                looper_state_mark_dirty();
                 sequencer_page_refresh();
             }
         }
@@ -578,6 +732,7 @@ void looper_toggle_voice(uint8_t voice_idx)
         }
     }
     s_cur_voice = voice_idx;
+    looper_state_mark_dirty();
     sequencer_page_refresh();
 }
 
@@ -606,6 +761,7 @@ void looper_reassign_voice(uint8_t voice_idx)
     /* Preview the new sound */
     looper_push_kit();
     looper_play_voice(voice_idx, 80);
+    looper_state_mark_dirty();
     sequencer_force_full_refresh();  /* full repaint — preset colour changed */
 }
 
@@ -625,6 +781,7 @@ void looper_handle_note(uint8_t midi_note, bool on)
             s_vol[v] = (uint8_t)vol;
             ESP_LOGI(TAG, "Voice %u volume %u", (unsigned)v, (unsigned)vol);
             if (s_vol[v] > 0) looper_play_voice(v, 100);   /* audible check */
+            looper_state_mark_dirty();
             sequencer_assign_refresh();
         }
         return;
@@ -895,8 +1052,20 @@ void looper_request_aux(uint8_t which)
     if (which >= 1 && which <= 3) s_sim_aux_req = which;
 }
 
+static volatile int8_t s_sim_voice_req = -1;
+
+void looper_request_sim_voice(uint8_t voice_idx)
+{
+    if (voice_idx < LOOPER_VOICES) s_sim_voice_req = (int8_t)voice_idx;
+}
+
 static void looper_service_sim_aux(void)
 {
+    if (s_sim_voice_req >= 0) {
+        uint8_t v = (uint8_t)s_sim_voice_req;
+        s_sim_voice_req = -1;
+        looper_toggle_voice(v);      /* same path as a keyboard press */
+    }
     uint8_t which = s_sim_aux_req;
     if (which == 0) return;
     s_sim_aux_req = 0;
@@ -908,6 +1077,12 @@ static void looper_service_sim_aux(void)
 void looper_poll(void)
 {
     looper_service_sim_aux();  /* deferred console AUX presses */
+
+    /* Write the pattern/tempo/mixer once the edits have settled. */
+    if (s_state_dirty &&
+        esp_timer_get_time() - s_state_dirty_us > LOOPER_SAVE_DEBOUNCE_US) {
+        looper_state_save();
+    }
     looper_aux2_poll();      /* AUX2 tap = preset, hold = BPM edit */
     looper_banks_poll();     /* finish loading any user-slot WAV banks */
 
@@ -1075,6 +1250,7 @@ static void looper_bpm_edit_exit(void)
     if (s_bpm_dirty) {                 /* flush the last tempo change */
         s_bpm_dirty = false;
         sound_comm_set_bpm(s_bpm);
+        looper_state_mark_dirty();
         ESP_LOGI(TAG, "BPM → %d", (int)s_bpm);
     }
     synthesizer_app_restore_mode_motors();   /* M0 back to 4 detents */
@@ -1156,6 +1332,7 @@ void looper_cycle_bpm(void)
     s_bpm_dirty = false;                 /* this value is pushed right away */
     s_bpm = s_bpm_presets[next];
     sound_comm_set_bpm(s_bpm);
+    looper_state_mark_dirty();
     ESP_LOGI(TAG, "BPM → %d", s_bpm);
     sequencer_page_refresh();
 }

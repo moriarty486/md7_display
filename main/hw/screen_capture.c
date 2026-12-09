@@ -42,10 +42,21 @@ static void uart_put_hex32(uint32_t val) {
     write(1, buf, 8);
 }
 
-/* ── Send a chunk of raw bytes as hex (no newline) ── */
+/* ── Send a chunk of raw bytes as hex (no newline) ──
+ * The dump runs on the LVGL task and streams the whole framebuffer as one hex
+ * run, so it can hold that task for seconds while the host drains USB.  Core
+ * 1's idle task then never runs and the 5 s task watchdog fires, printing a
+ * BACKTRACE straight into the middle of a strip (measured: the last strip
+ * corrupt at a random offset, every capture).  Yield once per 2 KB so idle
+ * gets a slice and the watchdog stays fed. */
+#define CAPTURE_YIELD_BYTES 2048
+
 static void uart_put_hex_chunk(const uint8_t *data, size_t len) {
     for (size_t i = 0; i < len; i++) {
         uart_put_hex_byte(data[i]);
+        if ((i & (CAPTURE_YIELD_BYTES - 1)) == (CAPTURE_YIELD_BYTES - 1)) {
+            vTaskDelay(1);
+        }
     }
 }
 
@@ -145,6 +156,7 @@ void screen_capture(void) {
         if (row_pad > 0) {
             uart_put_hex_chunk(pad, row_pad);
         }
+        if ((y & 7) == 0) vTaskDelay(1);   /* keep the watchdog fed */
     }
 
     uart_print("\n" MARKER_END "\n");

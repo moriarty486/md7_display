@@ -100,6 +100,9 @@ void looper_handle_aux3(void);
  *  1 = AUX1 sound menu, 2 = AUX2 preset tap, 3 = AUX3 play/pause. */
 void looper_request_aux(uint8_t which);
 
+/** Queue a voice toggle from a non-UI task (console test hook). */
+void looper_request_sim_voice(uint8_t voice_idx);
+
 /** Cycle BPM to the next preset: 60→80→100→120→140→160→180→60 */
 void looper_cycle_bpm(void);
 
