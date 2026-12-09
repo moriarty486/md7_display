@@ -503,6 +503,12 @@ void midi_mode_set_usb(bool on)
     if (s_active) refresh_ui();
 }
 
+uint8_t midi_mode_channel(void)
+{
+    if (!s_loaded) load_config();
+    return s_channel;
+}
+
 int midi_mode_cursor(void)
 {
     return s_cursor;

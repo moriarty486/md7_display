@@ -40,6 +40,9 @@ void midi_mode_hid_pump(float m0_deg, float m1_deg);
  *  AUX3 shortcut when the USB row is highlighted). */
 void midi_mode_set_usb(bool on);
 
+/** The MIDI channel set on this page, 1..16 (loads it if needed). */
+uint8_t midi_mode_channel(void);
+
 /** Highlighted row index (0..MIDI_ROW_COUNT-1); test/debug aid. */
 int midi_mode_cursor(void);
 

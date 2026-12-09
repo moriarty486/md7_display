@@ -56,6 +56,10 @@ void sfx_mode_restore_motor_state(void);
 /** Get the currently selected FX ID (0-257). */
 uint16_t sfx_get_current_fx(void);
 
+/** Record a patch chosen elsewhere (MIDI), so the browser opens on it and
+ *  sfx_save_to_nvs() keeps it.  Sends nothing to Board C. */
+void sfx_set_current_fx(uint16_t slot);
+
 /** Get the patch name for a given FX ID. */
 const char *sfx_get_patch_name(uint16_t fx_id);
 

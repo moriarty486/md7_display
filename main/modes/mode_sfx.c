@@ -159,6 +159,11 @@ void sfx_mode_get_slot_range(uint16_t *min_slot, uint16_t *max_slot)
     if (max_slot) *max_slot = s_range_max;
 }
 
+void sfx_set_current_fx(uint16_t slot)
+{
+    if (slot < SFX_NUM_SLOTS) s_fx_id = slot;
+}
+
 void sfx_mode_set_fx(uint16_t slot)
 {
     if (slot >= SFX_NUM_SLOTS) return;

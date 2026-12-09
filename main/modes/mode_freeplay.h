@@ -91,6 +91,16 @@ void freeplay_disc_notches(uint8_t m0_notch, uint8_t m1_notch);
 /** Replay active Free Play motor overrides after Board B reconnects. */
 void freeplay_restore_motor_state(void);
 
+/** MIDI: set one AUX3 sound parameter (PARAM_*, 0..127), as turning its
+ *  disc would.  Does not change which parameter AUX3 has selected. */
+void freeplay_midi_param(uint8_t param_id, uint8_t value);
+
+/** MIDI: pitch bend, 14-bit, 8192 = centre. */
+void freeplay_midi_bend(uint16_t raw);
+
+/** Send MIDI changes still waiting, at most every 20 ms. */
+void freeplay_midi_flush(void);
+
 /* ── UI lifecycle (vibrant Free Play decoration) ── */
 
 /** Create Free Play UI objects under the page (called with LVGL lock held). */
