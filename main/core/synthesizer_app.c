@@ -1036,6 +1036,23 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "mv100") == 0) { ESP_LOGI(TAG, "SIM: mic vol -> 100"); synthesizer_app_set_mic_vol(100); }
             else if (strcmp(line, "vu") == 0) { sound_comm_set_vu_stream(true); ESP_LOGI(TAG, "SIM: VU stream ON"); }
             else if (strcmp(line, "vu?") == 0) { ESP_LOGI(TAG, "vu? level=%u", (unsigned)sound_comm_get_vu_level()); }
+            /* vo<N> = set the current mode's volume on all three outputs at
+             * once (remote-test equivalent of the nav M1 knob).  Used to check
+             * the post-fader VU/scope at a known gain. */
+            else if (strncmp(line, "vo", 2) == 0 && line[2] >= '0' && line[2] <= '9') {
+                uint8_t v = (uint8_t)atoi(&line[2]);
+                if (v > 100) v = 100;
+                synth_mode_t m = s_current_mode;
+                s_synth_state.mode_spk_vol[m] = v;
+                s_synth_state.mode_hp_vol[m]  = v;
+                s_synth_state.mode_usb_vol[m] = v;
+                sound_comm_set_speaker_vol(v);
+                sound_comm_set_hp_vol(v);
+                sound_comm_set_usb_vol(v);
+                ESP_LOGI(TAG, "SIM: volume [%s] = %u%% (nav reads %u%%)",
+                         synthesizer_app_mode_name(m), (unsigned)v,
+                         (unsigned)synthesizer_app_current_nav_volume());
+            }
             /* lk? = A<->C link health: pong freshness, wave frames, csum errors */
             else if (strcmp(line, "lk?") == 0) {
                 ESP_LOGI(TAG, "lk? alive=%d wave_gen=%lu csum_err=%lu vu=%u hp=%d",

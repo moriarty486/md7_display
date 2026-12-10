@@ -412,7 +412,15 @@ static lv_point_precise_t s_md_env_pts[5];
 /* Waveform scope under the OCT meter */
 static lv_obj_t *s_md_wave_line = NULL;
 static lv_point_precise_t s_md_wave_pts[128];
-static float s_wave_gain = 6.0f;   /* display auto-gain (AMY output is quiet) */
+/* Scope vertical scale: 127 = 0 dBFS and the box spans
+ * MD_WAVE_DISPLAY_DB, so each third of the height is 20 dB.
+ *
+ * A linear-amplitude trace cannot survive the headphone law — OUT1 moves
+ * 1.5 dB per knob step, which makes 30 % already -34.5 dB, so a chord drew
+ * as a flat line anywhere below half volume.  On this dB scale the same
+ * chord still fills a quarter of the box at 30 %, while the trace visibly
+ * shrinks with the volume.  127*x^(1/3) is exactly a 60 dB log window. */
+#define MD_WAVE_DISPLAY_DB 60.0f
 /* Last (role, value) pushed to the role chip by fp_role_chip_sync */
 static int16_t s_chip_sync_val  = INT16_MIN;
 static int8_t  s_chip_sync_role = -1;
@@ -614,6 +622,55 @@ static void fp_md_vu_paint(void)
     }
 }
 
+/* ── Post-fader metering ───────────────────────────────────────
+ * Board C measures the peak of its DIGITAL output, before the volume the
+ * user is listening at: the speaker/headphone level is applied in the
+ * codec's analogue stage and the USB level by the host, so a quiet setting
+ * still measured as loud.  The meter and the scope are scaled by that
+ * volume here, so both are proportional to what actually comes out of the
+ * active output (USB while streaming, headphone when plugged, speaker
+ * otherwise) — the same value the VOL knob shows.
+ *
+ * The gain follows each output's OWN dB curve, not a linear percentage:
+ *   speaker  ES8388 OUT2 — quadratic taper over the 19 dB the amplifier is
+ *            allowed to move (volume_to_out2_reg): linear in percent would
+ *            read far too high in the top half of the knob;
+ *   headphone ES8388 OUT1 — 1.5 dB per register step from -45 dB (0x00) to
+ *            +4.5 dB (0x21), so the knob is linear in dB;
+ *   USB      the UAC host spreads the knob linearly over the ATTACHED
+ *            device's advertised range, which Board A cannot read back; the
+ *            common -60..0 dB range is assumed (FP_OUTPUT_USB_RANGE_DB).
+ * All three are referenced to their 100 % setting, so full volume = unity.
+ *
+ * The VU level is already sqrt-compressed (100*sqrt(peak/full-scale)), so
+ * the amplitude gain must enter under the root: level * sqrt(gain).  The
+ * scope carries raw samples, so it takes the gain directly. */
+#define FP_OUTPUT_USB_RANGE_DB 60.0f   /* UAC devices commonly advertise -60..0 */
+
+static float fp_output_gain(void)
+{
+    uint8_t pct = synthesizer_app_current_nav_volume();
+    if (pct > 100) pct = 100;
+    float db;
+    switch (synthesizer_app_current_nav_output()) {
+    case 2: {                                  /* USB */
+        db = -FP_OUTPUT_USB_RANGE_DB * (100.0f - (float)pct) / 100.0f;
+        break;
+    }
+    case 1: {                                  /* headphone */
+        int step = (pct * 33 + 50) / 100;      /* volume_to_out1_reg() */
+        db = (float)step * 1.5f - 49.5f;       /* relative to +4.5 dB at 100 % */
+        break;
+    }
+    default: {                                 /* speaker */
+        float left = 100.0f - (float)pct;
+        db = -(left * left * 19.0f) / 10000.0f;   /* volume_to_out2_reg() */
+        break;
+    }
+    }
+    return powf(10.0f, db / 20.0f);
+}
+
 /* Real VU: Board C streams its output peak (50 Hz) while this page is
  * shown.  Instant attack onto the received level; 20-bar meter with
  * 50 ms/bar decay (~1 s full-scale fall). */
@@ -631,6 +688,11 @@ static void fp_md_vu_step(void)
     bool forced = (s_vu_force != 0);
     uint8_t lvl = forced ? 100 : sound_comm_get_vu_level();
     int8_t target = forced ? (int8_t)s_vu_force : 0;
+    if (!forced && lvl > 0) {
+        /* Post-fader: sqrt(gain) because the level itself is a sqrt curve. */
+        float g = sqrtf(fp_output_gain());
+        lvl = (uint8_t)((float)lvl * g + 0.5f);
+    }
     if (lvl > 0) {
         target = (int8_t)(((int)lvl * MD_VU_BARS + 99) / 100);   /* ceil */
         if (target < 1) target = 1;
@@ -663,11 +725,14 @@ static void fp_md_vu_step(void)
 }
 
 /* Waveform scope: redraw only when a fresh (stable) frame arrives.
- * Display-side auto-gain: AMY's output is conservative (full-volume peaks
- * are ~15 % of int16 range and the wire format is int16>>8), so a fixed
- * scale draws a near-flat line. Each frame is normalised to ~110/127 of
- * full scale and blended over a few frames — gain drops fast (0.6) to
- * tame loud transients, rises slowly (0.25) so quiet tails still fill. */
+ * The wire carries int16>>8, so ±127 is full scale: drawn 1:1 the trace
+ * height IS the output level.  It used to normalise every frame to ~87 % of
+ * the box, which is why the scope looked permanently maxed once the bus
+ * calibration went up — a single piano voice peaks at ~33 and a chord at
+ * ~57, so the "quiet output" premise no longer held and the normaliser
+ * pinned every frame at full scale.  A genuinely quiet frame still gets a
+ * bounded boost so a soft patch is not a flat line; gain drops fast (0.6)
+ * and rises slowly (0.25). */
 static void fp_md_wave_update(void)
 {
     if (!s_md_wave_line) return;
@@ -693,18 +758,7 @@ static void fp_md_wave_update(void)
 
     s_wave_drawn_gen = gen;
 
-    int32_t pk = 0;
-    for (int i = 0; i < n; i++) {
-        int32_t a = w[i] < 0 ? -w[i] : w[i];
-        if (a > pk) pk = a;
-    }
-    if (pk >= 6) {                       /* ignore silence / dither */
-        float target = 110.0f / (float)pk;
-        if (target < 2.0f)  target = 2.0f;
-        if (target > 12.0f) target = 12.0f;
-        float k = (target < s_wave_gain) ? 0.6f : 0.25f;
-        s_wave_gain += (target - s_wave_gain) * k;
-    }
+    const float gain = fp_output_gain();   /* the output's own dB curve */
 
     /* Dense trace check: 64 output points (peak-preserving fold of pairs)
      * is plenty for a 90-px box and halves lv_line's per-segment draw
@@ -715,7 +769,12 @@ static void fp_md_wave_update(void)
         int32_t a = w[i * 2];
         int32_t b = (i * 2 + 1 < n) ? w[i * 2 + 1] : a;
         int32_t v = (a < 0 ? -a : a) >= (b < 0 ? -b : b) ? a : b;
-        v = (int32_t)((float)v * s_wave_gain);
+        /* Post-fader, then mapped onto the dB window: |v|*gain is the level
+         * the active output actually produces. */
+        float lvl = (v < 0 ? -(float)v : (float)v) * gain / 127.0f;
+        if (lvl > 1.0f) lvl = 1.0f;
+        lvl = 127.0f * cbrtf(lvl);        /* 60 dB across the box */
+        v = (v < 0) ? -(int32_t)(lvl + 0.5f) : (int32_t)(lvl + 0.5f);
         if (v > 127)  v = 127;
         if (v < -127) v = -127;
         s_md_wave_pts[i].x = 2 + (i * 80) / (m - 1);
@@ -1118,7 +1177,6 @@ void freeplay_ui_enter(void)
     /* Start Board C's VU + waveform streams (auto-stop on page exit) */
     s_md_vu_level = 0;
     s_md_vu_shown = -1;          /* force first paint */
-    s_wave_gain = 6.0f;          /* scope re-adapts from a neutral gain */
     s_vu_stream_on = true;
     s_vu_assert_us = esp_timer_get_time();
     sound_comm_set_vu_stream(true);

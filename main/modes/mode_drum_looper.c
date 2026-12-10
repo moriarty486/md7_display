@@ -1317,23 +1317,34 @@ static void looper_aux2_poll(void)
     }
 }
 
-/* ── BPM preset cycle (short tap) ───────────── */
-static const uint16_t s_bpm_presets[] = {60, 80, 100, 120, 140, 160, 180};
-#define BPM_PRESET_COUNT (sizeof(s_bpm_presets)/sizeof(s_bpm_presets[0]))
+/* ── BPM preset cycle (short tap) ─────────────
+ * A round-number ladder covering the WHOLE tempo range, so one tap walks from
+ * 60 to 400 and wraps.  The old hard-coded list stopped at 180, leaving more
+ * than half the range reachable only through the hold-editor. */
+#define BPM_PRESET_STEP 20
+#define BPM_PRESET_COUNT \
+    ((LOOPER_BPM_MAX - LOOPER_BPM_MIN) / BPM_PRESET_STEP + 1)
+
+static uint16_t bpm_preset(size_t i)
+{
+    int v = LOOPER_BPM_MIN + (int)i * BPM_PRESET_STEP;
+    return (uint16_t)((v > LOOPER_BPM_MAX) ? LOOPER_BPM_MAX : v);
+}
 
 void looper_cycle_bpm(void)
 {
     /* Next preset above the current tempo — works for a free-form value
      * left behind by the BPM editor too (it has no exact preset match). */
     size_t next = 0;
-    for (size_t i = 0; i < BPM_PRESET_COUNT; i++) {
-        if (s_bpm_presets[i] > s_bpm) { next = i; break; }
+    for (size_t i = 0; i < (size_t)BPM_PRESET_COUNT; i++) {
+        if (bpm_preset(i) > s_bpm) { next = i; break; }
     }
     s_bpm_dirty = false;                 /* this value is pushed right away */
-    s_bpm = s_bpm_presets[next];
+    s_bpm = bpm_preset(next);
     sound_comm_set_bpm(s_bpm);
     looper_state_mark_dirty();
-    ESP_LOGI(TAG, "BPM → %d", s_bpm);
+    ESP_LOGI(TAG, "BPM → %d (%u/%d)", s_bpm, (unsigned)next + 1u,
+             (int)BPM_PRESET_COUNT);
     sequencer_page_refresh();
 }
 
