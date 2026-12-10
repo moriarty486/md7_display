@@ -15,6 +15,7 @@
 #include "state/synth_state.h"
 #include "core/pin_config_a.h"
 #include "modes/mode_dj_mixer.h"
+#include "modes/midi_in.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -711,6 +712,10 @@ static void sound_comm_rx_task(void *pvParameters)
                     }
                     s_midi_generation++;
                 }
+                else if (cmd == CMD_MIDI_IN && data_idx >= 3) {
+                    /* [cmd, source, 1..3 MIDI bytes] */
+                    midi_in_push(&buf[2], (size_t)(data_idx - 2));
+                }
                 else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];
                     sound_comm_test_ack(seq);
@@ -803,6 +808,8 @@ esp_err_t sound_comm_init(void)
     /* TX floating (driven by UART), RX pulled UP to hold idle HIGH */
     gpio_set_pull_mode(PIN_UART_C_TX, GPIO_FLOATING);
     gpio_set_pull_mode(PIN_UART_C_RX, GPIO_PULLUP_ONLY);
+
+    midi_in_init();
 
     /* Launch UART receive task — HIGH priority to avoid UART FIFO overflow
      * when LVGL/looper UI refresh hogs the CPU */

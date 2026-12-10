@@ -1,0 +1,45 @@
+/*
+ * midi_in_map.h — what an incoming MIDI message means in Free Play
+ *
+ * Pure translation, no ESP-IDF: see test/host.  The numbers follow Phase 1
+ * of doc/midi_implementation.md in the sound engine repo.
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    MIDI_ACT_NONE = 0,
+    MIDI_ACT_NOTE_ON,        /* note, value = velocity 1..127          */
+    MIDI_ACT_NOTE_OFF,       /* note                                   */
+    MIDI_ACT_BEND,           /* value = 14-bit, 8192 = centre          */
+    MIDI_ACT_SUSTAIN,        /* value = 0 or 1                         */
+    MIDI_ACT_PATCH,          /* value = patch 0..359                   */
+    MIDI_ACT_PARAM,          /* param = PARAM_*, value = 0..127        */
+    MIDI_ACT_ALL_NOTES_OFF,
+    MIDI_ACT_RESET_CONTROLLERS,
+} midi_act_t;
+
+typedef struct {
+    midi_act_t act;
+    uint8_t    note;
+    uint8_t    param;
+    uint16_t   value;
+} midi_action_t;
+
+/** Patch slots reachable by Bank Select + Program Change. */
+#define MIDI_IN_PATCH_COUNT 360
+
+/** Translate one complete message.  `channel` is 1..16: messages on other
+ *  channels do nothing.  `bank` holds the last CC0 value and is updated. */
+midi_action_t midi_in_map(const uint8_t *msg, size_t len, uint8_t channel,
+                          uint8_t *bank);
+
+#ifdef __cplusplus
+}
+#endif

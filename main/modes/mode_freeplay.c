@@ -87,6 +87,10 @@ static int16_t s_m1_sel_val = INT16_MIN;
 static float   s_ftype_prev_deg;
 static float   s_ftype_acc;
 static bool    s_ftype_seeded;
+static uint8_t s_last_ftype_sent = 0xFF;   /* zone Board C has */
+/* MIDI changes waiting for the send gate: one bit per role. */
+static uint16_t s_midi_dirty;
+static uint16_t s_midi_bend_raw = 8192;
 #define M1_BEND_TRAVEL_DEG          90.0f
 #define M1_BEND_CENTER_DEADBAND_DEG 1.5f
 
@@ -1871,6 +1875,72 @@ void freeplay_cycle_tick(void)
     }
 }
 
+/* ── MIDI control ─────────────────────────────────
+ * The PARAM_* each role sends; BEND goes out as pitch bend instead. */
+static const uint8_t s_role_params[M1_ROLE_COUNT] = {
+    [M1_MOD]   = PARAM_FILTER_MOD,   [M1_FILTER] = PARAM_FILTER_CUTOFF,
+    [M1_RES]   = PARAM_FILTER_RES,   [M1_FENV]   = PARAM_FILTER_ENV,
+    [M1_KBD]   = PARAM_FILTER_KBD,   [M1_FTYPE]  = PARAM_FILTER_TYPE,
+    [M1_VIB]   = PARAM_VIBRATO,      [M1_ATK]    = PARAM_ADSR_ATTACK,
+    [M1_DEC]   = PARAM_ADSR_DECAY,   [M1_SUS]    = PARAM_ADSR_SUSTAIN,
+    [M1_REL]   = PARAM_ADSR_RELEASE,
+};
+
+static void fp_midi_set(m1_role_t role, int16_t value)
+{
+    s_pval[role] = value;
+    s_midi_dirty |= (uint16_t)(1u << role);
+    if (role == s_m1_role) {
+        /* The disc must move before it takes the value back, exactly as
+         * after selecting it with AUX3. */
+        s_m1_just_selected = true;
+        s_m1_sel_val = INT16_MIN;
+        s_ftype_seeded = false;
+    }
+    if (role == M1_VIB) fp_role_highlight_update();  /* repaints "VIB n" */
+}
+
+void freeplay_midi_param(uint8_t param_id, uint8_t value)
+{
+    for (int r = M1_MOD; r < M1_ROLE_COUNT; r++) {
+        if (s_role_params[r] != param_id) continue;
+        /* TYPE is four zones; store the zone's centre, as the disc does. */
+        int16_t v = (r == M1_FTYPE) ? (int16_t)((value / 32) * 32 + 16)
+                                    : (int16_t)value;
+        fp_midi_set((m1_role_t)r, v);
+        return;
+    }
+}
+
+void freeplay_midi_bend(uint16_t raw)
+{
+    s_midi_bend_raw = raw;
+    int32_t offset = (int32_t)raw - 8192;
+    fp_midi_set(M1_BEND, (int16_t)(offset * 127 / (offset >= 0 ? 8191 : 8192)));
+}
+
+void freeplay_midi_flush(void)
+{
+    static int64_t s_last_us;
+    if (s_midi_dirty == 0) return;
+    int64_t now_us = esp_timer_get_time();
+    if (now_us - s_last_us < 20000) return;
+    s_last_us = now_us;
+
+    for (int r = 0; r < M1_ROLE_COUNT; r++) {
+        if (!(s_midi_dirty & (1u << r))) continue;
+        if (r == M1_BEND) {
+            sound_comm_pitch_bend(s_midi_bend_raw);
+        } else if (r == M1_FTYPE) {
+            s_last_ftype_sent = (uint8_t)fp_ftype_zone(s_pval[r]);
+            sound_comm_set_param(PARAM_FILTER_TYPE, s_last_ftype_sent);
+        } else {
+            sound_comm_set_param(s_role_params[r], (uint8_t)s_pval[r]);
+        }
+    }
+    s_midi_dirty = 0;
+}
+
 void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 {
     /* ── Disc modes: STRUM roll queue + ARP tempo/step engine ── */
@@ -2031,7 +2101,6 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                         case M1_KBD:    param_id = PARAM_FILTER_KBD;     goto send_param;
                         case M1_FTYPE: {
                             /* Four equal zones across the knob's travel */
-                            static uint8_t s_last_ftype_sent = 0xFF;
                             uint8_t zone = (uint8_t)fp_ftype_zone(s_m1_value);
                             if (zone != s_last_ftype_sent) {
                                 s_last_ftype_sent = zone;

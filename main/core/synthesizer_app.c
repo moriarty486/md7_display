@@ -29,6 +29,7 @@
 #include "modes/mode_drum_looper.h"
 #include "modes/mode_dj_mixer.h"
 #include "modes/mode_midi.h"
+#include "modes/midi_in.h"
 #include "modes/mode_sequencer.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
@@ -2674,6 +2675,7 @@ static void synth_octave_poll_task(void *pvParameters)
         fn_key_poll();
         diag_tick();
         fw_page_tick();
+        midi_in_poll();          /* notes and controls from a MIDI host */
 
         /* ── Deferred sequencer UI refresh (avoids LVGL calls from RX task) ── */
         sequencer_process_deferred();
