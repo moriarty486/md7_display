@@ -51,6 +51,16 @@ extern const midi_cc_param_t MIDI_CC_PARAMS[MIDI_CC_PARAM_COUNT];
 midi_action_t midi_in_map(const uint8_t *msg, size_t len, uint8_t channel,
                           uint8_t *bank);
 
+/** Beat & Sampler: the kit has 13 pads on notes 60 (C4) to 72 (C-HIGH), as
+ *  the keys do.  Same translation as midi_in_map(), cut down to what the
+ *  pads can do: note on/off for those notes, and All Sound Off / All Notes
+ *  Off.  Everything else (other notes, bend, sound CCs, patch select) does
+ *  nothing here. */
+#define MIDI_PAD_FIRST_NOTE 60
+#define MIDI_PAD_COUNT      13
+
+midi_action_t midi_in_map_pads(const uint8_t *msg, size_t len, uint8_t channel);
+
 #ifdef __cplusplus
 }
 #endif

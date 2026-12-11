@@ -115,6 +115,54 @@ static void test_hostile_input(void)
     }
 }
 
+static midi_action_t pad3(uint8_t status, uint8_t d1, uint8_t d2)
+{
+    const uint8_t msg[3] = { status, d1, d2 };
+    return midi_in_map_pads(msg, 3, 1);
+}
+
+static void test_pads(void)
+{
+    expect(pad3(0x90, 60, 100), MIDI_ACT_NOTE_ON, 60, 0, 100);
+    expect(pad3(0x90, 72, 1), MIDI_ACT_NOTE_ON, 72, 0, 1);
+    expect(pad3(0x80, 66, 0), MIDI_ACT_NOTE_OFF, 66, 0, 0);
+    expect(pad3(0x90, 66, 0), MIDI_ACT_NOTE_OFF, 66, 0, 0);
+    /* Outside the 13 pads: nothing, so no stray voice or Free Play note. */
+    assert(pad3(0x90, 59, 100).act == MIDI_ACT_NONE);
+    assert(pad3(0x90, 73, 100).act == MIDI_ACT_NONE);
+    assert(pad3(0x80, 59, 0).act == MIDI_ACT_NONE);
+    assert(pad3(0x90, 0, 100).act == MIDI_ACT_NONE);
+    assert(pad3(0x90, 127, 100).act == MIDI_ACT_NONE);
+    /* Free Play controls do nothing on the pads. */
+    assert(pad3(0xE0, 0, 0).act == MIDI_ACT_NONE);
+    assert(pad3(0xB0, 74, 99).act == MIDI_ACT_NONE);
+    assert(pad3(0xB0, 64, 127).act == MIDI_ACT_NONE);
+    assert(pad3(0xB0, 119, 0).act == MIDI_ACT_NONE);
+    assert(pad3(0xB0, 121, 0).act == MIDI_ACT_NONE);
+    const uint8_t pc[2] = { 0xC0, 5 };
+    assert(midi_in_map_pads(pc, 2, 1).act == MIDI_ACT_NONE);
+    assert(pad3(0xB0, 120, 0).act == MIDI_ACT_ALL_NOTES_OFF);
+    assert(pad3(0xB0, 123, 0).act == MIDI_ACT_ALL_NOTES_OFF);
+    /* Channel filter and hostile input. */
+    const uint8_t ch2[3] = { 0x91, 60, 100 };
+    assert(midi_in_map_pads(ch2, 3, 1).act == MIDI_ACT_NONE);
+    assert(midi_in_map_pads(NULL, 3, 1).act == MIDI_ACT_NONE);
+    assert(pad3(0xF8, 0, 0).act == MIDI_ACT_NONE);
+    for (int len = 0; len <= 3; len++) {
+        for (long n = 0; n < 200000; n++) {
+            uint8_t *msg = malloc(len ? (size_t)len : 1);
+            for (int i = 0; i < len; i++) msg[i] = (uint8_t)rand();
+            midi_action_t a = midi_in_map_pads(msg, (size_t)len, 1);
+            if (a.act == MIDI_ACT_NOTE_ON || a.act == MIDI_ACT_NOTE_OFF) {
+                assert(a.note >= 60 && a.note <= 72);
+            } else {
+                assert(a.act == MIDI_ACT_NONE || a.act == MIDI_ACT_ALL_NOTES_OFF);
+            }
+            free(msg);
+        }
+    }
+}
+
 int main(void)
 {
     test_notes();
@@ -124,6 +172,7 @@ int main(void)
     test_patch_select();
     test_channel_filter();
     test_hostile_input();
+    test_pads();
     puts("midi_in_map: all tests passed");
     return 0;
 }

@@ -86,3 +86,22 @@ midi_action_t midi_in_map(const uint8_t *msg, size_t len, uint8_t channel,
     }
     return a;
 }
+
+midi_action_t midi_in_map_pads(const uint8_t *msg, size_t len, uint8_t channel)
+{
+    uint8_t bank = 0;      /* Bank Select does nothing on the pads */
+    midi_action_t a = midi_in_map(msg, len, channel, &bank);
+    switch (a.act) {
+    case MIDI_ACT_NOTE_ON:
+    case MIDI_ACT_NOTE_OFF:
+        if (a.note >= MIDI_PAD_FIRST_NOTE &&
+            a.note < MIDI_PAD_FIRST_NOTE + MIDI_PAD_COUNT) return a;
+        break;
+    case MIDI_ACT_ALL_NOTES_OFF:
+        return a;
+    default:
+        break;
+    }
+    midi_action_t none = { MIDI_ACT_NONE, 0, 0, 0 };
+    return none;
+}
