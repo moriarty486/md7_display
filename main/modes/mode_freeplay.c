@@ -1970,6 +1970,17 @@ void freeplay_midi_param(uint8_t param_id, uint8_t value)
     }
 }
 
+void freeplay_midi_snapshot(midi_state_t *out)
+{
+    out->patch = (int16_t)(s_user_slot != 0xFFFF ? s_user_slot : s_current_patch);
+    for (int i = 0; i < MIDI_CC_PARAM_COUNT; i++) {
+        out->value[i] = 0;
+        for (int r = M1_MOD; r < M1_ROLE_COUNT; r++) {
+            if (s_role_params[r] == MIDI_CC_PARAMS[i].param) out->value[i] = s_pval[r];
+        }
+    }
+}
+
 void freeplay_midi_bend(uint16_t raw)
 {
     s_midi_bend_raw = raw;

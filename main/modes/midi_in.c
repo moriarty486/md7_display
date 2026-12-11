@@ -1,11 +1,13 @@
 /*
- * midi_in.c — play and control Free Play from a MIDI host
+ * midi_in.c — play and control Free Play from a MIDI host, and tell it what
+ * is set
  *
  * Messages arrive on the Board C receive task and are queued; the poll task
  * applies them through the same functions the keys and discs use, so the
  * screen stays in step.  Ignored outside Free Play.
  */
 #include "midi_in.h"
+#include "midi_echo.h"
 #include "midi_in_map.h"
 
 #include <stdbool.h>
@@ -27,6 +29,9 @@ static const char *TAG = "MIDI_IN";
 #define QUEUE_LEN      64
 /* Save the patch once a controller has stopped scrolling, not per message. */
 #define PATCH_SAVE_US  2000000
+/* One report to the host per this long, so a spinning disc or a full state
+ * dump can't flood a Bluetooth link. */
+#define REPORT_US      20000
 
 typedef struct {
     uint8_t len;
@@ -39,6 +44,9 @@ static uint32_t s_held[4];           /* notes this module has switched on */
 static bool     s_sustain;
 static bool     s_bent;
 static int64_t  s_save_at_us;        /* 0 = nothing to save */
+static midi_state_t s_heard;         /* what the host was last told */
+static bool     s_heard_valid;
+static int64_t  s_report_at_us;
 
 void midi_in_init(void)
 {
@@ -82,6 +90,41 @@ static void release_all(void)
     }
 }
 
+/* The host set these itself, so don't send them back to it. */
+static void heard_param(uint8_t param)
+{
+    midi_state_t now;
+    freeplay_midi_snapshot(&now);
+    for (int i = 0; i < MIDI_CC_PARAM_COUNT; i++) {
+        if (MIDI_CC_PARAMS[i].param == param) s_heard.value[i] = now.value[i];
+    }
+}
+
+static void heard_patch(void)
+{
+    midi_state_t now;
+    freeplay_midi_snapshot(&now);
+    s_heard.patch = now.patch;
+}
+
+static void report_changes(void)
+{
+    int64_t now_us = esp_timer_get_time();
+    if (now_us < s_report_at_us) return;
+
+    midi_state_t now;
+    freeplay_midi_snapshot(&now);
+    midi_report_t r;
+    if (!midi_echo_next(&s_heard, &now, &r)) return;
+    s_report_at_us = now_us + REPORT_US;
+    if (r.is_patch) {
+        sound_comm_midi_cc(0, (uint8_t)(r.patch / 128));
+        sound_comm_midi_program((uint8_t)(r.patch % 128));
+    } else {
+        sound_comm_midi_cc(r.cc, r.value);
+    }
+}
+
 static void apply(const midi_action_t *a)
 {
     switch (a->act) {
@@ -104,10 +147,15 @@ static void apply(const midi_action_t *a)
         if (sfx_mode_is_active()) break;
         freeplay_set_patch(a->value);
         sfx_set_current_fx(a->value);
+        heard_patch();
         s_save_at_us = esp_timer_get_time() + PATCH_SAVE_US;
         break;
     case MIDI_ACT_PARAM:
         freeplay_midi_param(a->param, (uint8_t)a->value);
+        heard_param(a->param);
+        break;
+    case MIDI_ACT_STATE_REQUEST:
+        midi_echo_forget(&s_heard);
         break;
     case MIDI_ACT_ALL_NOTES_OFF:
         memset(s_held, 0, sizeof(s_held));
@@ -130,6 +178,11 @@ void midi_in_poll(void)
 
     bool free_play = synthesizer_app_get_mode() == SYNTH_MODE_FREE_PLAY;
     if (!free_play) release_all();
+    /* Start from how things are: only later changes are news. */
+    if (free_play && !s_heard_valid) {
+        freeplay_midi_snapshot(&s_heard);
+        s_heard_valid = true;
+    }
 
     midi_msg_t m;
     while (xQueueReceive(s_queue, &m, 0) == pdTRUE) {
@@ -137,7 +190,10 @@ void midi_in_poll(void)
         midi_action_t a = midi_in_map(m.msg, m.len, midi_mode_channel(), &s_bank);
         apply(&a);
     }
-    if (free_play) freeplay_midi_flush();
+    if (free_play) {
+        freeplay_midi_flush();
+        report_changes();
+    }
 
     if (s_save_at_us && esp_timer_get_time() >= s_save_at_us) {
         s_save_at_us = 0;

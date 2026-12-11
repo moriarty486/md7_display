@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdatomic.h>
 #include "lvgl.h"
+#include "modes/midi_echo.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -100,6 +101,9 @@ void freeplay_midi_bend(uint16_t raw);
 
 /** Send MIDI changes still waiting, at most every 20 ms. */
 void freeplay_midi_flush(void);
+
+/** MIDI: the patch and sound parameters as they are now. */
+void freeplay_midi_snapshot(midi_state_t *out);
 
 /* ── UI lifecycle (vibrant Free Play decoration) ── */
 
