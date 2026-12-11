@@ -1081,6 +1081,11 @@ esp_err_t sound_comm_midi_cc(uint8_t cc, uint8_t value)
     return sound_comm_send_frame_fast(CMD_MIDI_CC, data, sizeof(data));
 }
 
+esp_err_t sound_comm_midi_program(uint8_t program)
+{
+    return sound_comm_send_frame_fast(CMD_MIDI_PC, &program, 1);
+}
+
 esp_err_t sound_comm_midi_hid(uint8_t kind, int8_t dx, int8_t dy)
 {
     uint8_t data[3] = { kind, (uint8_t)dx, (uint8_t)dy };

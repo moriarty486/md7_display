@@ -585,6 +585,9 @@ esp_err_t sound_comm_midi_cfg(uint8_t flags, uint8_t channel);
 /** Send a MIDI control-change to whichever transports Board C has enabled. */
 esp_err_t sound_comm_midi_cc(uint8_t cc, uint8_t value);
 
+/** Send a MIDI Program Change the same way. */
+esp_err_t sound_comm_midi_program(uint8_t program);
+
 /** Relative knob motion to Board C for the HID transport.
  *  kind 0 = wheel/pan scroll, 1 = pointer move. */
 esp_err_t sound_comm_midi_hid(uint8_t kind, int8_t dx, int8_t dy);

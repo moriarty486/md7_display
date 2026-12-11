@@ -4,11 +4,7 @@
 #include "midi_in_map.h"
 #include "md7_protocol.h"
 
-/* Control Change number → Free Play sound parameter. */
-static const struct {
-    uint8_t cc;
-    uint8_t param;
-} s_cc_params[] = {
+const midi_cc_param_t MIDI_CC_PARAMS[MIDI_CC_PARAM_COUNT] = {
     {   1, PARAM_FILTER_MOD    },
     {  74, PARAM_FILTER_CUTOFF },
     {  71, PARAM_FILTER_RES    },
@@ -72,11 +68,13 @@ midi_action_t midi_in_map(const uint8_t *msg, size_t len, uint8_t channel,
             a.act = MIDI_ACT_ALL_NOTES_OFF;
         } else if (d1 == 121) {
             a.act = MIDI_ACT_RESET_CONTROLLERS;
+        } else if (d1 == 119) {
+            a.act = MIDI_ACT_STATE_REQUEST;
         } else {
-            for (size_t i = 0; i < sizeof(s_cc_params) / sizeof(s_cc_params[0]); i++) {
-                if (s_cc_params[i].cc == d1) {
+            for (size_t i = 0; i < MIDI_CC_PARAM_COUNT; i++) {
+                if (MIDI_CC_PARAMS[i].cc == d1) {
                     a.act = MIDI_ACT_PARAM;
-                    a.param = s_cc_params[i].param;
+                    a.param = MIDI_CC_PARAMS[i].param;
                     a.value = d2;
                     break;
                 }

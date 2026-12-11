@@ -59,6 +59,7 @@ static void test_channel_mode(void)
     assert(map3(0xB0, 120, 0).act == MIDI_ACT_ALL_NOTES_OFF);
     assert(map3(0xB0, 123, 0).act == MIDI_ACT_ALL_NOTES_OFF);
     assert(map3(0xB0, 121, 0).act == MIDI_ACT_RESET_CONTROLLERS);
+    assert(map3(0xB0, 119, 0).act == MIDI_ACT_STATE_REQUEST);
 }
 
 static void test_patch_select(void)

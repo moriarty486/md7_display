@@ -2,7 +2,8 @@
  * midi_in_map.h — what an incoming MIDI message means in Free Play
  *
  * Pure translation, no ESP-IDF: see test/host.  The numbers follow Phase 1
- * of doc/midi_implementation.md in the sound engine repo.
+ * and the CC119 request of Phase 2 in the sound engine repo's
+ * doc/midi_implementation.md.
  */
 #pragma once
 
@@ -23,6 +24,7 @@ typedef enum {
     MIDI_ACT_PARAM,          /* param = PARAM_*, value = 0..127        */
     MIDI_ACT_ALL_NOTES_OFF,
     MIDI_ACT_RESET_CONTROLLERS,
+    MIDI_ACT_STATE_REQUEST,  /* the host asks what everything is set to */
 } midi_act_t;
 
 typedef struct {
@@ -34,6 +36,15 @@ typedef struct {
 
 /** Patch slots reachable by Bank Select + Program Change. */
 #define MIDI_IN_PATCH_COUNT 360
+
+/** Control Change number ↔ Free Play sound parameter. */
+typedef struct {
+    uint8_t cc;
+    uint8_t param;
+} midi_cc_param_t;
+
+#define MIDI_CC_PARAM_COUNT 11
+extern const midi_cc_param_t MIDI_CC_PARAMS[MIDI_CC_PARAM_COUNT];
 
 /** Translate one complete message.  `channel` is 1..16: messages on other
  *  channels do nothing.  `bank` holds the last CC0 value and is updated. */
