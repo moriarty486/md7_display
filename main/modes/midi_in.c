@@ -1,10 +1,11 @@
 /*
- * midi_in.c — play and control Free Play from a MIDI host, and tell it what
- * is set
+ * midi_in.c — play and control Free Play, and play the Beat & Sampler pads,
+ * from a MIDI host, and tell it what is set
  *
  * Messages arrive on the Board C receive task and are queued; the poll task
  * applies them through the same functions the keys and discs use, so the
- * screen stays in step.  Ignored outside Free Play.
+ * screen stays in step.  Ignored outside Free Play and Beat & Sampler; the
+ * pads only take notes 60-72 (see midi_in_map_pads()).
  */
 #include "midi_in.h"
 #include "midi_echo.h"
@@ -47,6 +48,7 @@ static int64_t  s_save_at_us;        /* 0 = nothing to save */
 static midi_state_t s_heard;         /* what the host was last told */
 static bool     s_heard_valid;
 static int64_t  s_report_at_us;
+static synth_mode_t s_last_mode = (synth_mode_t)-1;
 
 void midi_in_init(void)
 {
@@ -176,8 +178,14 @@ void midi_in_poll(void)
 {
     if (!s_queue) return;
 
-    bool free_play = synthesizer_app_get_mode() == SYNTH_MODE_FREE_PLAY;
-    if (!free_play) release_all();
+    synth_mode_t mode = synthesizer_app_get_mode();
+    bool free_play = mode == SYNTH_MODE_FREE_PLAY;
+    bool pads      = mode == SYNTH_MODE_BEAT_SAMPLER;
+    /* Changing page: let go of whatever the host was holding on the last. */
+    if (mode != s_last_mode) {
+        release_all();
+        s_last_mode = mode;
+    }
     /* Start from how things are: only later changes are news. */
     if (free_play && !s_heard_valid) {
         freeplay_midi_snapshot(&s_heard);
@@ -186,9 +194,13 @@ void midi_in_poll(void)
 
     midi_msg_t m;
     while (xQueueReceive(s_queue, &m, 0) == pdTRUE) {
-        if (!free_play) continue;
-        midi_action_t a = midi_in_map(m.msg, m.len, midi_mode_channel(), &s_bank);
-        apply(&a);
+        if (free_play) {
+            midi_action_t a = midi_in_map(m.msg, m.len, midi_mode_channel(), &s_bank);
+            apply(&a);
+        } else if (pads) {
+            midi_action_t a = midi_in_map_pads(m.msg, m.len, midi_mode_channel());
+            apply(&a);
+        }
     }
     if (free_play) {
         freeplay_midi_flush();
