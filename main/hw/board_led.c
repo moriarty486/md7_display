@@ -400,16 +400,22 @@ void led_refresh(void)
         uint16_t lit = 0, grey = 0;
         seq_head_key_masks(seq_get_transport() == SEQ_TRANSPORT_PLAY,
                            &lit, &grey);
+        /* The keys light in the colour the selected track has on the page,
+         * so the strip and the row you are on agree at a glance. */
+        uint32_t tc = seq_get_track_colour(seq_get_selected_track());
+        uint8_t tr = (uint8_t)((tc >> 16) & 0xFF);
+        uint8_t tg = (uint8_t)((tc >> 8) & 0xFF);
+        uint8_t tb = (uint8_t)(tc & 0xFF);
         for (int k = 0; k < NUM_KEYS; k++) {
             uint8_t led = (uint8_t)s_key_led_index[k];
             uint16_t bit = (uint16_t)(1u << k);
-            if (lit & bit)        led_set_scaled(led, 255, 40, 70);
+            if (lit & bit)        led_set_scaled(led, tr, tg, tb);
             else if (grey & bit)  led_set_scaled(led, 72, 78, 92);
             else                  led_set_scaled(led, 0, 0, 0);
         }
         /* C_HIGH is the sequencer's 13th key (C5), not an octave button */
         uint16_t cbit = (uint16_t)(1u << NUM_KEYS);
-        if (lit & cbit)       led_set_scaled(LED_BTN_C_HIGH, 255, 40, 70);
+        if (lit & cbit)       led_set_scaled(LED_BTN_C_HIGH, tr, tg, tb);
         else if (grey & cbit) led_set_scaled(LED_BTN_C_HIGH, 72, 78, 92);
         else                  led_set_scaled(LED_BTN_C_HIGH, 0, 0, 0);
         led_set_scaled(LED_BTN_FN, 30, 5, 0);

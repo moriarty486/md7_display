@@ -105,6 +105,20 @@ void     seq_get_key_sound_desc(uint8_t track, uint8_t key, char *buf,
 
 /* ── UI getters: tracks ── */
 uint8_t  seq_get_track_type(uint8_t track);      /* SEQ_TRACK_NOTES/SAMPLER */
+/** What the track actually plays, for the N/S/D letter on the page: a NOTES
+ *  track, a WAV-slot sampler, or a drum kit (a sampler whose keys hold drum
+ *  samples only). */
+typedef enum {
+    SEQ_TRACK_KIND_NOTES = 0,
+    SEQ_TRACK_KIND_SAMPLER,
+    SEQ_TRACK_KIND_DRUM,
+} seq_track_kind_t;
+seq_track_kind_t seq_get_track_kind(uint8_t track);
+/** A track's colour, and its brighter "under the head" variant.  These are
+ *  the Drum Looper's voice-bank hues for voices 1..4, so the page, the
+ *  WS2812s and the loop grid all speak the same colour language. */
+uint32_t seq_get_track_colour(uint8_t track);
+uint32_t seq_get_track_highlight(uint8_t track);
 uint8_t  seq_get_track_bars(uint8_t track);
 int8_t   seq_get_track_octave(uint8_t track);
 uint16_t seq_get_track_patch(uint8_t track);
@@ -144,6 +158,10 @@ void seq_debug_set_volume(uint8_t track, uint8_t volume);
 void seq_debug_dump_tracks(void);
 void seq_debug_clear_all(void);
 void seq_debug_set_key(uint8_t key_idx);
+/** Open a settings popup the way the AUX double-tap does (0 = none,
+ *  1 = FX, 2 = track, 3 = master).  Bench hook: the popups cannot be
+ *  reached from the console otherwise. */
+void seq_debug_open_popup(uint8_t which);
 
 #ifdef __cplusplus
 }

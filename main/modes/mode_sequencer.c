@@ -49,6 +49,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include <string.h>
 #include <stdio.h>
@@ -57,6 +59,8 @@ static const char *TAG = "SEQ";
 
 /* ── Model constants ─────────────────────────── */
 #define SEQ_STEPS_PER_BAR_MAX 9               /* 9/8 = 9 beats          */
+#define SEQ_BPM_MIN         50
+#define SEQ_BPM_MAX        180
 #define SEQ_STEPS_MAX  (SEQ_BARS_MAX * SEQ_STEPS_PER_BAR_MAX)  /* 891   */
 /* One slot per sequencer key: a step must be able to hold a full 13-key
  * chord.  Memory is the only cost — 891 steps x 13 slots x 6 B ~ 70 KB per
@@ -115,7 +119,10 @@ static uint8_t  s_sel_fx;
 static bool     s_m0_fx_zone;
 static seq_popup_t s_popup = SEQ_POPUP_NONE;
 static uint8_t  s_popup_item;
-static int8_t   s_assign_key = -1;      /* KEYS sub-mode target key    */
+/* Pad the KEYS row is editing.  Always a real pad (0 = C4): the row then
+ * shows that pad's sound straight away and M1 works on the first detent,
+ * instead of waiting for a key press the popup never asked for. */
+static int8_t   s_assign_key;
 
 /* ── Storage ─────────────────────────────────── */
 static uint16_t s_steps_cap;            /* allocated steps per track   */
@@ -641,7 +648,9 @@ void seq_get_key_sound_name(uint8_t track, uint8_t key, char *buf, size_t n)
         snprintf(buf, n, "DRUM %u", (unsigned)k->val);
         break;
     case SEQ_KIT_WAV:
-        snprintf(buf, n, "WAV %u", (unsigned)k->val);
+        /* "#270", not "WAV 270": user slots 258..359 continue the patch
+         * numbering, so they are written the same way a patch is. */
+        snprintf(buf, n, "#%u", (unsigned)k->val);
         break;
     default:
         snprintf(buf, n, "NONE");
@@ -650,7 +659,7 @@ void seq_get_key_sound_name(uint8_t track, uint8_t key, char *buf, size_t n)
 }
 
 /** Same assignment with its number *and* its name, for the settings popup
- *  where there is room to read it: "DRUM 35 KICK", "WAV 270 bd_808".  Slot
+ *  where there is room to read it: "DRUM 35 KICK", "#270 bd_808".  Slot
  *  names come from Board C's SD manifest, the single source of truth. */
 void seq_get_key_sound_desc(uint8_t track, uint8_t key, char *buf, size_t n)
 {
@@ -671,8 +680,8 @@ void seq_get_key_sound_desc(uint8_t track, uint8_t key, char *buf, size_t n)
         /* Board C's load_info.json names the file in that slot; an empty
          * cache (or empty slot) simply leaves the number standing alone. */
         const char *nm = beat_sampler_slot_name_ro(k->val);
-        if (nm[0]) snprintf(buf, n, "WAV %u %s", (unsigned)k->val, nm);
-        else       snprintf(buf, n, "WAV %u", (unsigned)k->val);
+        if (nm[0]) snprintf(buf, n, "#%u %s", (unsigned)k->val, nm);
+        else       snprintf(buf, n, "#%u", (unsigned)k->val);
         break;
     }
     default:
@@ -927,7 +936,8 @@ static void popup_set(seq_popup_t p)
     s_popup = p;
     /* The FX popup opens on the FX type the M0 zone is already pointing at. */
     s_popup_item = (p == SEQ_POPUP_FX) ? s_sel_fx : 0;
-    s_assign_key = -1;
+    /* s_assign_key is kept: reopening the settings shows the pad you were
+     * last editing rather than an empty "press a key" placeholder. */
     if (p == SEQ_POPUP_NONE) {
         m1_detents_apply(false, false);   /* back to one detent per step */
         dial_sync_to_head();    /* M1 is the head again: snap the disc to it */
@@ -982,7 +992,7 @@ static void popup_adjust(int delta)
             uint8_t want = (delta > 0) ? SEQ_TRACK_SAMPLER : SEQ_TRACK_NOTES;
             if (want != s_tracks[t].type) {
                 s_tracks[t].type = want;
-                s_assign_key = -1;
+                s_assign_key = 0;         /* a fresh kit starts at C4 */
                 if (want == SEQ_TRACK_NOTES) {
                     mark_setup_dirty(t);
                 } else {
@@ -1017,16 +1027,19 @@ static void popup_adjust(int delta)
                 mark_vol_dirty(t);
             }
         } else if (!notes && item == 2) {         /* KEYS assignment */
-            if (s_assign_key < 0) break;
-            int idx = kit_to_sound_idx(&s_tracks[t].kit[s_assign_key]);
+            /* Clamped, not skipped: the row always names a pad, so turning
+             * M1 must always edit one. */
+            uint8_t pad = (s_assign_key >= 0 && s_assign_key < SEQ_KEYS)
+                          ? (uint8_t)s_assign_key : 0;
+            int idx = kit_to_sound_idx(&s_tracks[t].kit[pad]);
             idx += delta;
             while (idx < 0) idx += SEQ_SOUND_COUNT;
             while (idx >= SEQ_SOUND_COUNT) idx -= SEQ_SOUND_COUNT;
             seq_kit_t nk;
             sound_idx_to_kit(idx, &nk);
-            s_tracks[t].kit[s_assign_key].kind = nk.kind;
-            s_tracks[t].kit[s_assign_key].val  = nk.val;
-            s_tracks[t].kit[s_assign_key].bank = 0xFF;
+            s_tracks[t].kit[pad].kind = nk.kind;
+            s_tracks[t].kit[pad].val  = nk.val;
+            s_tracks[t].kit[pad].bank = 0xFF;
             mark_kit_dirty(t);
             /* One-shot preview of the new sound (WAV keys preview once
              * the bank load settles — see the kit send path). */
@@ -1039,8 +1052,8 @@ static void popup_adjust(int delta)
     case SEQ_POPUP_MASTER: {
         if (s_popup_item == 0) {                  /* BPM */
             int bpm = (int)s_bpm + delta;
-            if (bpm < 50)  bpm = 50;
-            if (bpm > 180) bpm = 180;
+            if (bpm < SEQ_BPM_MIN) bpm = SEQ_BPM_MIN;
+            if (bpm > SEQ_BPM_MAX) bpm = SEQ_BPM_MAX;
             if ((uint16_t)bpm != s_bpm) {
                 s_bpm = (uint16_t)bpm;
                 s_bpm_dirty = true;
@@ -1462,7 +1475,7 @@ static void m0_notch_update(uint8_t notch)
                     if (trk != s_sel_track) {
                         s_sel_track  = trk;
                         s_m0_fx_zone = false;
-                        s_assign_key = -1;
+                        s_assign_key = 0;
                         s_dial_pos   = s_tracks[trk].head;
                         dial_sync_to_head();
                     }
@@ -1810,6 +1823,283 @@ static void defaults_init(void)
     }
 }
 
+/* ═══════════════════════════════════════════════
+ *  Persistence — the take survives a power cycle
+ * ═══════════════════════════════════════════════
+ * Settings and the pattern both live in one NVS blob.  The pattern is
+ * variable length (up to 891 steps x 13 events per track), so it is written
+ * into a fixed budget instead of a struct: whatever does not fit is dropped
+ * and the track is flagged, because a settings-only save is better than a
+ * failed write.  Saves are debounced — the wheels change state continuously
+ * and NVS is flash. */
+#define SEQ_NVS_KEY        "seq1"
+#define SEQ_NVS_VER        1
+#define SEQ_NVS_MAX        10240          /* bytes of blob we will write   */
+#define SEQ_SAVE_IDLE_US   1500000LL      /* write once the user settles   */
+#define SEQ_SUM_PERIOD_US   250000LL      /* how often the state is hashed */
+
+typedef struct { uint8_t *p; size_t n, cap; bool full; } seq_wr_t;
+typedef struct { const uint8_t *p; size_t n, cap; bool bad; } seq_rd_t;
+
+static void wr8(seq_wr_t *w, uint8_t v)
+{
+    if (w->n < w->cap) w->p[w->n++] = v; else w->full = true;
+}
+static void wr16(seq_wr_t *w, uint16_t v)
+{
+    wr8(w, (uint8_t)(v & 0xFF));
+    wr8(w, (uint8_t)(v >> 8));
+}
+static uint8_t rd8(seq_rd_t *r)
+{
+    if (r->n >= r->cap) { r->bad = true; return 0; }
+    return r->p[r->n++];
+}
+static uint16_t rd16(seq_rd_t *r)
+{
+    uint16_t lo = rd8(r), hi = rd8(r);
+    return (uint16_t)(lo | (uint16_t)(hi << 8));
+}
+
+static bool     s_state_dirty;
+static int64_t  s_state_dirty_us;
+static int64_t  s_state_sum_us;
+static uint32_t s_state_sum;
+static bool     s_state_restored;
+
+/** Cheap hash of everything worth saving, used to notice a change without
+ *  sprinkling mark-dirty calls through every edit path. */
+static uint32_t seq_state_sum(void)
+{
+    uint32_t h = 2166136261u;
+#define MIXB(v) do { h = (h ^ (uint8_t)(v)) * 16777619u; } while (0)
+    MIXB(s_sel_track);
+    MIXB(s_bpm); MIXB((uint16_t)s_bpm >> 8);
+    MIXB(s_ts_idx);
+    MIXB(s_free_mode ? 1 : 0);
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        const seq_track_t *tr = &s_tracks[t];
+        MIXB(tr->type); MIXB(tr->bars); MIXB(tr->octave);
+        MIXB(tr->patch); MIXB((uint16_t)tr->patch >> 8);
+        MIXB(tr->volume); MIXB(tr->muted ? 1 : 0);
+        for (int i = 0; i < SEQ_FX_COUNT; i++) MIXB(tr->fx[i]);
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            MIXB(tr->kit[k].kind);
+            MIXB(tr->kit[k].val); MIXB((uint16_t)tr->kit[k].val >> 8);
+            MIXB(tr->kit[k].bank);
+        }
+        uint16_t loop = track_loop(t);
+        MIXB(loop); MIXB(loop >> 8);
+        for (uint16_t st = 0; st < loop; st++) {
+            for (int sl = 0; sl < SEQ_EVTS_PER_STEP; sl++) {
+                const seq_evt_t *e = evt_at(t, st, (uint8_t)sl);
+                if (!e || e->key == 0xFF) continue;
+                MIXB(e->key); MIXB(e->vel); MIXB(e->tick); MIXB(e->flags);
+                MIXB(e->dur); MIXB(e->dur >> 8);
+            }
+        }
+    }
+#undef MIXB
+    return h;
+}
+
+/** The blob buffer is 10 KB — too much to keep in DRAM for a write that
+ *  happens when the user pauses, so it is borrowed from PSRAM per call. */
+static uint8_t *state_buf_get(void)
+{
+    uint8_t *b = heap_caps_malloc(SEQ_NVS_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!b) b = malloc(SEQ_NVS_MAX);
+    return b;
+}
+
+static void seq_state_save(void)
+{
+    uint8_t *buf = state_buf_get();
+    if (!buf) return;
+    seq_wr_t w = { buf, 0, SEQ_NVS_MAX, false };
+
+    wr8(&w, SEQ_NVS_VER);
+    wr8(&w, s_sel_track);
+    wr16(&w, s_bpm);
+    wr8(&w, s_ts_idx);
+    wr8(&w, s_free_mode ? 1 : 0);
+
+    uint32_t steps_saved = 0;
+    bool truncated = false;
+    for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
+        const seq_track_t *tr = &s_tracks[t];
+        wr8(&w, tr->type);
+        wr8(&w, tr->bars);
+        wr8(&w, (uint8_t)tr->octave);
+        wr16(&w, tr->patch);
+        wr8(&w, tr->volume);
+        wr8(&w, tr->muted ? 1 : 0);
+        for (int i = 0; i < SEQ_FX_COUNT; i++) wr8(&w, tr->fx[i]);
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            wr8(&w, tr->kit[k].kind);
+            wr16(&w, tr->kit[k].val);
+            wr8(&w, tr->kit[k].bank);
+        }
+        /* Event block: the step count first, then one run of events per step.
+         * A run that would not fit stops the track here and sets the flag. */
+        size_t at = w.n;
+        wr16(&w, 0);                       /* patched in below */
+        wr8(&w, 0);
+        uint16_t loop = track_loop(t);
+        uint16_t done = 0;
+        for (uint16_t st = 0; st < loop; st++) {
+            uint8_t cnt = 0;
+            for (int sl = 0; sl < SEQ_EVTS_PER_STEP; sl++) {
+                const seq_evt_t *e = evt_at(t, st, (uint8_t)sl);
+                if (e && e->key != 0xFF) cnt++;
+            }
+            if (w.n + 1u + (size_t)cnt * 6u > w.cap) { truncated = true; break; }
+            wr8(&w, cnt);
+            for (int sl = 0; sl < SEQ_EVTS_PER_STEP; sl++) {
+                const seq_evt_t *e = evt_at(t, st, (uint8_t)sl);
+                if (!e || e->key == 0xFF) continue;
+                wr8(&w, e->key);
+                wr8(&w, e->tick);
+                wr16(&w, e->dur);
+                wr8(&w, e->vel);
+                wr8(&w, e->flags);
+            }
+            done++;
+        }
+        if (at + 3 <= w.cap) {
+            buf[at]     = (uint8_t)(done & 0xFF);
+            buf[at + 1] = (uint8_t)(done >> 8);
+            buf[at + 2] = truncated ? 1 : 0;
+        }
+        steps_saved += done;
+    }
+
+    nvs_handle_t h;
+    if (nvs_open("synth", NVS_READWRITE, &h) != ESP_OK) { free(buf); return; }
+    esp_err_t err = nvs_set_blob(h, SEQ_NVS_KEY, buf, w.n);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    free(buf);
+    s_state_dirty = false;
+    ESP_LOGI(TAG, "state saved (%s, %u B, %u steps%s): BPM=%u TS %u/%u",
+             err == ESP_OK ? "ok" : esp_err_to_name(err), (unsigned)w.n,
+             (unsigned)steps_saved, truncated ? ", truncated" : "",
+             (unsigned)s_bpm, ts_num(), ts_den());
+}
+
+static void seq_state_load(void)
+{
+    uint8_t *buf = state_buf_get();
+    if (!buf) return;
+    size_t sz = SEQ_NVS_MAX;
+    nvs_handle_t h;
+    if (nvs_open("synth", NVS_READONLY, &h) != ESP_OK) { free(buf); return; }
+    esp_err_t err = nvs_get_blob(h, SEQ_NVS_KEY, buf, &sz);
+    nvs_close(h);
+    if (err != ESP_OK || sz < 7) { free(buf); return; }
+
+    seq_rd_t r = { buf, 0, sz, false };
+    if (rd8(&r) != SEQ_NVS_VER) return;
+    uint8_t sel = rd8(&r);
+    uint16_t bpm = rd16(&r);
+    uint8_t ts = rd8(&r);
+    uint8_t free_mode = rd8(&r);
+    if (r.bad) return;
+
+    if (bpm >= SEQ_BPM_MIN && bpm <= SEQ_BPM_MAX) s_bpm = bpm;
+    if (ts < SEQ_TS_COUNT) s_ts_idx = ts;
+    s_free_mode = (free_mode != 0);
+    if (sel < SEQ_TRACKS) s_sel_track = sel;
+
+    uint16_t restored = 0;
+    for (uint8_t t = 0; t < SEQ_TRACKS && !r.bad; t++) {
+        seq_track_t *tr = &s_tracks[t];
+        tr->type   = (rd8(&r) == SEQ_TRACK_SAMPLER) ? SEQ_TRACK_SAMPLER
+                                                    : SEQ_TRACK_NOTES;
+        uint8_t bars = rd8(&r);
+        tr->octave = (int8_t)rd8(&r);
+        tr->patch  = rd16(&r);
+        tr->volume = rd8(&r);
+        tr->muted  = (rd8(&r) != 0);
+        for (int i = 0; i < SEQ_FX_COUNT; i++) tr->fx[i] = rd8(&r);
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            tr->kit[k].kind = rd8(&r);
+            tr->kit[k].val  = rd16(&r);
+            tr->kit[k].bank = rd8(&r);
+        }
+        if (bars < 1) bars = 1;
+        if (bars > SEQ_BARS_MAX) bars = SEQ_BARS_MAX;
+        tr->bars = bars;
+        if (tr->octave < -2) tr->octave = -2;
+        if (tr->octave >  2) tr->octave =  2;
+        if (tr->volume > 127) tr->volume = 127;
+        if (tr->patch > 257) tr->patch = 0;
+        for (int k = 0; k < SEQ_KEYS; k++) {
+            if (tr->kit[k].kind > SEQ_KIT_WAV) tr->kit[k].kind = SEQ_KIT_NONE;
+        }
+
+        /* Wipe the pattern, then replay the stored runs. */
+        for (uint16_t st = 0; st < s_steps_cap; st++) {
+            for (int sl = 0; sl < SEQ_EVTS_PER_STEP; sl++) {
+                seq_evt_t *e = evt_at(t, st, (uint8_t)sl);
+                if (e) { e->key = 0xFF; e->tick = 0; e->dur = 0;
+                         e->vel = 0; e->flags = 0; }
+            }
+        }
+        uint16_t done  = rd16(&r);
+        uint8_t trunc  = rd8(&r);
+        uint16_t loop  = track_loop(t);
+        if (done > loop) done = loop;
+        for (uint16_t st = 0; st < done && !r.bad; st++) {
+            uint8_t cnt = rd8(&r);
+            uint8_t slot = 0;
+            for (uint8_t i = 0; i < cnt && !r.bad; i++) {
+                uint8_t key  = rd8(&r);
+                uint8_t tick = rd8(&r);
+                uint16_t dur = rd16(&r);
+                uint8_t vel  = rd8(&r);
+                uint8_t flg  = rd8(&r);
+                if (key >= SEQ_KEYS || slot >= SEQ_EVTS_PER_STEP) continue;
+                seq_evt_t *e = evt_at(t, st, slot++);
+                if (!e) continue;
+                e->key = key; e->tick = tick; e->dur = dur;
+                e->vel = vel; e->flags = flg;
+            }
+        }
+        restored += done;
+        if (trunc) {
+            ESP_LOGW(TAG, "T%u pattern was truncated when saved (%u of %u steps)",
+                     (unsigned)(t + 1), (unsigned)done, (unsigned)loop);
+        }
+    }
+
+    if (r.bad) {
+        ESP_LOGW(TAG, "state blob malformed - keeping what was read");
+    }
+    free(buf);
+    s_dial_pos = s_tracks[s_sel_track].head;
+    ESP_LOGI(TAG, "state restored: BPM=%u TS %u/%u %s | %u steps",
+             (unsigned)s_bpm, ts_num(), ts_den(),
+             s_free_mode ? "FREE" : "QNT", (unsigned)restored);
+}
+
+/** Debounced save + change detection, called from the 10 ms poll. */
+static void seq_state_poll(int64_t now)
+{
+    if (now - s_state_sum_us >= SEQ_SUM_PERIOD_US) {
+        s_state_sum_us = now;
+        uint32_t sum = seq_state_sum();
+        if (sum != s_state_sum) {
+            s_state_sum = sum;
+            s_state_dirty = true;
+            s_state_dirty_us = now;
+        }
+    }
+    if (s_state_dirty && now - s_state_dirty_us >= SEQ_SAVE_IDLE_US) {
+        seq_state_save();
+    }
+}
+
 static void storage_alloc(void)
 {
     defaults_init();
@@ -1931,6 +2221,15 @@ void seq_mode_enter(void)
     storage_alloc();
     slot_banks_forget();
 
+    /* Restore once per boot, before anything is pushed to Board C, so the
+     * synths are set up from the saved state rather than from the defaults. */
+    if (!s_state_restored) {
+        s_state_restored = true;
+        seq_state_load();
+        s_state_sum = seq_state_sum();
+        s_state_sum_us = esp_timer_get_time();
+    }
+
     s_transport = SEQ_TRANSPORT_STOP;
     s_rec_armed = false;
     s_start_pending = false;
@@ -1938,7 +2237,7 @@ void seq_mode_enter(void)
     micro_init_once();
     micro_clear();
     s_popup = SEQ_POPUP_NONE;
-    s_assign_key = -1;
+    s_assign_key = 0;
     for (int i = 0; i < 3; i++) {
         s_aux[i].state = 0;
         s_aux[i].second = false;
@@ -1995,6 +2294,7 @@ void seq_mode_exit(void)
     }
     sound_comm_sequencer_run(false);
     sound_comm_drums_off();
+    if (s_state_dirty) seq_state_save();      /* leaving the page flushes */
     ESP_LOGI(TAG, "Exit | patterns kept");
 }
 
@@ -2010,6 +2310,8 @@ void seq_request_motor_resync(void)
 void seq_poll(void)
 {
     int64_t now = esp_timer_get_time();
+
+    seq_state_poll(now);
 
     /* ── Board C (re)boot watchdog ──
      * Every track's instrument lives on one of Board C's synths and Board C
@@ -2211,6 +2513,45 @@ void seq_toggle_track_mute(uint8_t track)
 }
 
 /** How many keys of a SAMPLER track carry a sound (0..SEQ_KEYS). */
+/* One hue per track number, shared by the page and the key LEDs: the Drum
+ * Looper's first four voice-bank entries (see s_voice_bank_colors there). */
+static const uint32_t s_trk_colour[SEQ_TRACKS] = {
+    0x00FFCC,   /* T1 mint   — looper voice 1, Kick  */
+    0xFF4466,   /* T2 red    — looper voice 2, Snare */
+    0xFFD93D,   /* T3 yellow — looper voice 3, CHH   */
+    0xFFAA00,   /* T4 amber  — looper voice 4, OHH   */
+};
+static const uint32_t s_trk_light[SEQ_TRACKS] = {
+    0x44FFDD, 0xFF7799, 0xFFEE88, 0xFFCC55,   /* the looper's highlights */
+};
+
+uint32_t seq_get_track_colour(uint8_t track)
+{
+    return (track < SEQ_TRACKS) ? s_trk_colour[track] : 0xCCCCCC;
+}
+
+uint32_t seq_get_track_highlight(uint8_t track)
+{
+    return (track < SEQ_TRACKS) ? s_trk_light[track] : 0xFFFFFF;
+}
+
+seq_track_kind_t seq_get_track_kind(uint8_t track)
+{
+    if (track >= SEQ_TRACKS) return SEQ_TRACK_KIND_NOTES;
+    if (s_tracks[track].type == SEQ_TRACK_NOTES) return SEQ_TRACK_KIND_NOTES;
+    int wav = 0, drum = 0;
+    for (int k = 0; k < SEQ_KEYS; k++) {
+        uint8_t kind = s_tracks[track].kit[k].kind;
+        if (kind == SEQ_KIT_WAV) wav++;
+        else if (kind == SEQ_KIT_DRUM) drum++;
+    }
+    /* Any WAV slot makes it a sampler; only drums makes it a drum kit; an
+     * empty kit is still a sampler until the first key is assigned. */
+    if (wav > 0) return SEQ_TRACK_KIND_SAMPLER;
+    if (drum > 0) return SEQ_TRACK_KIND_DRUM;
+    return SEQ_TRACK_KIND_SAMPLER;
+}
+
 uint8_t seq_get_kit_count(uint8_t track)
 {
     if (track >= SEQ_TRACKS) return 0;
@@ -2441,6 +2782,16 @@ void seq_debug_cycle_bars(void)
 void seq_debug_set_key(uint8_t key_idx)
 {
     if (key_idx < SEQ_KEYS) s_assign_key = (int8_t)key_idx;
+}
+
+void seq_debug_open_popup(uint8_t which)
+{
+    switch (which) {
+    case 1:  popup_set(SEQ_POPUP_FX);     break;
+    case 2:  popup_set(SEQ_POPUP_TRACK);  break;
+    case 3:  popup_set(SEQ_POPUP_MASTER); break;
+    default: popup_set(SEQ_POPUP_NONE);   break;
+    }
 }
 
 /** One-line-per-track state dump (type, loop, pitch/kit, FX values). */

@@ -569,22 +569,16 @@ static void pump_one(uint8_t motor, uint8_t action, float deg, int64_t now)
     }
 }
 
-/* Board B reports M0's shaft angle against its calibration zero, which sits
- * opposite the marker moulded into the M0 disc — the needle would point 180 deg
- * away from what the user sees.  Normalise once, here, so the dial and the
- * absolute mappings (CC7 volume) both agree with the hardware.  M1's zero is
- * aligned, so it needs no correction. */
-static float m0_user_deg(float deg)
-{
-    float d = deg + 180.0f;
-    if (d >= 360.0f) d -= 360.0f;
-    return d;
-}
-
 void midi_mode_hid_pump(float m0_deg, float m1_deg)
 {
-    /* Always keep the dials fed, even when no PC mapping is configured. */
-    s_m0_deg = m0_user_deg(m0_deg);
+    /* Board B reports both shafts in the same user frame — the one the
+     * Turntable's platter needle draws straight from, where 0 deg is the
+     * moulded marker pointing up.  So the dials take the angles as they
+     * arrive.  This used to add 180 deg to M0, from when its calibration
+     * zero sat opposite the marker; with that zero moved (Board B now
+     * reports the user frame directly) the correction made the M0 needle
+     * point 180 deg away from the disc. */
+    s_m0_deg = m0_deg;
     s_m1_deg = m1_deg;
     if (s_m0_pc == MIDI_PC_OFF && s_m1_pc == MIDI_PC_OFF) return;
     int64_t now = esp_timer_get_time();

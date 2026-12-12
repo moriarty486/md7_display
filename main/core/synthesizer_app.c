@@ -851,9 +851,6 @@ static void screen_capture_cmd_task(void *arg)
                 ESP_LOGI(TAG, "SIM: global octave -> %d", (int)oct);
                 sound_comm_send_fast(CMD_SET_OCTAVE, (const uint8_t *)&oct, 1);
             }
-            else if (strcmp(line, "sa1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1"); seq_aux1_press(); }
-            else if (strcmp(line, "sa2") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX2"); seq_aux2_press(); }
-            else if (strcmp(line, "sa3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3"); seq_aux3_press(); }
             else if (strcmp(line, "sk") == 0) { ESP_LOGI(TAG, "SIM: SEQ key C4"); seq_key_event(60, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(60, 100, false); }
             else if (strcmp(line, "sh") == 0) { ESP_LOGI(TAG, "SIM: SEQ C-HIGH key"); seq_key_event(72, 100, true); vTaskDelay(pdMS_TO_TICKS(150)); seq_key_event(72, 100, false); }
             else if (line[0] == 's' && line[1] == 'n' &&
@@ -863,6 +860,11 @@ static void screen_capture_cmd_task(void *arg)
                 seq_key_event((uint8_t)(60 + key), 100, true);
                 vTaskDelay(pdMS_TO_TICKS(120));
                 seq_key_event((uint8_t)(60 + key), 100, false);
+            }
+            else if (line[0] == 's' && line[1] == 'o' &&
+                     line[2] >= '0' && line[2] <= '3' && line[3] == '\0') {
+                ESP_LOGI(TAG, "SIM: open popup %c", line[2]);
+                seq_debug_open_popup((uint8_t)(line[2] - '0'));
             }
             else if (strcmp(line, "sq?") == 0) { ESP_LOGI(TAG, "sq? transport=%d armed=%d track=%u head=%u/%u bars=%u bpm=%u popup=%d", (int)seq_get_transport(), seq_rec_is_armed() ? 1 : 0, (unsigned)seq_get_selected_track(), (unsigned)seq_get_track_head(seq_get_selected_track()), (unsigned)seq_get_track_loop_steps(seq_get_selected_track()), (unsigned)seq_get_track_bars(seq_get_selected_track()), (unsigned)seq_get_bpm(), (int)seq_get_popup()); }
             else if (strcmp(line, "sL") == 0) { ESP_LOGI(TAG, "SIM: cycle loop bars"); seq_debug_cycle_bars(); }
