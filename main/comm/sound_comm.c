@@ -16,6 +16,7 @@
 #include "core/pin_config_a.h"
 #include "modes/mode_dj_mixer.h"
 #include "modes/midi_in.h"
+#include "modes/host_link.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -715,6 +716,12 @@ static void sound_comm_rx_task(void *pvParameters)
                 else if (cmd == CMD_MIDI_IN && data_idx >= 3) {
                     /* [cmd, source, 1..3 MIDI bytes] */
                     midi_in_push(&buf[2], (size_t)(data_idx - 2));
+                }
+                else if (cmd == CMD_HOST_REQ && data_idx >= 2) {
+                    host_link_request(&buf[1], (size_t)(data_idx - 1));
+                }
+                else if (cmd == CMD_HOST_SYNC && data_idx >= 2) {
+                    host_link_sync_rx(buf[1]);
                 }
                 else if (cmd == CMD_UART_TEST_ACK && data_idx >= 3) {
                     uint16_t seq = ((uint16_t)buf[1] << 8) | buf[2];

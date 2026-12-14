@@ -97,6 +97,10 @@ void beat_sampler_request_names_sync(void);
  *  from any mode; no-ops when nothing is pending. */
 void beat_sampler_slot_sync_poll(void);
 
+/** The card's contents changed, or Board C rebooted: forget every bank and
+ *  fetch the slot names and kit again. */
+void beat_sampler_card_changed(void);
+
 #ifdef __cplusplus
 }
 #endif

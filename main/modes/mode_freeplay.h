@@ -120,6 +120,10 @@ void freeplay_ui_exit(void);
  *  octave label) so other modes sharing PAGE_MAIN can own the space. */
 void freeplay_ui_hide_shared(bool hidden);
 
+/** The card changed: re-arm a user sample slot.  Outside Free Play, entering
+ *  it does that. */
+void freeplay_card_changed(void);
+
 #ifdef __cplusplus
 }
 #endif

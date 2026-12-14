@@ -444,7 +444,9 @@ static bool looper_state_load(void)
         s_src[v].kind = (blob.src_kind[v] == SEQ_KIT_WAV) ? SEQ_KIT_WAV
                                                           : SEQ_KIT_DRUM;
         s_src[v].val  = blob.src_val[v];
-        s_src[v].bank = blob.src_bank[v];
+        /* A WAV bank saved in NVS may be stale: mode entry asks again. */
+        s_src[v].bank = (s_src[v].kind == SEQ_KIT_WAV) ? 0xFF
+                                                       : blob.src_bank[v];
     }
     looper_state_apply_names();
 
@@ -456,6 +458,15 @@ static bool looper_state_load(void)
              (unsigned)s_bpm, (unsigned)looper_pattern_sum(),
              (unsigned)LOOPER_VOICES);
     return true;
+}
+
+void looper_card_changed(void)
+{
+    for (int v = 0; v < LOOPER_VOICES; v++) {
+        if (s_src[v].kind == SEQ_KIT_WAV) s_src[v].bank = 0xFF;
+    }
+    /* On the page, looper_poll() re-loads them; elsewhere mode entry does. */
+    if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER) looper_push_kit();
 }
 
 void looper_mode_enter(void)

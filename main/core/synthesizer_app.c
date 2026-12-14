@@ -43,6 +43,7 @@
 #include "ui/ui_beat_sampler.h"
 #include "ui/ui_trim.h"
 #include "ui/ui_mic.h"
+#include "modes/host_link.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "ui/ui_components.h"
@@ -1686,6 +1687,8 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     (void)velocity;
     (void)user_data;
 
+    if (host_link_swallow_key(note, on)) return;
+
     /* Factory diagnostics owns every key while its page is open (no sound,
      * no mode actions — the keys are simply part of the self-test). */
     if (diag_mode_is_active()) {
@@ -1999,6 +2002,15 @@ static void btn_gpio_poll(void) {
     bool aux1    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX1)   == 0);
     bool aux2    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX2)   == 0);
     bool aux3    = (gpio_get_level((gpio_num_t)PIN_BTN_AUX3)   == 0);
+
+    /* During a card sync a button only cancels it. */
+    if (host_link_swallow(fn || aux1 || aux2 || aux3)) {
+        s_btn_fn_pressed     = false;
+        s_btn_aux1_pressed   = false;
+        s_btn_aux2_pressed   = false;
+        s_btn_aux3_pressed   = false;
+        return;
+    }
 
     /* Factory diagnostics: buttons feed the self-test (and its exit
      * gesture) instead of the mode actions below. */
@@ -2695,6 +2707,13 @@ static void synth_octave_poll_task(void *pvParameters)
         diag_tick();
         fw_page_tick();
         midi_in_poll();          /* notes and controls from a MIDI host */
+
+        /* The editor is writing the card: no mode may load or play from
+         * it, and the discs do nothing.  Keys cancel. */
+        if (host_link_poll()) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
 
         /* ── Deferred sequencer UI refresh (avoids LVGL calls from RX task) ── */
         sequencer_process_deferred();
