@@ -109,7 +109,7 @@ static const char *TAG = "TURNTABLE";
 #define TT_FAST_VEL_TAU_S        0.004f /* B's rate is already filtered       */
 
 /* ── State ─────────────────────────────────────── */
-static sd_file_info_t s_files[SD_RESP_QUEUE_MAX];
+static sd_file_info_t *s_files;  /* SD_RESP_QUEUE_MAX entries, PSRAM */
 static uint8_t s_file_count;
 static bool s_list_ready;
 static uint8_t s_cursor;
@@ -527,6 +527,7 @@ static void browser_load_and_play(void)
 /* ── Mode lifecycle ────────────────────────────── */
 void dj_mode_enter(void)
 {
+    if (!s_files) s_files = sound_comm_sd_alloc_list();
     /* Coming back to a deck that kept playing in the background: keep its
      * file and transport, and re-attach the platter below instead of
      * reloading from scratch. */
