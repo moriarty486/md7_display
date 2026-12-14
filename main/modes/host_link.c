@@ -66,7 +66,9 @@ static void cancel(void)
     ESP_LOGI(TAG, "sync cancelled by a key");
     const uint8_t state = MD7_SYNC_CANCELLED;
     sound_comm_send(CMD_HOST_SYNC, &state, 1);
-    atomic_store(&s_reload, true);
+    /* No reload yet: Board C ends the session, re-reads load_info.json and
+     * then sends MD7_SYNC_ENDED, which reloads. Reloading here as well ran
+     * it twice, the first time before Board C was ready. */
 }
 
 bool host_link_swallow(bool any_pressed)
