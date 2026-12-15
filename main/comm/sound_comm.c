@@ -20,10 +20,12 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
+#include <stdlib.h>
 
 static const char *TAG = "SOUND_COMM";
 
@@ -1355,12 +1357,54 @@ esp_err_t sound_comm_pitch_bend(uint16_t value)
  *  SD Card File Operations
  * ═══════════════════════════════════════════════ */
 
-/* ── SD response ring buffer ─────────────────── */
-#define SD_RESP_QUEUE_MAX  48
-static sd_file_info_t s_sd_resp_entries[SD_RESP_QUEUE_MAX];
-static int            s_sd_resp_count       = 0;
-static uint8_t        s_sd_resp_total       = 0;  /* expected total from header */
-static bool           s_sd_resp_header_rcvd = false;
+/* ── SD listing state ────────────────────────── */
+/* Board C sends a folder in pages of MD7_SD_LIST_PAGE entries.  The pages
+ * collect here (in PSRAM, as a full list is ~30 KB) until the whole folder,
+ * or SD_RESP_QUEUE_MAX entries of it, has arrived. */
+static sd_file_info_t *s_sd_resp_entries    = NULL;
+static int            s_sd_resp_count       = 0;     /* entries collected */
+static int            s_sd_resp_total       = 0;     /* entries in the folder */
+static bool           s_sd_resp_header_rcvd = false; /* current page's header */
+static int            s_sd_page_count       = 0;     /* entries in this page */
+static int            s_sd_page_rcvd        = 0;     /* of them, arrived */
+static int            s_sd_list_start       = 0;     /* this page's first entry */
+static char           s_sd_list_path[91]    = {0};
+
+sd_file_info_t *sound_comm_sd_alloc_list(void)
+{
+    sd_file_info_t *list = heap_caps_calloc(SD_RESP_QUEUE_MAX, sizeof(*list),
+                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!list) list = calloc(SD_RESP_QUEUE_MAX, sizeof(*list));
+    if (!list) ESP_LOGE(TAG, "SD list: out of memory");
+    return list;
+}
+
+static void sd_list_reset(void)
+{
+    s_sd_resp_count       = 0;
+    s_sd_resp_total       = 0;
+    s_sd_resp_header_rcvd = false;
+    s_sd_page_count       = 0;
+    s_sd_page_rcvd        = 0;
+    s_sd_list_start       = 0;
+}
+
+/* Payload: [path_len(1)][path(N)][start(2, LE)]; path_len 0 = card root.
+ * Older Board C firmware ignores the start and sends its first page. */
+static esp_err_t sd_list_send_page(int start)
+{
+    uint8_t data[1 + sizeof(s_sd_list_path) + 2];
+    uint8_t pl = (uint8_t)strlen(s_sd_list_path);
+    data[0] = pl;
+    memcpy(&data[1], s_sd_list_path, pl);
+    data[1 + pl] = (uint8_t)(start & 0xFF);
+    data[2 + pl] = (uint8_t)(start >> 8);
+    s_sd_list_start       = start;
+    s_sd_resp_header_rcvd = false;
+    s_sd_page_count       = 0;
+    s_sd_page_rcvd        = 0;
+    return sound_comm_send_frame(CMD_SD_LIST, data, (uint8_t)(pl + 3));
+}
 
 static uint8_t        s_sd_loaded_bank      = 0xFF;
 static char           s_sd_loaded_name[SD_FILENAME_MAX] = {0};
@@ -1377,9 +1421,7 @@ static bool           s_sd_preset_pending = false;
 
 void sound_comm_sd_discard_responses(void)
 {
-    s_sd_resp_count = 0;
-    s_sd_resp_total = 0;
-    s_sd_resp_header_rcvd = false;
+    sd_list_reset();
     s_sd_loaded_bank = 0xFF;
     s_sd_loaded_name[0] = '\0';
     s_sd_loaded_ok = false;
@@ -1438,20 +1480,14 @@ bool sound_comm_get_fw_version(uint8_t out[3])
 esp_err_t sound_comm_sd_request_list(const char *path)
 {
     ESP_LOGI(TAG, "SD_LIST request -> Board C (/%s)", path ? path : "");
-    s_sd_resp_count       = 0;
-    s_sd_resp_total       = 0;
-    s_sd_resp_header_rcvd = false;
-    /* Payload: [path_len(1)][path(N)]; empty path = card root. */
-    uint8_t data[96];
-    uint8_t pl = 0;
-    if (path && path[0]) {
-        pl = (uint8_t)strlen(path);
-        if (pl > 90) pl = 90;
-        data[0] = pl;
-        memcpy(&data[1], path, pl);
-    }
-    return sound_comm_send_frame(CMD_SD_LIST, pl ? data : NULL,
-                                 pl ? (uint8_t)(pl + 1) : 0);
+    sd_list_reset();
+    if (!s_sd_resp_entries) s_sd_resp_entries = sound_comm_sd_alloc_list();
+    if (!s_sd_resp_entries) return ESP_ERR_NO_MEM;
+    size_t pl = (path && path[0]) ? strlen(path) : 0;
+    if (pl > sizeof(s_sd_list_path) - 1) pl = sizeof(s_sd_list_path) - 1;
+    memcpy(s_sd_list_path, path ? path : "", pl);
+    s_sd_list_path[pl] = '\0';
+    return sd_list_send_page(0);
 }
 
 esp_err_t sound_comm_sd_load(uint8_t bank, const char *filename, uint8_t preset_idx)
@@ -1838,14 +1874,21 @@ void sound_comm_on_sd_response(uint8_t cmd, const uint8_t *data, uint8_t len)
      * data[0] = CMD byte.  Payload starts at data[1]. */
     if (cmd == CMD_SD_LIST_RESP) {
         if (!s_sd_resp_header_rcvd && len >= 2) {
-            /* First response: header — data[1] = total count */
-            s_sd_resp_total = data[1];
+            /* A page's header: data[1] = entries in this page, data[2..3] =
+             * entries in the whole folder (LE).  Older Board C firmware
+             * sends only the first byte and a single page. */
+            s_sd_page_count = data[1];
+            s_sd_page_rcvd  = 0;
+            s_sd_resp_total = (len >= 4)
+                ? (int)(data[2] | (data[3] << 8))
+                : s_sd_resp_count + s_sd_page_count;
             s_sd_resp_header_rcvd = true;
-            s_sd_resp_count = 0;
-            ESP_LOGD(TAG, "SD_LIST header: %d files expected", s_sd_resp_total);
+            ESP_LOGD(TAG, "SD_LIST page from %d: %d of %d entries",
+                     s_sd_list_start, s_sd_page_count, s_sd_resp_total);
         } else if (s_sd_resp_header_rcvd && len >= 3) {
             /* Entry frame: data[1]=flags, data[2]=name_len, data[3..]=name */
-            if (s_sd_resp_count < SD_RESP_QUEUE_MAX) {
+            s_sd_page_rcvd++;
+            if (s_sd_resp_entries && s_sd_resp_count < SD_RESP_QUEUE_MAX) {
                 sd_file_info_t *e = &s_sd_resp_entries[s_sd_resp_count];
                 e->flags    = data[1];
                 e->name_len = data[2];
@@ -1932,18 +1975,26 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
 {
     bool had_data = false;
 
-    /* Copy file listing entries to caller — only when ALL entries
-     * have arrived (total count matches).  Otherwise wait. */
-    if (entries && out_count && s_sd_resp_header_rcvd
-        && s_sd_resp_count >= s_sd_resp_total) {
+    /* Copy file listing entries to caller — only once every page has
+     * arrived.  When a page completes and the folder has more, ask for the
+     * next page from here, not the UART RX handler. */
+    bool page_done = s_sd_resp_header_rcvd && s_sd_page_rcvd >= s_sd_page_count;
+    if (entries && out_count && page_done && s_sd_page_count > 0
+        && s_sd_resp_count < s_sd_resp_total
+        && s_sd_resp_count < SD_RESP_QUEUE_MAX) {
+        sd_list_send_page(s_sd_list_start + s_sd_page_count);
+        *out_count = 0;
+    } else if (entries && out_count && page_done && s_sd_resp_entries) {
         int n = (s_sd_resp_count < max_entries) ? s_sd_resp_count : max_entries;
         memcpy(entries, s_sd_resp_entries, (size_t)n * sizeof(sd_file_info_t));
         *out_count = n;
         had_data = true;
+        if (s_sd_resp_total > SD_RESP_QUEUE_MAX) {
+            ESP_LOGW(TAG, "SD list: showing %d of %d entries",
+                     SD_RESP_QUEUE_MAX, s_sd_resp_total);
+        }
         /* Reset for next request */
-        s_sd_resp_header_rcvd = false;
-        s_sd_resp_count = 0;
-        s_sd_resp_total = 0;
+        sd_list_reset();
     } else if (out_count) {
         *out_count = 0;
     }

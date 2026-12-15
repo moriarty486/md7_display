@@ -241,8 +241,10 @@ extern bool s_hp_plugged;
 /** Filename buffer: up to 120 bytes plus NUL, within the 128-byte UART payload. */
 #define SD_FILENAME_MAX  121
 
-/** Maximum queued SD response entries */
-#define SD_RESP_QUEUE_MAX  48
+/** Most entries of one folder listing Board A keeps.  Board C sends a folder
+ *  in pages (MD7_SD_LIST_PAGE), and Board A collects them up to this many;
+ *  255 keeps the modes' uint8_t counters valid. */
+#define SD_RESP_QUEUE_MAX  255
 
 /** A single SD file entry */
 typedef struct {
@@ -260,6 +262,10 @@ typedef struct {
  * @return ESP_OK if the request was sent
  */
 esp_err_t sound_comm_sd_request_list(const char *path);
+
+/** A zeroed list of SD_RESP_QUEUE_MAX entries, in PSRAM when there is some.
+ *  NULL if memory is exhausted.  Never freed: each mode keeps one. */
+sd_file_info_t *sound_comm_sd_alloc_list(void);
 
 /** Drop incomplete or pending SD responses before a mode takes queue ownership. */
 void sound_comm_sd_discard_responses(void);

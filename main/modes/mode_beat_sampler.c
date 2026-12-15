@@ -56,7 +56,7 @@ static int8_t   s_sampler_octave = 0;
 
 /* ── SD file picker state (opened from the FX loader) ── */
 static bool           s_file_explorer_active = false;   /* picker page shown */
-static sd_file_info_t s_file_entries[SD_RESP_QUEUE_MAX];
+static sd_file_info_t *s_file_entries;  /* SD_RESP_QUEUE_MAX entries, PSRAM */
 static int            s_file_count  = 0;                /* dirs + WAVs found  */
 static int            s_file_cursor = 0;
 static uint8_t        s_browser_slot = 0;               /* slot it loads into */
@@ -1124,6 +1124,7 @@ static void bs_browser_load_selected(void)
 
 void beat_sampler_mode_enter(void)
 {
+    if (!s_file_entries) s_file_entries = sound_comm_sd_alloc_list();
     sound_comm_sd_discard_responses();
     piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
     sound_comm_send(CMD_ALL_NOTES_OFF, NULL, 0);
