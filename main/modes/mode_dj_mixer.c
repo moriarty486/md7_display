@@ -370,6 +370,13 @@ static void reload_loaded(void)
     s_ui_dirty = true;
 }
 
+void dj_mode_card_changed(void)
+{
+    if (!s_active) return;            /* mode entry starts afresh */
+    reload_loaded();
+    s_autoplay = false;
+}
+
 static void load_selected(bool autoplay)
 {
     if (s_file_count == 0) {

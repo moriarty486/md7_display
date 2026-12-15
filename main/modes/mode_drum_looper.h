@@ -134,6 +134,9 @@ void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
 /** Board B says the M0 grip started/ended: pause/resume the loop. */
 void looper_on_m0_hold(bool held);
 
+/** The card changed: forget the loaded sample banks. */
+void looper_card_changed(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -163,6 +163,9 @@ void seq_debug_set_key(uint8_t key_idx);
  *  reached from the console otherwise. */
 void seq_debug_open_popup(uint8_t which);
 
+/** The card changed: forget the loaded sample banks. */
+void seq_card_changed(void);
+
 #ifdef __cplusplus
 }
 #endif

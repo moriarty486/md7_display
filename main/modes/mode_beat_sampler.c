@@ -1380,6 +1380,21 @@ void beat_sampler_slot_sync_poll(void)
     }
 }
 
+void beat_sampler_card_changed(void)
+{
+    bs_banks_reset();
+    bs_resend_assignments();
+    /* SD state may have changed (card swap, sync) — re-sync both */
+    s_names_synced = false;
+    s_kit_received = false;
+    s_sl_retries = 0;
+    s_sl_retry_us = esp_timer_get_time() + 2500000;
+    sound_comm_slot_list_req();
+    sound_comm_kit_get();
+    s_slot_info_valid = false;
+    s_info_req_slot = 0xFFFF;
+}
+
 void beat_sampler_poll(void)
 {
     /* ── Board C (re)boot detection: banks are gone, sampler mode off ──
@@ -1389,18 +1404,8 @@ void beat_sampler_poll(void)
     bool c_alive = sound_comm_is_alive() || sound_comm_waveform_busy();
     if (c_alive && !s_c_last_alive) {
         ESP_LOGW(TAG, "Board C (re)booted — re-sending sampler state");
-        bs_banks_reset();
         sound_comm_set_sampler_mode(true, 0xFF, false);
-        bs_resend_assignments();
-        /* SD state may have changed (card swap etc.) — re-sync both */
-        s_names_synced = false;
-        s_kit_received = false;
-        s_sl_retries = 0;
-        s_sl_retry_us = esp_timer_get_time() + 2500000;
-        sound_comm_slot_list_req();
-        sound_comm_kit_get();
-        s_slot_info_valid = false;
-        s_info_req_slot = 0xFFFF;
+        beat_sampler_card_changed();
     }
     s_c_last_alive = c_alive;
 

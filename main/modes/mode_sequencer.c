@@ -2216,6 +2216,13 @@ static void slot_banks_forget(void)
     }
 }
 
+void seq_card_changed(void)
+{
+    slot_banks_forget();              /* bank_poll re-loads */
+    s_bank_load_pending = false;
+    seq_page_request_refresh();
+}
+
 void seq_mode_enter(void)
 {
     storage_alloc();

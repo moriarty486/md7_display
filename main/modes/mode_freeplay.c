@@ -1844,6 +1844,15 @@ void freeplay_set_patch(uint16_t fx_id)
     fp_patch_labels();
 }
 
+void freeplay_card_changed(void)
+{
+    /* The slot's RAM patch came from the old file: arm it again. */
+    s_us_bank_valid = false;
+    s_us_bank_slot  = 0xFFFF;
+    s_us_phase = 0;
+    if (s_user_slot != 0xFFFF) freeplay_set_patch(s_user_slot);
+}
+
 /* Poll the patch-arm ack for the pending user slot.  Runs from
  * freeplay_update in normal operation, and from the SFX browser poll
  * while browsing — freeplay_update is suspended then, but a live
