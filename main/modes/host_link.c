@@ -16,6 +16,7 @@
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
 #include "md7_protocol.h"
+#include "modes/host_params.h"
 #include "modes/host_req.h"
 #include "modes/mode_beat_sampler.h"
 #include "modes/mode_dj_mixer.h"
@@ -36,9 +37,16 @@ void host_link_request(const uint8_t *data, size_t n)
     static const uint8_t version[3] = {
         FW_VERSION_MAJOR, FW_VERSION_MINOR, FW_VERSION_PATCH
     };
-    uint8_t out[HOST_RSP_MAX];
-    size_t len = host_req_handle(data, n, version, out);
-    if (len) sound_comm_send(CMD_HOST_RSP, out, len);
+    /* HELLO is Board C asking; it has no state to wait for. */
+    uint8_t out[8];
+    size_t len = host_req_hello(data, n, version, out);
+    if (!len) {
+        host_params_push(data, n);
+        return;
+    }
+    uint8_t caps[5];
+    sound_comm_send(CMD_HOST_RSP, caps, host_req_caps(out[0], caps));
+    sound_comm_send(CMD_HOST_RSP, out, len);
 }
 
 void host_link_notice(uint8_t cmd, const uint8_t *payload, size_t n)
@@ -58,6 +66,11 @@ void host_link_sync_rx(uint8_t state)
         atomic_store(&s_syncing, false);
         atomic_store(&s_reload, true);
     }
+}
+
+bool host_link_syncing(void)
+{
+    return atomic_load(&s_syncing);
 }
 
 static void cancel(void)

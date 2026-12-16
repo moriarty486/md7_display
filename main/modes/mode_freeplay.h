@@ -105,6 +105,14 @@ void freeplay_midi_flush(void);
 /** MIDI: the patch and sound parameters as they are now. */
 void freeplay_midi_snapshot(midi_state_t *out);
 
+/** SysEx editor: a Free Play sound parameter (MD7_SOUND_*, apart from the
+ *  octave) in the protocol's units. */
+int16_t freeplay_host_get(uint8_t id);
+
+/** SysEx editor: set one, already in range, as its knob would.  Outside Free
+ *  Play it is kept and sent on the way back in. */
+void freeplay_host_set(uint8_t id, int16_t value);
+
 /* ── UI lifecycle (vibrant Free Play decoration) ── */
 
 /** Create Free Play UI objects under the page (called with LVGL lock held). */

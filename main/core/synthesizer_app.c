@@ -44,6 +44,7 @@
 #include "ui/ui_trim.h"
 #include "ui/ui_mic.h"
 #include "modes/host_link.h"
+#include "modes/host_params.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "ui/ui_components.h"
@@ -2707,6 +2708,7 @@ static void synth_octave_poll_task(void *pvParameters)
         diag_tick();
         fw_page_tick();
         midi_in_poll();          /* notes and controls from a MIDI host */
+        host_params_poll();      /* and values the SysEx editor asks about */
 
         /* The editor is writing the card: no mode may load or play from
          * it, and the discs do nothing.  Keys cancel. */

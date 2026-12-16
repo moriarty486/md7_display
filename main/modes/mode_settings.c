@@ -343,6 +343,15 @@ void settings_refresh_ui(void)
     lvgl_port_unlock();
 }
 
+void settings_value_changed(bool led)
+{
+    settings_refresh_ui();
+    if (led && synthesizer_app_get_mode() == SYNTH_MODE_SETTINGS &&
+        !s_calibration_active && !diag_mode_is_active()) {
+        settings_snap_m1();
+    }
+}
+
 void settings_update_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
     /* The factory diagnostics overlay owns both motors while it is open. */

@@ -35,6 +35,10 @@ void settings_mode_enter(void);
 /** Refresh the settings UI display. */
 void settings_refresh_ui(void);
 
+/** A setting was changed from outside this page: repaint it, and move M1
+ *  onto the new LED brightness if that row is selected. */
+void settings_value_changed(bool led);
+
 /** Motor notch handler (M0=select item, M1=change value). */
 void settings_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 

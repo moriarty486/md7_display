@@ -17,6 +17,7 @@
 #include "modes/mode_dj_mixer.h"
 #include "modes/midi_in.h"
 #include "modes/host_link.h"
+#include "modes/host_params.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -819,6 +820,7 @@ esp_err_t sound_comm_init(void)
     gpio_set_pull_mode(PIN_UART_C_RX, GPIO_PULLUP_ONLY);
 
     midi_in_init();
+    host_params_init();
 
     /* Launch UART receive task — HIGH priority to avoid UART FIFO overflow
      * when LVGL/looper UI refresh hogs the CPU */
