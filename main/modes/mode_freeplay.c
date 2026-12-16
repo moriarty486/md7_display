@@ -2019,6 +2019,58 @@ void freeplay_midi_flush(void)
     s_midi_dirty = 0;
 }
 
+/* ── SysEx editor ─────────────────────────────────
+ * Ids MD7_SOUND_BEND..RELEASE are the AUX3 roles, in the same order. */
+_Static_assert((int)MD7_SOUND_RELEASE == (int)M1_REL &&
+               (int)MD7_SOUND_FILTER_TYPE == (int)M1_FTYPE,
+               "md7_sound_param_t follows m1_role_t");
+
+int16_t freeplay_host_get(uint8_t id)
+{
+    if (id == MD7_SOUND_FILTER_TYPE) return (int16_t)fp_ftype_zone(s_pval[M1_FTYPE]);
+    if (id < M1_ROLE_COUNT) return s_pval[id];
+    if (id == MD7_SOUND_PATCH) {
+        return (int16_t)(s_user_slot != 0xFFFF ? s_user_slot : s_current_patch);
+    }
+    if (id == MD7_SOUND_ARP_BPM) return (int16_t)lroundf(s_arp_bpm);
+    return 0;
+}
+
+void freeplay_host_set(uint8_t id, int16_t value)
+{
+    bool free_play = synthesizer_app_get_mode() == SYNTH_MODE_FREE_PLAY;
+    if (id == MD7_SOUND_BEND) {
+        int32_t raw = 8192 + (value >= 0 ? (int32_t)value * 8191 / 127
+                                         : (int32_t)value * 8192 / 127);
+        s_midi_bend_raw = (uint16_t)raw;
+        fp_midi_set(M1_BEND, value);
+    } else if (id == MD7_SOUND_FILTER_TYPE) {
+        fp_midi_set(M1_FTYPE, (int16_t)(value * 32 + 16));
+    } else if (id < M1_ROLE_COUNT) {
+        fp_midi_set((m1_role_t)id, value);
+    } else if (id == MD7_SOUND_PATCH) {
+        if (free_play) {
+            freeplay_set_patch((uint16_t)value);
+            return;
+        }
+        /* Another mode owns the sound: entering Free Play sends this. */
+        s_user_slot = value >= NUM_PATCHES ? (uint16_t)value : 0xFFFF;
+        s_us_phase = 0;
+        s_us_bank_valid = false;
+        s_us_bank_slot  = 0xFFFF;
+        if (value < NUM_PATCHES) s_current_patch = (uint16_t)value;
+        s_last_sound_fx = -1;
+        if (value < NUM_PATCHES) fp_patch_labels();
+        else fp_sample_labels();
+    } else if (id == MD7_SOUND_ARP_BPM) {
+        s_arp_bpm = value;
+        if (free_play && s_disc_mode == FP_DISC_ARP) {
+            s_arp_ui_bpm = value;
+            fp_mode_chip_update();
+        }
+    }
+}
+
 void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
 {
     /* ── Disc modes: STRUM roll queue + ARP tempo/step engine ── */

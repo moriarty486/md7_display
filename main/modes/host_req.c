@@ -1,37 +1,226 @@
 /*
- * host_req.c — see host_req.h.  Only HELLO so far (Board A's version, which
- * Board C puts in its own HELLO reply); parameters and the screen come later.
+ * host_req.c — see host_req.h.
  */
 #include "modes/host_req.h"
+
+#include <string.h>
 
 #define CMD_HELLO        0x01
 #define REPLY            0x40
 #define STATUS_OK        0x00
 #define ERR_UNKNOWN_CMD  0x01
 #define ERR_BAD_FORMAT   0x02
+#define ERR_BUSY         0x04
+#define ERR_NOT_FOUND    0x07
+#define SRC_USB          MIDI_IN_SRC_USB
 
-size_t host_req_handle(const uint8_t *data, size_t n, const uint8_t version[3],
-                       uint8_t *out)
+/* Entries one PARAM_DUMP reply holds: the body is seq, cmd, status, page,
+ * count, count × (id, s14), next. */
+#define DUMP_MAX         ((MD7_HOST_BODY_MAX - 6) / 3)
+
+typedef struct { int16_t min, max; } range_t;
+
+static const range_t SOUND[MD7_SOUND_COUNT] = {
+    [MD7_SOUND_BEND]        = { -127, 127 },
+    [MD7_SOUND_MOD]         = { 0, 127 },
+    [MD7_SOUND_CUTOFF]      = { 0, 127 },
+    [MD7_SOUND_RESONANCE]   = { 0, 127 },
+    [MD7_SOUND_FILTER_ENV]  = { 0, 127 },
+    [MD7_SOUND_KEY_TRACK]   = { 0, 127 },
+    [MD7_SOUND_FILTER_TYPE] = { 0, 3 },
+    [MD7_SOUND_VIBRATO]     = { 0, 127 },
+    [MD7_SOUND_ATTACK]      = { 0, 127 },
+    [MD7_SOUND_DECAY]       = { 0, 127 },
+    [MD7_SOUND_SUSTAIN]     = { 0, 127 },
+    [MD7_SOUND_RELEASE]     = { 0, 127 },
+    [MD7_SOUND_PATCH]       = { 0, 359 },
+    [MD7_SOUND_OCTAVE]      = { -2, 2 },
+    [MD7_SOUND_ARP_BPM]     = { 40, 240 },
+};
+
+static const range_t SETTINGS[MD7_SETTING_COUNT] = {
+    [MD7_SETTING_USB_AUDIO]      = { 0, 1 },
+    [MD7_SETTING_DUAL_OUT]       = { 0, 1 },
+    [MD7_SETTING_LED_BRIGHTNESS] = { 0, 100 },
+    [MD7_SETTING_MIC_GAIN]       = { 0, 100 },
+};
+
+static const struct { const range_t *params; uint8_t count; } PAGES[] = {
+    [MD7_PAGE_SOUND]    = { SOUND, MD7_SOUND_COUNT },
+    [MD7_PAGE_SETTINGS] = { SETTINGS, MD7_SETTING_COUNT },
+};
+#define PAGE_COUNT (sizeof(PAGES) / sizeof(PAGES[0]))
+
+static void put_s14(uint8_t *out, int16_t v)
 {
-    if (!data || n < 3) return 0;               /* source, seq, cmd */
-    for (size_t i = 0; i < n; i++) {
-        if (data[i] & 0x80) return 0;           /* Board C never sends this */
-    }
-    uint8_t source = data[0], seq = data[1], cmd = data[2];
-    if (seq == 0 || cmd >= REPLY) return 0;     /* not a request */
+    uint16_t u = (uint16_t)(v + 8192);
+    out[0] = u & 0x7F;
+    out[1] = (u >> 7) & 0x7F;
+}
 
-    out[0] = source;
-    out[1] = seq;
-    out[2] = (uint8_t)(cmd + REPLY);
-    if (cmd != CMD_HELLO) {
-        out[3] = ERR_UNKNOWN_CMD;
-        return 4;
+/* The page and id of a flat index into `heard`. */
+static void address(uint8_t i, uint8_t *page, uint8_t *id)
+{
+    *page = i < MD7_SOUND_COUNT ? MD7_PAGE_SOUND : MD7_PAGE_SETTINGS;
+    *id = i < MD7_SOUND_COUNT ? i : (uint8_t)(i - MD7_SOUND_COUNT);
+}
+
+static void listen(host_req_t *h, const host_params_io_t *io)
+{
+    if (h->listening) return;
+    h->listening = true;
+    for (uint8_t i = 0; i < HOST_PARAM_COUNT; i++) {
+        uint8_t page, id;
+        address(i, &page, &id);
+        h->heard[i] = io->get(io->ctx, page, id);
     }
+}
+
+size_t host_req_hello(const uint8_t *data, size_t n, const uint8_t version[3],
+                      uint8_t *out)
+{
+    if (!data || n < 3 || data[2] != CMD_HELLO || data[1] == 0) return 0;
+    out[0] = data[0];
+    out[1] = data[1];
+    out[2] = CMD_HELLO + REPLY;
     if (n != 3) {
         out[3] = ERR_BAD_FORMAT;
         return 4;
     }
     out[3] = STATUS_OK;
     for (int i = 0; i < 3; i++) out[4 + i] = version[i] & 0x7F;
-    return HOST_RSP_MAX;
+    return 7;
+}
+
+size_t host_req_caps(uint8_t source, uint8_t *out)
+{
+    out[0] = source;
+    out[1] = 0;                       /* not a reply */
+    out[2] = MD7_HOST_CAPS;
+    out[3] = MD7_HOST_CAP_PARAMS;
+    out[4] = 0;
+    return 5;
+}
+
+/* Writes the reply after source, seq and cmd; returns its whole length. */
+static size_t answer(host_req_t *h, const host_params_io_t *io,
+                     const uint8_t *data, size_t n, uint8_t *out)
+{
+    uint8_t source = data[0], cmd = data[2];
+    const uint8_t *p = data + 3;
+    size_t len = n - 3;
+    size_t want = cmd == MD7_HOST_PARAM_SET ? 4 : 2;
+
+    if (cmd != MD7_HOST_PARAM_GET && cmd != MD7_HOST_PARAM_SET &&
+        cmd != MD7_HOST_PARAM_DUMP) {
+        out[3] = ERR_UNKNOWN_CMD;
+        return 4;
+    }
+    if (len != want) {
+        out[3] = ERR_BAD_FORMAT;
+        return 4;
+    }
+    uint8_t page = p[0], id = p[1];
+    if (page >= PAGE_COUNT || id >= PAGES[page].count) {
+        out[3] = ERR_NOT_FOUND;
+        return 4;
+    }
+    if (source == SRC_USB) listen(h, io);
+    out[3] = STATUS_OK;
+    out[4] = page;
+
+    if (cmd == MD7_HOST_PARAM_DUMP) {
+        uint8_t count = 0;
+        size_t at = 6;
+        while (id < PAGES[page].count && count < DUMP_MAX) {
+            out[at] = id;
+            put_s14(out + at + 1, io->get(io->ctx, page, id));
+            at += 3;
+            count++;
+            id++;
+        }
+        out[5] = count;
+        out[at++] = id < PAGES[page].count ? id : MD7_HOST_DUMP_DONE;
+        return at;
+    }
+
+    int16_t value;
+    if (cmd == MD7_HOST_PARAM_SET) {
+        int32_t v = (int32_t)(p[2] | (p[3] << 7)) - 8192;
+        range_t r = PAGES[page].params[id];
+        if (v < r.min) v = r.min;
+        if (v > r.max) v = r.max;
+        if (!io->set(io->ctx, page, id, (int16_t)v)) {
+            out[3] = ERR_BUSY;
+            return 4;
+        }
+        value = io->get(io->ctx, page, id);
+        if (source == SRC_USB) {      /* not echoed to the host that set it */
+            h->heard[page == MD7_PAGE_SOUND ? id : MD7_SOUND_COUNT + id] = value;
+        }
+    } else {
+        value = io->get(io->ctx, page, id);
+    }
+    out[5] = id;
+    put_s14(out + 6, value);
+    return 8;
+}
+
+size_t host_req_handle(host_req_t *h, const host_params_io_t *io,
+                       const uint8_t *data, size_t n, uint32_t now_ms,
+                       uint8_t *out)
+{
+    if (!data || n < 3 || n > HOST_RSP_MAX) return 0;   /* source, seq, cmd */
+    for (size_t i = 0; i < n; i++) {
+        if (data[i] & 0x80) return 0;           /* Board C never sends this */
+    }
+    uint8_t source = data[0], seq = data[1], cmd = data[2];
+    if (source > MIDI_IN_SRC_BLE || seq == 0 || cmd >= REPLY) return 0;
+
+    /* The repeat rule (spec §2).  Only PARAM_SET acts, so only it is
+     * remembered; anything else from this host ends the chance of a resend. */
+    if (n == HOST_REQ_SET_LEN && h->last[source].rsp_len &&
+        memcmp(h->last[source].req, data, n) == 0 &&
+        now_ms - h->last[source].at_ms < HOST_REPEAT_MS) {
+        memcpy(out, h->last[source].rsp, h->last[source].rsp_len);
+        return h->last[source].rsp_len;
+    }
+    h->last[source].rsp_len = 0;
+
+    out[0] = source;
+    out[1] = seq;
+    out[2] = (uint8_t)(cmd + REPLY);
+    size_t len = answer(h, io, data, n, out);
+
+    /* NAK busy is not remembered: a resend is handled afresh. */
+    if (cmd == MD7_HOST_PARAM_SET && n == HOST_REQ_SET_LEN &&
+        out[3] == STATUS_OK) {
+        memcpy(h->last[source].req, data, n);
+        memcpy(h->last[source].rsp, out, len);
+        h->last[source].rsp_len = (uint8_t)len;
+        h->last[source].at_ms = now_ms;
+    }
+    return len;
+}
+
+size_t host_req_notice(host_req_t *h, const host_params_io_t *io, uint8_t *out)
+{
+    if (!h->listening) return 0;
+    for (uint8_t k = 0; k < HOST_PARAM_COUNT; k++) {
+        uint8_t i = (uint8_t)((h->next + k) % HOST_PARAM_COUNT);
+        uint8_t page, id;
+        address(i, &page, &id);
+        int16_t v = io->get(io->ctx, page, id);
+        if (v == h->heard[i]) continue;
+        h->heard[i] = v;
+        h->next = (uint8_t)((i + 1) % HOST_PARAM_COUNT);  /* take turns */
+        out[0] = SRC_USB;
+        out[1] = 0;
+        out[2] = MD7_HOST_PARAM_CHANGED;
+        out[3] = page;
+        out[4] = id;
+        put_s14(out + 5, v);
+        return 7;
+    }
+    return 0;
 }
