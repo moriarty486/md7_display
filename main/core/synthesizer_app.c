@@ -890,6 +890,9 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned)mon.used_pct, (unsigned)mon.free_size,
                          (unsigned)mon.free_biggest_size, (unsigned)mon.frag_pct);
                 ESP_LOGI(TAG, "reset reason: %d", (int)esp_reset_reason());
+                ESP_LOGI(TAG, "heap: internal %u B free (largest %u)",
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
                 ESP_LOGI(TAG, "PSRAM: %u KB free of %u KB",
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));

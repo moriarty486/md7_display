@@ -26,6 +26,12 @@ static lv_obj_t *s_title   = NULL;   /* "LOAD → #260"                */
 static lv_obj_t *s_action1 = NULL;   /* "AUX1 = ASSIGN → #260"       */
 static lv_obj_t *s_count   = NULL;   /* right-column status line     */
 
+/* Montserrat with the Noto CJK fallback: SD names can hold accented Latin
+ * and Chinese characters Montserrat has no glyphs for. */
+LV_FONT_DECLARE(font_noto_cjk_14);
+static lv_font_t s_row_font;
+static lv_font_t s_path_font;
+
 static lv_obj_t *sb_label(lv_obj_t *parent, const char *txt, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -37,6 +43,11 @@ static lv_obj_t *sb_label(lv_obj_t *parent, const char *txt, uint32_t color)
 
 void sd_browser_page_create(lv_obj_t *parent)
 {
+    s_row_font = lv_font_montserrat_16;
+    s_row_font.fallback = &font_noto_cjk_14;
+    s_path_font = lv_font_montserrat_12;
+    s_path_font.fallback = &font_noto_cjk_14;
+
     s_title = sb_label(parent, "LOAD -> -", C_ACCENT);
     lv_obj_set_pos(s_title, 1, -3);
 
@@ -50,7 +61,7 @@ void sd_browser_page_create(lv_obj_t *parent)
     lv_obj_set_pos(ftype, 310, 14);
 
     s_count = sb_label(parent, "0 FILES  FROM SD", C_TEXT_IDLE);
-    lv_obj_set_style_text_font(s_count, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_count, &s_path_font, 0);
     lv_obj_set_pos(s_count, 310, 38);
     lv_obj_set_width(s_count, 116);
     lv_obj_set_height(s_count, 15);      /* single line */
@@ -83,7 +94,7 @@ void sd_browser_page_create(lv_obj_t *parent)
         lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
 
         s_name[i] = sb_label(row, "", C_TEXT_IDLE);
-        lv_obj_set_style_text_font(s_name[i], &lv_font_montserrat_16, 0);
+        lv_obj_set_style_text_font(s_name[i], &s_row_font, 0);
         lv_obj_set_width(s_name[i], 284);
         lv_obj_set_height(s_name[i], 19);      /* single line — DOT clips */
         lv_label_set_long_mode(s_name[i], LV_LABEL_LONG_DOT);
@@ -127,6 +138,9 @@ void sd_browser_page_update(const sd_browser_view_t *view)
         lv_obj_set_style_text_color(s_count, lv_color_hex(C_WARN), 0);
     } else if (view->failed) {
         lv_label_set_text(s_count, "LOAD FAILED");
+        lv_obj_set_style_text_color(s_count, lv_color_hex(C_ERROR), 0);
+    } else if (!view->card_present) {
+        lv_label_set_text(s_count, "NO SD CARD");
         lv_obj_set_style_text_color(s_count, lv_color_hex(C_ERROR), 0);
     } else if (view->path && view->path[0]) {
         /* Inside a folder — show where we are */

@@ -197,6 +197,15 @@ static volatile bool s_fw_ver_ok = false;
 /* Headphone detect — updated by CMD_HP_STATUS from Board C */
 bool s_hp_plugged = false;
 
+/* SD card socket switch — updated by CMD_SD_STATUS from Board C (IO8).
+ * The generation increments only when the state changes, so the poll task
+ * can tell a fresh insert/removal from the one-second heartbeat. */
+static volatile bool     s_sd_card_present = false;
+static volatile uint32_t s_sd_status_generation = 0;
+
+bool sound_comm_sd_card_present(void) { return s_sd_card_present; }
+uint32_t sound_comm_sd_status_generation(void) { return s_sd_status_generation; }
+
 /* ── Keypress ACK tracking (for note-on/off retransmit) ──── */
 static volatile bool    s_ack_received = false;
 static volatile uint8_t s_ack_note     = 0;
@@ -668,6 +677,15 @@ static void sound_comm_rx_task(void *pvParameters)
                 else if (cmd == CMD_HP_STATUS && data_idx >= 2) {
                     s_hp_plugged = (buf[1] != 0);
                     ESP_LOGD(TAG, "HP %s", s_hp_plugged ? "plugged" : "unplugged");
+                }
+                else if (cmd == CMD_SD_STATUS && data_idx >= 2) {
+                    bool present = (buf[1] != 0);
+                    if (present != s_sd_card_present) {
+                        s_sd_card_present = present;
+                        s_sd_status_generation++;
+                        ESP_LOGI(TAG, "SD card %s",
+                                 present ? "inserted" : "removed");
+                    }
                 }
                 else if (cmd == CMD_USB_HEADSET_REPORT && data_idx >= 4) {
                     uint8_t report_len = buf[1];
@@ -1991,6 +2009,9 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
                                   char (*out_preset_names)[21])
 {
     bool had_data = false;
+    /* -1 until a whole folder listing is in this batch; 0 is a valid
+     * answer and means the folder (or the card) is empty. */
+    if (out_count) *out_count = -1;
 
     /* Copy file listing entries to caller — only once every page has
      * arrived.  When a page completes and the folder has more, ask for the
@@ -2000,7 +2021,6 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
         && s_sd_resp_count < s_sd_resp_total
         && s_sd_resp_count < SD_RESP_QUEUE_MAX) {
         sd_list_send_page(s_sd_list_start + s_sd_page_count);
-        *out_count = 0;
     } else if (entries && out_count && page_done && s_sd_resp_entries) {
         int n = (s_sd_resp_count < max_entries) ? s_sd_resp_count : max_entries;
         memcpy(entries, s_sd_resp_entries, (size_t)n * sizeof(sd_file_info_t));
@@ -2012,8 +2032,6 @@ bool sound_comm_poll_sd_response(sd_file_info_t *entries, int max_entries,
         }
         /* Reset for next request */
         sd_list_reset();
-    } else if (out_count) {
-        *out_count = 0;
     }
 
     /* Copy load response */

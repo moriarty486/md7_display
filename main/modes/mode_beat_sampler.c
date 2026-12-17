@@ -949,6 +949,7 @@ static void bs_browser_refresh(void)
     view.failed     = s_browser_failed;
     view.slot       = (uint16_t)(SFX_NUM_FX + s_browser_slot);
     view.path       = s_browser_path;
+    view.card_present = sound_comm_sd_card_present();
     sd_browser_page_update(&view);
 }
 
@@ -1394,6 +1395,17 @@ void beat_sampler_card_changed(void)
     sound_comm_kit_get();
     s_slot_info_valid = false;
     s_info_req_slot = 0xFFFF;
+
+    /* The SD picker lists the old card (or nothing): empty it and ask for
+     * the current folder again.  The reply rebuilds the list. */
+    if (s_file_explorer_active) {
+        s_file_count = 0;
+        s_file_cursor = 0;
+        s_browser_failed = false;
+        s_browser_loading = false;
+        sound_comm_sd_request_list(s_browser_path);
+        bs_browser_refresh();
+    }
 }
 
 void beat_sampler_poll(void)
@@ -1700,8 +1712,10 @@ void beat_sampler_poll(void)
                                             NULL, NULL, NULL, NULL, NULL);
     if (!had) return;
 
-    /* ── File listing arrived — keep folders + WAVs, folders first ── */
-    if (count > 0) {
+    /* ── File listing arrived — keep folders + WAVs, folders first ──
+     * count == 0 is a valid answer too (empty folder, or no card in the
+     * socket) and must clear the list and redraw; -1 means none arrived. */
+    if (count >= 0) {
         int kept = 0;
         for (int i = 0; i < count && i < SD_RESP_QUEUE_MAX; i++) {
             uint8_t f = s_file_entries[i].flags;

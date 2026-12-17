@@ -7,7 +7,9 @@
  *
  *   M1      platter — playback rate follows the disc, so the groove can be
  *           dragged, held or spun backwards
- *   M0      pitch   — 101 absolute detents, centre detent = 0%
+ *   M0      pitch   — 101 absolute detents, centre detent = 0%; while the
+ *           WAV browser is open M0 is the file selector (one detent per file)
+ *           and M1 is parked
  *   AUX3    platter on / off       C key   mirrors AUX3
  *   AUX2    WAV browser            C#      deck stop (transport off)
  *   AUX1    next WAV               D / D#  next / previous WAV
@@ -52,9 +54,6 @@ static const char *TAG = "TURNTABLE";
 #define TT_PITCH_DETENTS        101
 #define TT_PITCH_CENTER_NOTCH   50
 #define TT_PITCH_RANGE          50
-#define TT_PITCH_CENTER_CDEG \
-    ((uint16_t)(((uint32_t)TT_PITCH_CENTER_NOTCH * 36000U + TT_PITCH_DETENTS / 2) \
-                / TT_PITCH_DETENTS))
 
 #define TT_START_STATUS_GRACE_US 500000
 #define TT_SCRUB_START_GRACE_US  700000
@@ -125,6 +124,7 @@ static bool s_active;
 
 static int8_t s_pitch_pct;
 static bool s_pitch_snap_pending;
+static uint16_t s_pitch_snap_cdeg;    /* detent angle the snap drives M0 to  */
 static int64_t s_pitch_snap_start_us;
 static int64_t s_pitch_snap_last_send_us;
 static bool s_pitch_center_pending;   /* centre once the nav restore ends */
@@ -200,6 +200,14 @@ static int8_t notch_to_pitch(uint8_t notch)
     if (pct < -TT_PITCH_RANGE) pct = -TT_PITCH_RANGE;
     if (pct > TT_PITCH_RANGE) pct = TT_PITCH_RANGE;
     return (int8_t)pct;
+}
+
+static uint16_t pitch_cdeg(int notch)
+{
+    if (notch < 0) notch = 0;
+    if (notch >= TT_PITCH_DETENTS) notch = TT_PITCH_DETENTS - 1;
+    return (uint16_t)(((uint32_t)notch * 36000U + TT_PITCH_DETENTS / 2) /
+                      TT_PITCH_DETENTS);
 }
 
 static void apply_platter_drive(void)
@@ -293,6 +301,7 @@ static void refresh_browser(void)
     view.loading = s_loading;
     view.loaded = s_loaded && !s_loading && s_file_count > 0 &&
                   strcmp(s_files[s_cursor].name, s_loaded_name) == 0;
+    view.card_present = sound_comm_sd_card_present();
     dj_browser_page_update(&view);
     s_ui_dirty = false;
 }
@@ -373,8 +382,25 @@ static void reload_loaded(void)
 void dj_mode_card_changed(void)
 {
     if (!s_active) return;            /* mode entry starts afresh */
-    reload_loaded();
+    /* The file list belonged to the old card: forget it and ask for the new
+     * one.  The reply rebuilds s_files and refreshes the browser. */
+    s_file_count = 0;
+    s_list_ready = false;
+    s_cursor = 0;
+    sound_comm_sd_request_list(NULL);
+
+    if (sound_comm_sd_card_present()) {
+        reload_loaded();
+    } else {
+        /* The card took the loaded file with it — nothing left to play. */
+        stop_transport();
+        s_loaded = false;
+        s_loaded_name[0] = '\0';
+        s_loading = false;
+        s_at_end = false;
+    }
     s_autoplay = false;
+    s_ui_dirty = true;
 }
 
 static void load_selected(bool autoplay)
@@ -444,16 +470,24 @@ static void step_file(int dir)
 }
 
 /* ── Pitch ─────────────────────────────────────── */
-static void begin_pitch_snap(void)
+/* Drive M0 to the detent for `notch` and ignore its notch frames until it
+ * gets there (they still describe the detent it is leaving). */
+static void begin_pitch_snap_to(int notch)
 {
     s_pitch_center_pending = false;
     s_pitch_center_at_us = 0;
-    s_pitch_pct = 0;
+    s_pitch_snap_cdeg = pitch_cdeg(notch);
     s_pitch_snap_pending = true;
     s_pitch_snap_start_us = esp_timer_get_time();
     s_pitch_snap_last_send_us = 0;
     if (s_playing) apply_platter_drive();
     s_ui_dirty = true;
+}
+
+static void begin_pitch_snap(void)
+{
+    s_pitch_pct = 0;
+    begin_pitch_snap_to(TT_PITCH_CENTER_NOTCH);
 }
 
 static void pitch_snap_poll(int64_t now_us)
@@ -477,26 +511,47 @@ static void pitch_snap_poll(int64_t now_us)
     if (s_pitch_snap_last_send_us == 0 ||
         now_us - s_pitch_snap_last_send_us >= TT_PITCH_SNAP_RESEND_US) {
         s_pitch_snap_last_send_us = now_us;
-        motor_comm_set_angle(TT_PITCH_MOTOR, TT_PITCH_CENTER_CDEG);
+        motor_comm_set_angle(TT_PITCH_MOTOR, s_pitch_snap_cdeg);
     }
 }
 
 /* ── WAV browser ───────────────────────────────── */
+/* M0 is the browser's absolute file selector: DETENT with one detent per
+ * file, while M1 (the platter) is parked. */
+static void browser_claim_m0(void)
+{
+    s_pitch_snap_pending = false;
+    s_pitch_center_pending = false;
+    s_pitch_center_at_us = 0;
+    motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(TT_PITCH_MOTOR,
+                           s_file_count > 0 ? s_file_count : 1);
+}
+
+/* Hand M0 back to the pitch knob at the pitch it had before the browser
+ * opened: the detent it is parked on now is a file index, not a pitch.  The
+ * snap drives it back and ignores the file-index notch frames on the way. */
+static void browser_release_m0(void)
+{
+    s_pitch_snap_pending = false;
+    motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(TT_PITCH_MOTOR, TT_PITCH_DETENTS);
+    begin_pitch_snap_to(TT_PITCH_CENTER_NOTCH + (int)s_pitch_pct);
+}
+
 static void browser_open(void)
 {
     if (!s_active || s_browser_active) return;
     stop_transport();
     s_browser_active = true;
+    browser_claim_m0();
     motor_comm_set_velocity(TT_PLATTER_MOTOR, 0);
-    motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_DETENT);
-    motor_comm_set_detents(TT_PLATTER_MOTOR,
-                           s_file_count > 0 ? s_file_count : 1);
+    motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_FREE_SPIN);
     /* The knob is the absolute selector: start the highlight on whatever
-     * detent the platter is parked on so it does not jump on the first
-     * status frame. */
+     * detent M0 is parked on so it does not jump on the first status frame. */
     if (s_file_count > 0) {
         float deg = 0.0f;
-        if (motor_comm_get_angle_f(TT_PLATTER_MOTOR, &deg) == ESP_OK) {
+        if (motor_comm_get_angle_f(TT_PITCH_MOTOR, &deg) == ESP_OK) {
             uint32_t notch = (uint32_t)lroundf(deg * s_file_count / 360.0f) %
                              s_file_count;
             s_cursor = (uint8_t)notch;
@@ -511,6 +566,7 @@ static void browser_close(void)
 {
     if (!s_browser_active) return;
     s_browser_active = false;
+    browser_release_m0();
     motor_comm_set_velocity(TT_PLATTER_MOTOR, 0);
     motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_FREE_SPIN);
     synthesizer_app_show_page(PAGE_DJ_MIXER);
@@ -525,6 +581,7 @@ static void browser_load_and_play(void)
     }
     load_selected(true);
     s_browser_active = false;
+    browser_release_m0();
     motor_comm_set_velocity(TT_PLATTER_MOTOR, 0);
     motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_FREE_SPIN);
     synthesizer_app_show_page(PAGE_DJ_MIXER);
@@ -699,9 +756,6 @@ void dj_mode_restore_motors(void)
 {
     if (!s_active) return;
 
-    motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
-    motor_comm_set_detents(TT_PITCH_MOTOR, TT_PITCH_DETENTS);
-
     /* The overlay may have used M1 as a menu/volume knob.  Re-baseline the
      * platter angle for every state so the next angle frame cannot turn that
      * rotation into a position-servo seek. */
@@ -717,17 +771,22 @@ void dj_mode_restore_motors(void)
     s_relay_us    = 0;
 
     if (s_browser_active) {
+        /* The overlay borrowed both knobs: give M0 back to the file selector
+         * and park the platter. */
+        browser_claim_m0();
         motor_comm_set_velocity(TT_PLATTER_MOTOR, 0);
-        motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_DETENT);
-        motor_comm_set_detents(TT_PLATTER_MOTOR,
-                               s_file_count > 0 ? s_file_count : 1);
+        motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_FREE_SPIN);
     } else if (s_playing) {
+        motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(TT_PITCH_MOTOR, TT_PITCH_DETENTS);
         s_play_started_us = now_us;      /* fresh scrub grace after overlay */
         s_platter_deg_s = TT_NOMINAL_DEG_S;
         s_audio_rate_pm = 1000;
         sound_comm_dj_rate(TT_DECK, s_audio_rate_pm);
         start_platter_spin(now_us);
     } else {
+        motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(TT_PITCH_MOTOR, TT_PITCH_DETENTS);
         motor_comm_set_velocity(TT_PLATTER_MOTOR, 0);
         motor_comm_set_mode(TT_PLATTER_MOTOR, MOTOR_MODE_FREE_SPIN);
     }
@@ -791,8 +850,8 @@ void dj_mode_handle_key(uint8_t note, bool on)
         if (s_browser_active) cursor_step(-1);
         else step_file(-1);
         break;
-    case 64:    /* E  pitch back to 0% */
-        begin_pitch_snap();
+    case 64:    /* E  pitch back to 0% (M0 is the file selector in the browser) */
+        if (!s_browser_active) begin_pitch_snap();
         break;
     default:
         return;
@@ -805,21 +864,27 @@ void dj_mode_handle_key(uint8_t note, bool on)
 
 void dj_mode_handle_notches(uint8_t m0_notch, uint8_t m1_notch)
 {
+    (void)m1_notch;
     if (!s_active) return;
+
+    if (s_browser_active) {
+        /* M0 is the file selector while the browser is open; its detents
+         * are file indexes, not pitch positions. */
+        if (s_file_count > 0) {
+            uint8_t cursor = (uint8_t)(m0_notch % s_file_count);
+            if (cursor != s_cursor) {
+                s_cursor = cursor;
+                s_ui_dirty = true;
+            }
+        }
+        return;
+    }
 
     if (!s_pitch_snap_pending) {
         int8_t pitch = notch_to_pitch(m0_notch);
         if (pitch != s_pitch_pct) {
             s_pitch_pct = pitch;
             if (s_playing) apply_platter_drive();
-            if (!s_browser_active) s_ui_dirty = true;
-        }
-    }
-
-    if (s_browser_active && s_file_count > 0) {
-        uint8_t cursor = (uint8_t)(m1_notch % s_file_count);
-        if (cursor != s_cursor) {
-            s_cursor = cursor;
             s_ui_dirty = true;
         }
     }
@@ -1054,9 +1119,9 @@ void dj_mode_poll(void)
             now_us >= s_pitch_center_at_us) {
             s_pitch_center_pending = false;
             s_pitch_center_at_us = 0;
-            begin_pitch_snap();
+            if (!s_browser_active) begin_pitch_snap();
         }
-        pitch_snap_poll(now_us);
+        if (!s_browser_active) pitch_snap_poll(now_us);
     }
 
     int count = 0;
@@ -1068,7 +1133,9 @@ void dj_mode_poll(void)
         &loaded_deck, loaded_name, sizeof(loaded_name), &loaded_ok,
         NULL, NULL, NULL, NULL, NULL);
 
-    if (had_response && loaded_deck == 0xFF) {
+    /* count >= 0: a whole folder listing came back in this batch (0 = an
+     * empty folder or no card; -1 = none yet, e.g. a page still to come). */
+    if (had_response && count >= 0) {
         s_file_count = 0;
         for (int index = 0; index < count && s_file_count < SD_RESP_QUEUE_MAX;
              index++) {
@@ -1091,7 +1158,7 @@ void dj_mode_poll(void)
         s_list_ready = true;
         if (s_cursor >= s_file_count) s_cursor = 0;
         if (s_browser_active && !nav_active) {
-            motor_comm_set_detents(TT_PLATTER_MOTOR,
+            motor_comm_set_detents(TT_PITCH_MOTOR,
                                    s_file_count > 0 ? s_file_count : 1);
         }
         ESP_LOGI(TAG, "SD list: %u WAV files", (unsigned)s_file_count);

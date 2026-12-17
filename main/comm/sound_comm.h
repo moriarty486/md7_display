@@ -236,6 +236,12 @@ void sound_comm_get_dj_status(uint8_t *playing_mask, uint32_t *generation);
 /** Headphone plugged flag — updated by CMD_HP_STATUS frames from Board C. */
 extern bool s_hp_plugged;
 
+/** SD card socket switch (Board C IO8) — CMD_SD_STATUS frames.  True while
+ *  Board C reports a card seated and mounted; the generation increments on
+ *  every insert/removal so a poller can tell a change from the heartbeat. */
+bool sound_comm_sd_card_present(void);
+uint32_t sound_comm_sd_status_generation(void);
+
 /* ── SD Card File Operations ─────────────────── */
 
 /** Filename buffer: up to 120 bytes plus NUL, within the 128-byte UART payload. */
@@ -461,7 +467,11 @@ esp_err_t sound_comm_sd_list_presets(const char *filename);
  *
  * @param entries     Output array for file list entries (may be NULL)
  * @param max_entries Max entries size
- * @param out_count   Number of entries received
+ * @param out_count   Entries in the finished folder listing this batch:
+ *                    >= 0 when a whole folder was copied (0 = empty
+ *                    folder / no card), -1 when no listing came (e.g. the
+ *                    next page is still on its way or only a load ack was
+ *                    in this batch)
  * @param out_loaded_bank  Bank that was loaded (0xFF = none)
  * @param out_loaded_name  Name of loaded file (may be NULL)
  * @param out_loaded_ok    True if load succeeded

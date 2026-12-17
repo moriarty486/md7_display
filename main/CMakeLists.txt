@@ -9,6 +9,7 @@ idf_component_register(SRCS "modes/mode_freeplay.c" "modes/mode_chord.c" "modes/
                              "ui/ui_styles.c"
                              "core/synthesizer_app.c"
                              "fonts/md7_boot.c"
+                             "fonts/font_noto_cjk_14.c"
                              "input/piano_keyboard.c"
                              # figma2lvgl generated UI
                              "ui_src/src/ui_main_big_screen.c"
