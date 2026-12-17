@@ -5,6 +5,7 @@
 #include "mode_settings.h"
 #include "mode_diag.h"
 #include "mode_fw_page.h"
+#include "midi_clock.h"
 #include "state/synth_state.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
@@ -29,7 +30,7 @@ bool   s_calibration_active = false;
  * loader → AUX3) owns the input-gain knob (same persisted value). */
 static const char *s_settings_names[SETTINGS_ITEM_COUNT] = {
     "USB-Audio", "Dual Out", "LED Bright", "Disc Notch Zero", "Diagnostics",
-    "Firmware"
+    "Firmware", "MIDI Clock"
 };
 
 /* Row order — the indices are also used by board_led.c (cursor 0 lights the
@@ -40,23 +41,23 @@ enum {
     SET_ROW_LED,
     SET_ROW_CALIBRATION,
     SET_ROW_DIAGNOSTICS,
-    SET_ROW_FIRMWARE
+    SET_ROW_FIRMWARE,
+    SET_ROW_MIDI_CLOCK
 };
 
 /* ── UI objects (set by settings_page_create) ────── */
 struct _lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT] = { NULL };  /* name labels */
 struct _lv_obj_t *s_settings_title = NULL;
 
-/* ── Layout — identical to the Fn overlay (ui_mode_nav.c): Montserrat 22
- * rows on a 20 px pitch, flush with the top of the panel.  Five rows fill
- * 100 px, so the caption sits underneath them. ── */
-#define SET_ROW_H    20
+/* ── Layout — like the Fn overlay (ui_mode_nav.c), but on an 18 px pitch with the 16 px font so that seven fit above the
+ * caption (the layout pass is still to come). ── */
+#define SET_ROW_H    18
 #define SET_ROW_Y0   0
 #define SET_ROW_X    4
 #define SET_ROW_W    (LCD_H_RES - 8)
-#define SET_FONT     (&lv_font_montserrat_22)
+#define SET_FONT     (&lv_font_montserrat_16)
 #define SET_HINT_FONT (&lv_font_montserrat_14)
-#define SET_HINT_Y   122
+#define SET_HINT_Y   126
 
 #define C_ROW_BG       0x14161C
 #define C_ROW_SEL_BG   0x123A2C
@@ -238,6 +239,10 @@ void settings_handle_aux1(void)
     case SET_ROW_CALIBRATION: settings_enter_calibration();  break;
     case SET_ROW_DIAGNOSTICS: diag_mode_enter();             break;
     case SET_ROW_FIRMWARE:    fw_page_open();                break;
+    case SET_ROW_MIDI_CLOCK:
+        midi_clock_cycle(1);
+        settings_refresh_ui();
+        break;
     default: break;   /* LED Bright is adjusted with M1 */
     }
 }
@@ -271,6 +276,10 @@ void settings_handle_c_sharp(void)
     if (s_settings_cursor == SET_ROW_FIRMWARE)    { fw_page_open();    return; }
     if (s_settings_cursor == SET_ROW_USB_AUDIO)   settings_toggle_usb_audio();
     if (s_settings_cursor == SET_ROW_DUAL_OUT)    settings_toggle_dual_out();
+    if (s_settings_cursor == SET_ROW_MIDI_CLOCK) {
+        midi_clock_cycle(1);
+        settings_refresh_ui();
+    }
 }
 
 bool settings_is_calibrating(void)
@@ -308,6 +317,9 @@ void settings_refresh_ui(void)
         case SET_ROW_DIAGNOSTICS:
         case SET_ROW_FIRMWARE:
             val_str = "AUX1";
+            break;
+        case SET_ROW_MIDI_CLOCK:
+            val_str = midi_clock_label();
             break;
         }
         lv_label_set_text(s_settings_vals[i], val_str);

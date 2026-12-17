@@ -16,6 +16,7 @@
 #include "core/pin_config_a.h"
 #include "modes/mode_dj_mixer.h"
 #include "modes/midi_in.h"
+#include "modes/midi_clock.h"
 #include "modes/host_link.h"
 #include "modes/host_params.h"
 #include "driver/uart.h"
@@ -718,7 +719,15 @@ static void sound_comm_rx_task(void *pvParameters)
                 }
                 else if (cmd == CMD_MIDI_IN && data_idx >= 3) {
                     /* [cmd, source, 1..3 MIDI bytes] */
-                    midi_in_push(&buf[2], (size_t)(data_idx - 2));
+                    if (data_idx == 3 && midi_clock_in_transport(buf[2])) {
+                        /* Start, Continue, Stop: here, in order with the
+                         * beat pulses that follow them. */
+                    } else {
+                        midi_in_push(&buf[2], (size_t)(data_idx - 2));
+                    }
+                }
+                else if (cmd == CMD_MIDI_CLOCK_STATE && data_idx >= 4) {
+                    midi_clock_on_state(buf[1], (uint16_t)(buf[2] | ((uint16_t)buf[3] << 8)));
                 }
                 else if (cmd == CMD_HOST_REQ && data_idx >= 2) {
                     host_link_request(&buf[1], (size_t)(data_idx - 1));

@@ -30,6 +30,7 @@
 #include "modes/mode_dj_mixer.h"
 #include "modes/mode_midi.h"
 #include "modes/midi_in.h"
+#include "modes/midi_clock.h"
 #include "modes/mode_sequencer.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
@@ -2708,6 +2709,7 @@ static void synth_octave_poll_task(void *pvParameters)
         diag_tick();
         fw_page_tick();
         midi_in_poll();          /* notes and controls from a MIDI host */
+        midi_clock_poll();       /* the clock setting, for Board C */
         host_params_poll();      /* and values the SysEx editor asks about */
 
         /* The editor is writing the card: no mode may load or play from

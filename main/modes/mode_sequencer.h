@@ -26,6 +26,7 @@
  */
 #pragma once
 
+#include "midi_clock_map.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -68,6 +69,8 @@ void seq_mode_exit(void);
 /* ── Event inputs ── */
 void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 void seq_on_beat_pulse(uint8_t step, uint8_t total_steps);
+/** A MIDI host started, continued or stopped (receive task; see midi_clock.c). */
+void seq_midi_transport(mclk_act_t act);
 void seq_key_event(uint8_t note, uint8_t velocity, bool on);
 void seq_aux1_press(void);
 void seq_aux2_press(void);

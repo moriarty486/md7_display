@@ -28,6 +28,7 @@
  */
 #pragma once
 
+#include "midi_clock_map.h"
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -116,6 +117,8 @@ void looper_reassign_voice(uint8_t voice_idx);
 void looper_handle_note(uint8_t midi_note, bool on);
 
 bool looper_is_playing(void);
+/** A MIDI host started, continued or stopped (receive task; see midi_clock.c). */
+void looper_midi_transport(mclk_act_t act);
 uint16_t looper_get_bpm(void);
 uint8_t looper_get_step(uint8_t step);
 uint8_t looper_get_cur_step(void);
