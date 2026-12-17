@@ -9,8 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/** CMD_HOST_REQ data, on the Board C receive task.  HELLO is answered at
- *  once; the rest waits for the UI poll task (host_params). */
+/** CMD_HOST_REQ data, on the Board C receive task.  HELLO and
+ *  SCREEN_SUBSCRIBE are answered at once; the rest waits for the UI poll
+ *  task (host_params). */
 void host_link_request(const uint8_t *data, size_t n);
 
 /** True while the editor holds the card. */

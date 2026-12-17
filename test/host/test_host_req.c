@@ -67,7 +67,7 @@ static void test_hello(void)
                BYTES(USB, 1, 0x41, 0x02));
     assert(host_req_hello(BYTES(USB, 1, 0x10, 0, 0), version, s_out) == 0);
     assert(host_req_hello(BYTES(USB, 1), version, s_out) == 0);
-    expect_len(host_req_caps(USB, s_out), BYTES(USB, 0, 0x01, 0x04, 0x00));
+    expect_len(host_req_caps(USB, s_out), BYTES(USB, 0, 0x01, 0x1C, 0x00));
 }
 
 static void test_get_set(void)
@@ -198,8 +198,46 @@ static void test_notices(void)
     assert(s_out[4] == 5);
 }
 
+static void test_screen_subscribe(void)
+{
+    size_t len;
+    /* USB host: the flags to apply, and OK. */
+    assert(host_req_screen(BYTES(USB, 6, 0x18, 0x03), s_out, &len) == 3);
+    expect_len(len, BYTES(USB, 6, 0x58, 0x00));
+    assert(host_req_screen(BYTES(USB, 7, 0x18, 0x01), s_out, &len) == 1);
+    assert(host_req_screen(BYTES(USB, 8, 0x18, 0x00), s_out, &len) == 0);
+    expect_len(len, BYTES(USB, 8, 0x58, 0x00));
+
+    /* Board C's "the host has gone": stop, no reply. Anything else with
+     * seq 0 is ignored. */
+    assert(host_req_screen(BYTES(USB, 0, 0x18, 0x00), s_out, &len) == 0 && len == 0);
+    assert(host_req_screen(BYTES(USB, 0, 0x18, 0x03), s_out, &len) == HOST_SCREEN_REFUSED &&
+           len == 0);
+    assert(host_req_screen(BYTES(USB, 0, 0x18), s_out, &len) == HOST_SCREEN_REFUSED);
+
+    /* Untrusted: bad flags, wrong length, a BLE host, bit 7, bad source. */
+    assert(host_req_screen(BYTES(USB, 9, 0x18, 0x04), s_out, &len) == HOST_SCREEN_REFUSED);
+    expect_len(len, BYTES(USB, 9, 0x58, 0x02));
+    assert(host_req_screen(BYTES(USB, 9, 0x18), s_out, &len) == HOST_SCREEN_REFUSED);
+    expect_len(len, BYTES(USB, 9, 0x58, 0x02));
+    assert(host_req_screen(BYTES(USB, 9, 0x18, 1, 1), s_out, &len) == HOST_SCREEN_REFUSED);
+    expect_len(len, BYTES(USB, 9, 0x58, 0x02));
+    assert(host_req_screen(BYTES(BLE, 9, 0x18, 0x01), s_out, &len) == HOST_SCREEN_REFUSED);
+    expect_len(len, BYTES(BLE, 9, 0x58, 0x0B));
+    assert(host_req_screen(BYTES(USB, 9, 0x18, 0x81), s_out, &len) == HOST_SCREEN_REFUSED &&
+           len == 0);
+    assert(host_req_screen(BYTES(2, 9, 0x18, 0x01), s_out, &len) == HOST_SCREEN_REFUSED &&
+           len == 0);
+
+    /* Not ours: everything else goes on to the parameters. */
+    assert(host_req_screen(BYTES(USB, 9, 0x10, 0, 0), s_out, &len) == HOST_SCREEN_NOT_OURS);
+    assert(host_req_screen(BYTES(USB, 9), s_out, &len) == HOST_SCREEN_NOT_OURS);
+    assert(host_req_screen(NULL, 4, s_out, &len) == HOST_SCREEN_NOT_OURS);
+}
+
 int main(void)
 {
+    test_screen_subscribe();
     test_hello();
     test_get_set();
     test_clamps();

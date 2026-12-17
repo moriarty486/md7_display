@@ -28,6 +28,15 @@ esp_err_t sound_comm_send(uint8_t cmd, const uint8_t *data, size_t len);
 /** Fire-and-forget send — no flush, no wait, for high-frequency commands. */
 esp_err_t sound_comm_send_fast(uint8_t cmd, const uint8_t *data, size_t len);
 
+/** The screen mirror's frames (CMD_HOST_RSP_PART data).  Call only after
+ *  sound_comm_line_idle(): it goes straight into the UART FIFO, and doesn't
+ *  count as traffic for sound_comm_line_idle. */
+esp_err_t sound_comm_send_mirror(const uint8_t *data, size_t len);
+
+/** True when nothing is waiting or on the wire to Board C and nothing else
+ *  was sent in the last quiet_us, so a frame sent now delays nobody. */
+bool sound_comm_line_idle(int64_t quiet_us);
+
 /** Send a MIDI Note-On to the sound engine.
  *  note: 0–127, velocity: 0–127. */
 esp_err_t sound_comm_note_on(uint8_t note, uint8_t velocity);

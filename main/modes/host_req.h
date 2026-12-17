@@ -49,6 +49,20 @@ size_t host_req_hello(const uint8_t *data, size_t n, const uint8_t version[3],
 /** The capability bits to send Board C ahead of the HELLO reply. */
 size_t host_req_caps(uint8_t source, uint8_t *out);
 
+/* host_req_screen's verdicts besides the flags to apply (0-3). */
+#define HOST_SCREEN_NOT_OURS  (-1)     /* not a SCREEN_SUBSCRIBE */
+#define HOST_SCREEN_REFUSED   (-2)     /* answered with an error; change nothing */
+
+/**
+ * SCREEN_SUBSCRIBE in CMD_HOST_REQ data (source + seq + cmd + flags), which
+ * comes from the host and is untrusted.  Returns the MD7_SCREEN_* flags to
+ * apply, or a HOST_SCREEN_* verdict, and writes any reply into out (*out_len,
+ * 0 = none).  Board C's own "the host has gone" (seq 0, flags 0) returns 0
+ * and wants no reply.  Only a USB host can subscribe: notices go there.
+ */
+int host_req_screen(const uint8_t *data, size_t n, uint8_t *out,
+                    size_t *out_len);
+
 /** Handles any other CMD_HOST_REQ data (source + <seq> <cmd> <payload…>),
  *  which comes from the host and is untrusted.  Writes the CMD_HOST_RSP data
  *  into out (at least HOST_RSP_MAX bytes) and returns its length, 0 = no

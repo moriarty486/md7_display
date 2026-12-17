@@ -12,6 +12,7 @@
 #define ERR_BAD_FORMAT   0x02
 #define ERR_BUSY         0x04
 #define ERR_NOT_FOUND    0x07
+#define ERR_NOT_SUPPORTED 0x0B
 #define SRC_USB          MIDI_IN_SRC_USB
 
 /* Entries one PARAM_DUMP reply holds: the body is seq, cmd, status, page,
@@ -97,9 +98,42 @@ size_t host_req_caps(uint8_t source, uint8_t *out)
     out[0] = source;
     out[1] = 0;                       /* not a reply */
     out[2] = MD7_HOST_CAPS;
-    out[3] = MD7_HOST_CAP_PARAMS;
+    out[3] = MD7_HOST_CAP_PARAMS | MD7_HOST_CAP_SCREEN_STATE |
+             MD7_HOST_CAP_SCREEN_TILES;
     out[4] = 0;
     return 5;
+}
+
+int host_req_screen(const uint8_t *data, size_t n, uint8_t *out,
+                    size_t *out_len)
+{
+    *out_len = 0;
+    if (!data || n < 3 || data[2] != MD7_HOST_SCREEN_SUBSCRIBE) {
+        return HOST_SCREEN_NOT_OURS;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (data[i] & 0x80) return HOST_SCREEN_REFUSED;   /* not from Board C */
+    }
+    uint8_t source = data[0], seq = data[1];
+    if (source > MIDI_IN_SRC_BLE) return HOST_SCREEN_REFUSED;
+    if (seq == 0) {                    /* Board C: the USB host went quiet */
+        return (n == 4 && data[3] == 0) ? 0 : HOST_SCREEN_REFUSED;
+    }
+    out[0] = source;
+    out[1] = seq;
+    out[2] = (uint8_t)(MD7_HOST_SCREEN_SUBSCRIBE + REPLY);
+    *out_len = 4;
+    const uint8_t all = MD7_SCREEN_STATE | MD7_SCREEN_TILES;
+    if (n != 4 || (data[3] & ~all)) {
+        out[3] = ERR_BAD_FORMAT;
+        return HOST_SCREEN_REFUSED;
+    }
+    if (source != SRC_USB) {
+        out[3] = ERR_NOT_SUPPORTED;
+        return HOST_SCREEN_REFUSED;
+    }
+    out[3] = STATUS_OK;
+    return data[3];
 }
 
 /* Writes the reply after source, seq and cmd; returns its whole length. */

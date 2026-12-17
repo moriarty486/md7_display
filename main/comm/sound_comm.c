@@ -34,6 +34,10 @@ static const char *TAG = "SOUND_COMM";
 
 /* ── Track driver state ──────────────────────────── */
 static bool s_initialised = false;
+
+/* When anything but the screen mirror last wrote to Board C: the mirror waits
+ * for a quiet line (screen_mirror.c). */
+static volatile int64_t s_last_tx_us;
 static int64_t s_last_pong_us = 0;
 #define PONG_TIMEOUT_US (2 * 1000 * 1000)  /* 2 seconds */
 
@@ -262,6 +266,7 @@ static esp_err_t sound_comm_send_frame(uint8_t cmd, const uint8_t *data,
     }
 
     /* Transmit */
+    s_last_tx_us = esp_timer_get_time();
     int sent = uart_write_bytes(UART_C_PORT, (const char *)frame, pos);
     if (sent != (int)pos) {
         ESP_LOGE(TAG, "uart_write_bytes short: %d/%u", sent, (unsigned)pos);
@@ -844,6 +849,28 @@ esp_err_t sound_comm_send(uint8_t cmd, const uint8_t *data, size_t len)
 esp_err_t sound_comm_send_fast(uint8_t cmd, const uint8_t *data, size_t len)
 {
     return sound_comm_send_frame_fast(cmd, data, len);
+}
+
+/* ── Screen mirror: lowest priority on the line ──────────────────────── */
+
+esp_err_t sound_comm_send_mirror(const uint8_t *data, size_t len)
+{
+    if (!s_initialised) return ESP_ERR_INVALID_STATE;
+    if (len > UART_FRAME_MAX_DATA) return ESP_ERR_INVALID_ARG;
+    uint8_t frame[UART_FRAME_MAX_TOTAL];
+    size_t n = uart_frame_assemble(frame, CMD_HOST_RSP_PART, data, len);
+    /* Through the driver's buffer like every other frame, so frames never
+     * interleave; it has room, since the caller found the line idle. */
+    int sent = uart_write_bytes(UART_C_PORT, (const char *)frame, n);
+    return sent == (int)n ? ESP_OK : ESP_FAIL;
+}
+
+bool sound_comm_line_idle(int64_t quiet_us)
+{
+    if (!s_initialised) return false;
+    if (esp_timer_get_time() - s_last_tx_us < quiet_us) return false;
+    /* Nothing queued or on the wire, and no one writing just now. */
+    return uart_wait_tx_done(UART_C_PORT, 0) == ESP_OK;
 }
 
 /* ── High‑level command wrappers ─────────────────── */

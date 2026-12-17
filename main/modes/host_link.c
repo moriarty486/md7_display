@@ -16,6 +16,7 @@
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
 #include "md7_protocol.h"
+#include "mirror/screen_mirror.h"
 #include "modes/host_params.h"
 #include "modes/host_req.h"
 #include "modes/mode_beat_sampler.h"
@@ -41,7 +42,15 @@ void host_link_request(const uint8_t *data, size_t n)
     uint8_t out[8];
     size_t len = host_req_hello(data, n, version, out);
     if (!len) {
-        host_params_push(data, n);
+        /* The mirror only flips flags: answered here too, then the reply
+         * goes ahead of any notice. */
+        int flags = host_req_screen(data, n, out, &len);
+        if (flags == HOST_SCREEN_NOT_OURS) {
+            host_params_push(data, n);
+            return;
+        }
+        if (len) sound_comm_send(CMD_HOST_RSP, out, len);
+        if (flags >= 0) screen_mirror_subscribe((uint8_t)flags);
         return;
     }
     uint8_t caps[5];
