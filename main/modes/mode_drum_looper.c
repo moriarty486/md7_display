@@ -17,6 +17,7 @@
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "modes/midi_clock.h"
 #include "nvs_flash.h"
 #include <string.h>
 #include <stdio.h>
@@ -532,6 +533,7 @@ void looper_mode_exit(void)
      * elapsed yet, and the user is done editing. */
     if (s_state_dirty) looper_state_save();
     motor_comm_set_looper_cascade(false);
+    midi_clock_out_stop();
     clear_sequencer();
     sound_comm_sequencer_run(false);  /* stop beat pulses to other modes */
     /* Hand the track channel back (bus share + sampler voices) and drop the
@@ -555,7 +557,7 @@ void looper_mode_exit(void)
  * ═══════════════════════════════════════════════ */
 
 bool looper_is_playing(void)    { return s_playing; }
-uint16_t looper_get_bpm(void)   { return s_bpm; }
+uint16_t looper_get_bpm(void)   { return midi_clock_bpm(s_bpm); }
 uint8_t looper_get_cur_step(void)  { return s_cur_step; }
 uint8_t looper_get_cur_voice(void) { return s_cur_voice; }
 looper_mode_t looper_get_mode(void) { return s_mode; }
@@ -1085,9 +1087,12 @@ static void looper_service_sim_aux(void)
     else looper_handle_aux3();
 }
 
+static void looper_midi_transport_apply(void);
+
 void looper_poll(void)
 {
     looper_service_sim_aux();  /* deferred console AUX presses */
+    looper_midi_transport_apply();   /* Start / Stop from a MIDI host */
 
     /* Write the pattern/tempo/mixer once the edits have settled. */
     if (s_state_dirty &&
@@ -1186,6 +1191,29 @@ void looper_poll(void)
     sound_comm_sequencer_run(true);
 }
 
+/* The receive task only records what the host did; looper_poll() (the app
+ * task) presses the AUX3 toggle, as AUX3 itself would: it repaints the page.
+ * The looper's steps follow its disc, not a pattern phase, so Start and
+ * Continue are the same here. */
+static volatile mclk_act_t s_midi_act = MCLK_NONE;
+
+void looper_midi_transport(mclk_act_t act)
+{
+    if (act != MCLK_NONE) s_midi_act = act;
+}
+
+static void looper_midi_transport_apply(void)
+{
+    mclk_act_t act = s_midi_act;
+    if (act == MCLK_NONE) return;
+    s_midi_act = MCLK_NONE;
+    if ((act == MCLK_START || act == MCLK_CONTINUE) && s_mode == LOOPER_MODE_PAUSE) {
+        looper_handle_aux3();
+    } else if (act == MCLK_STOP && s_mode == LOOPER_MODE_PLAY) {
+        looper_handle_aux3();
+    }
+}
+
 void looper_handle_aux3(void)
 {
     ESP_LOGI(TAG, "AUX3 entry: s_mode=%d s_playing=%d", (int)s_mode, (int)s_playing);
@@ -1197,6 +1225,7 @@ void looper_handle_aux3(void)
      * being the cascade knob). */
     looper_bpm_edit_exit();
     if (s_mode == LOOPER_MODE_PLAY) {
+        midi_clock_out_stop();
         sound_comm_drums_off();
         s_mode      = LOOPER_MODE_PAUSE;
         s_playing   = false;
@@ -1220,6 +1249,7 @@ void looper_handle_aux3(void)
         s_playing   = true;
         /* The beat now owns M1 — tell Board B to stop letting M0 drive it. */
         motor_comm_set_looper_cascade(true);
+        midi_clock_out_start(48);     /* the looper moves on every beat */
     }
     /* EDIT mode: AUX3 does nothing */
     ESP_LOGI(TAG, "AUX3 → %s", s_playing ? "PLAY" : "PAUSE");
