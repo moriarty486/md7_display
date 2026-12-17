@@ -48,11 +48,32 @@ static int64_t  s_save_at_us;        /* 0 = nothing to save */
 static midi_state_t s_heard;         /* what the host was last told */
 static bool     s_heard_valid;
 static int64_t  s_report_at_us;
+/* What the host set with CC7, CC11 and CC10 (neutral until it does), and
+ * whether Board C is playing it now.  Only Free Play takes it, so leaving
+ * hands the neutral mix back and returning applies it again.  The unit's own
+ * volume is a different control: it never moves these, and nothing here is
+ * sent back to the host, so the two cannot echo each other. */
+static uint8_t  s_part[MIDI_PART_COUNT];
+static bool     s_part_on;
 static synth_mode_t s_last_mode = (synth_mode_t)-1;
+
+static const uint8_t PART_PARAM[MIDI_PART_COUNT] = {
+    PARAM_PART_VOLUME, PARAM_PART_EXPRESSION, PARAM_PART_PAN,
+};
 
 void midi_in_init(void)
 {
+    for (int i = 0; i < MIDI_PART_COUNT; i++) s_part[i] = midi_part_neutral(i);
     if (!s_queue) s_queue = xQueueCreate(QUEUE_LEN, sizeof(midi_msg_t));
+}
+
+/* Play the host's mix (or the neutral one) on Board C. */
+static void part_send(bool host_mix)
+{
+    for (int i = 0; i < MIDI_PART_COUNT; i++) {
+        sound_comm_set_param(PART_PARAM[i], host_mix ? s_part[i] : midi_part_neutral(i));
+    }
+    s_part_on = host_mix;
 }
 
 void midi_in_push(const uint8_t *msg, size_t len)
@@ -81,6 +102,7 @@ static void note_off(uint8_t note)
  * everything MIDI is holding. */
 static void release_all(void)
 {
+    if (s_part_on) part_send(false);
     if (s_sustain) set_sustain(false);
     for (int n = 0; n < 128; n++) {
         if (s_held[n >> 5] & (1u << (n & 31))) note_off((uint8_t)n);
@@ -156,6 +178,13 @@ static void apply(const midi_action_t *a)
         freeplay_midi_param(a->param, (uint8_t)a->value);
         heard_param(a->param);
         break;
+    case MIDI_ACT_PART: {
+        int i = midi_part_index(a->param);
+        if (i < 0) break;
+        s_part[i] = (uint8_t)a->value;
+        sound_comm_set_param(a->param, s_part[i]);
+        break;
+    }
     case MIDI_ACT_STATE_REQUEST:
         midi_echo_forget(&s_heard);
         break;
@@ -168,6 +197,9 @@ static void apply(const midi_action_t *a)
         freeplay_midi_bend(8192);
         set_sustain(false);
         freeplay_midi_param(PARAM_FILTER_MOD, 0);
+        /* Expression goes back to full; volume and pan are left (RP-015). */
+        s_part[1] = MIDI_PART_EXPRESSION_NEUTRAL;
+        sound_comm_set_param(PARAM_PART_EXPRESSION, s_part[1]);
         break;
     case MIDI_ACT_NONE:
         break;
@@ -187,6 +219,7 @@ void midi_in_poll(void)
         s_last_mode = mode;
     }
     /* Start from how things are: only later changes are news. */
+    if (free_play && !s_part_on) part_send(true);
     if (free_play && !s_heard_valid) {
         freeplay_midi_snapshot(&s_heard);
         s_heard_valid = true;

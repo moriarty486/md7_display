@@ -18,6 +18,25 @@ const midi_cc_param_t MIDI_CC_PARAMS[MIDI_CC_PARAM_COUNT] = {
     {  72, PARAM_ADSR_RELEASE  },
 };
 
+int midi_part_index(uint8_t param)
+{
+    switch (param) {
+    case PARAM_PART_VOLUME:     return 0;
+    case PARAM_PART_EXPRESSION: return 1;
+    case PARAM_PART_PAN:        return 2;
+    default:                    return -1;
+    }
+}
+
+uint8_t midi_part_neutral(int index)
+{
+    static const uint8_t neutral[MIDI_PART_COUNT] = {
+        MIDI_PART_VOLUME_NEUTRAL, MIDI_PART_EXPRESSION_NEUTRAL,
+        MIDI_PART_PAN_NEUTRAL,
+    };
+    return (index >= 0 && index < MIDI_PART_COUNT) ? neutral[index] : 0;
+}
+
 midi_action_t midi_in_map(const uint8_t *msg, size_t len, uint8_t channel,
                           uint8_t *bank)
 {
@@ -64,6 +83,11 @@ midi_action_t midi_in_map(const uint8_t *msg, size_t len, uint8_t channel,
         } else if (d1 == 64) {
             a.act = MIDI_ACT_SUSTAIN;
             a.value = d2 >= 64;
+        } else if (d1 == 7 || d1 == 11 || d1 == 10) {
+            a.act = MIDI_ACT_PART;
+            a.param = d1 == 7 ? PARAM_PART_VOLUME
+                    : d1 == 11 ? PARAM_PART_EXPRESSION : PARAM_PART_PAN;
+            a.value = d2;
         } else if (d1 == 120 || d1 == 123) {
             a.act = MIDI_ACT_ALL_NOTES_OFF;
         } else if (d1 == 121) {

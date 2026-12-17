@@ -51,7 +51,29 @@ static void test_sound_params(void)
     for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
         expect(map3(0xB0, (uint8_t)map[i][0], 99), MIDI_ACT_PARAM, 0, map[i][1], 99);
     }
-    expect(map3(0xB0, 7, 99), MIDI_ACT_NONE, 0, 0, 0);
+    expect(map3(0xB0, 9, 99), MIDI_ACT_NONE, 0, 0, 0);
+}
+
+static midi_action_t pad3(uint8_t status, uint8_t d1, uint8_t d2);
+
+static void test_part_mix(void)
+{
+    expect(map3(0xB0, 7, 99), MIDI_ACT_PART, 0, PARAM_PART_VOLUME, 99);
+    expect(map3(0xB0, 11, 0), MIDI_ACT_PART, 0, PARAM_PART_EXPRESSION, 0);
+    expect(map3(0xB0, 10, 127), MIDI_ACT_PART, 0, PARAM_PART_PAN, 127);
+    /* Other channels and out-of-range data do nothing. */
+    assert(midi_in_map((const uint8_t[]){ 0xB1, 7, 99 }, 3, 1, &s_bank).act == MIDI_ACT_NONE);
+    assert(map3(0xB0, 7, 128).act == MIDI_ACT_NONE);
+    assert(midi_in_map((const uint8_t[]){ 0xB0, 7 }, 2, 1, &s_bank).act == MIDI_ACT_NONE);
+    /* The part mix ids line up with their neutral values. */
+    assert(midi_part_index(PARAM_PART_VOLUME) == 0);
+    assert(midi_part_index(PARAM_PART_EXPRESSION) == 1);
+    assert(midi_part_index(PARAM_PART_PAN) == 2);
+    assert(midi_part_index(PARAM_FILTER_CUTOFF) == -1);
+    assert(midi_part_neutral(0) == 127 && midi_part_neutral(1) == 127);
+    assert(midi_part_neutral(2) == 64 && midi_part_neutral(3) == 0);
+    /* Beat & Sampler ignores them. */
+    assert(pad3(0xB0, 7, 99).act == MIDI_ACT_NONE);
 }
 
 static void test_channel_mode(void)
@@ -108,7 +130,8 @@ static void test_hostile_input(void)
             midi_action_t a = midi_in_map(msg, (size_t)len, 1, &s_bank);
             assert(a.note < 128);
             if (a.act == MIDI_ACT_PATCH) assert(a.value < MIDI_IN_PATCH_COUNT);
-            if (a.act == MIDI_ACT_PARAM) assert(a.value < 128);
+            if (a.act == MIDI_ACT_PARAM || a.act == MIDI_ACT_PART) assert(a.value < 128);
+            if (a.act == MIDI_ACT_PART) assert(midi_part_index(a.param) >= 0);
             if (a.act == MIDI_ACT_BEND) assert(a.value < 16384);
             free(msg);
         }
@@ -168,6 +191,7 @@ int main(void)
     test_notes();
     test_bend_and_sustain();
     test_sound_params();
+    test_part_mix();
     test_channel_mode();
     test_patch_select();
     test_channel_filter();

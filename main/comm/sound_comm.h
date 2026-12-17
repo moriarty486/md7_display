@@ -594,6 +594,10 @@ esp_err_t sound_comm_midi_cc(uint8_t cc, uint8_t value);
 /** Send a MIDI Program Change the same way. */
 esp_err_t sound_comm_midi_program(uint8_t program);
 
+/** Send a MIDI Pitch Bend (14 bits, 8192 = centre) the same way.  Only for
+ *  the unit's own bend control: a bend a host sent must not go back to it. */
+esp_err_t sound_comm_midi_bend(uint16_t value);
+
 /** Relative knob motion to Board C for the HID transport.
  *  kind 0 = wheel/pan scroll, 1 = pointer move. */
 esp_err_t sound_comm_midi_hid(uint8_t kind, int8_t dx, int8_t dy);
