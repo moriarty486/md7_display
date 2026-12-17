@@ -134,7 +134,8 @@ static void stats(int64_t now)
     if (now - s_stats.since < STATS_US) return;
     if (s_stats.bytes) {
         ESP_LOGI(TAG, "%lu tiles (%lu merged colours), %lu states, %lu B on the UART "
-                 "in %lld s; %lu waits for the line; longest copy %lu us, encode %lu us",
+                 "in %lld s; %lu waits for the line; longest copy %lu us, encode %lu us "
+                 "(wall time, preemption included)",
                  (unsigned long)s_stats.tiles, (unsigned long)s_stats.lossy,
                  (unsigned long)s_stats.states, (unsigned long)s_stats.bytes,
                  (long long)((now - s_stats.since) / 1000000), (unsigned long)s_stats.waits,
@@ -168,12 +169,15 @@ static void mirror_task(void *arg)
             continue;
         }
         if (atomic_exchange(&s_restart, false)) {
-            ESP_LOGI(TAG, "host subscribed: state %d, tiles %d",
-                     !!(flags & MD7_SCREEN_STATE), !!(flags & MD7_SCREEN_TILES));
             state_sent = false;
             if ((flags & MD7_SCREEN_TILES) && !start_tiles()) {
+                /* LVGL busy building a page: try again shortly. */
                 atomic_store(&s_restart, true);
+                vTaskDelay(pdMS_TO_TICKS(10));
+                continue;
             }
+            ESP_LOGI(TAG, "host subscribed: state %d, tiles %d",
+                     !!(flags & MD7_SCREEN_STATE), !!(flags & MD7_SCREEN_TILES));
             continue;
         }
         /* Board C away, or the editor syncing the card: nothing goes. The
