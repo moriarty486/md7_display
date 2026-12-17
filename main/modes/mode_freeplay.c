@@ -1229,13 +1229,19 @@ void freeplay_patch_prev(void) {
     s_last_sound_fx = -1;
 }
 
+/* Put the bend back to centre when the BEND role is left, and tell a MIDI
+ * host if the bend was off centre, so it doesn't stay bent. */
+static void fp_bend_release(void)
+{
+    sound_comm_pitch_bend(8192);
+    if (s_pval[M1_BEND] != 0) sound_comm_midi_bend(8192);
+    s_pval[M1_BEND] = 0;
+}
+
 void freeplay_menu_next(void)
 {
     /* Leaving BEND: put the global bend back to centre. */
-    if (s_m1_role == M1_BEND) {
-        sound_comm_pitch_bend(8192);
-        s_pval[M1_BEND] = 0;
-    }
+    if (s_m1_role == M1_BEND) fp_bend_release();
     s_m1_role = (m1_role_t)(((int)s_m1_role + 1) % M1_ROLE_COUNT);
     s_m1_value = 0;
     s_m1_just_selected = true;
@@ -1653,7 +1659,7 @@ static void freeplay_apply_disc_mode(void)
     } else if (s_disc_mode == FP_DISC_ARP) {
         /* M1 free-spins as a tempo wheel for the arpeggiator. */
         if (s_m1_role == M1_BEND) {
-            sound_comm_pitch_bend(8192);      /* drop any leftover bend */
+            fp_bend_release();                /* drop any leftover bend */
         }
         motor_comm_set_mode(1, MOTOR_MODE_FREE_SPIN);
         s_arp_prev_valid = false;
@@ -2222,6 +2228,7 @@ void freeplay_update(float m0_deg, float m1_deg, int8_t octave)
                                 raw += ((int32_t)s_m1_value * 8192) / 127;
                             }
                             sound_comm_pitch_bend((uint16_t)raw);
+                            sound_comm_midi_bend((uint16_t)raw);   /* the host hears the disc */
                             break;
                         }
                         case M1_MOD:    param_id = PARAM_FILTER_MOD;     goto send_param;
