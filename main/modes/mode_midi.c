@@ -259,14 +259,14 @@ static void set_row_value(int row, uint8_t value)
         break;
     case MIDI_ROW_M0_MOTOR:
         s_m0_motor = value;
-        apply_law(0, s_m0_motor);
+        if (s_active) apply_law(0, s_m0_motor);
         break;
     case MIDI_ROW_M0_PC:
         s_m0_pc = value;
         break;
     case MIDI_ROW_M1_MOTOR:
         s_m1_motor = value;
-        apply_law(1, s_m1_motor);
+        if (s_active) apply_law(1, s_m1_motor);
         break;
     case MIDI_ROW_M1_PC:
         s_m1_pc = value;
@@ -500,6 +500,48 @@ void midi_mode_handle_key(uint8_t note, bool on)
 void midi_mode_set_usb(bool on)
 {
     set_row_value(MIDI_ROW_USB, on ? 1 : 0);
+    if (s_active) refresh_ui();
+}
+
+/* ── SysEx editor ─────────────────────────────────
+ * The ids follow md7_midi_param_t; the same rows the page edits, so the
+ * transports stay exclusive and the laws, NVS and Board C follow.  A host
+ * can't see the page's greyed rows, so a locked set is just left unchanged. */
+int16_t midi_mode_host_get(uint8_t id)
+{
+    if (!s_loaded) load_config();
+    switch (id) {
+    case MD7_MIDI_BLUETOOTH:  return s_ble_on;
+    case MD7_MIDI_USB:        return s_usb_on;
+    case MD7_MIDI_CHANNEL:    return s_channel;
+    case MD7_MIDI_M0_FEEL:    return s_m0_motor;
+    case MD7_MIDI_M0_FEATURE: return s_m0_pc;
+    case MD7_MIDI_M1_FEEL:    return s_m1_motor;
+    case MD7_MIDI_M1_FEATURE: return s_m1_pc;
+    default:                  return 0;
+    }
+}
+
+void midi_mode_host_set(uint8_t id, int16_t value)
+{
+    static const int8_t ROW[MD7_MIDI_COUNT] = {
+        [MD7_MIDI_BLUETOOTH]  = MIDI_ROW_BLE,
+        [MD7_MIDI_USB]        = MIDI_ROW_USB,
+        [MD7_MIDI_CHANNEL]    = MIDI_ROW_CHANNEL,
+        [MD7_MIDI_M0_FEEL]    = MIDI_ROW_M0_MOTOR,
+        [MD7_MIDI_M0_FEATURE] = MIDI_ROW_M0_PC,
+        [MD7_MIDI_M1_FEEL]    = MIDI_ROW_M1_MOTOR,
+        [MD7_MIDI_M1_FEATURE] = MIDI_ROW_M1_PC,
+    };
+    if (id >= MD7_MIDI_COUNT) return;
+    if (id == MD7_MIDI_CHANNEL) value--;           /* the row counts from 0 */
+    if (value < 0 || value >= row_options(ROW[id])) return;
+    if (!s_loaded) load_config();
+    uint8_t before = (uint8_t)midi_mode_host_get(id);
+    set_row_value(ROW[id], (uint8_t)value);
+    if (before == midi_mode_host_get(id)) return;
+    /* The laws are only on the discs while this page is open: elsewhere the
+     * mode showing owns them, and entering the page applies these. */
     if (s_active) refresh_ui();
 }
 
