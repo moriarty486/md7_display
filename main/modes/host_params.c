@@ -16,6 +16,7 @@
 #include "modes/host_link.h"
 #include "modes/host_req.h"
 #include "modes/mode_freeplay.h"
+#include "modes/mode_midi.h"
 #include "modes/mode_settings.h"
 #include "modes/mode_sfx.h"
 #include "state/synth_state.h"
@@ -44,6 +45,8 @@ static int64_t       s_notice_at_us;
 static int64_t       s_patch_save_us;      /* 0 = nothing to save       */
 static int64_t       s_usb_audio_at_us;    /* 0 = nothing waiting       */
 static bool          s_usb_audio_wanted;
+static int64_t       s_usb_midi_at_us;     /* 0 = nothing waiting       */
+static bool          s_usb_midi_wanted;
 static int64_t       s_octave_until_us;
 static int8_t        s_octave_target;
 static bool          s_bent;               /* the host left bend off-centre */
@@ -65,6 +68,11 @@ static int16_t get(void *ctx, uint8_t page, uint8_t id)
         }
         return freeplay_host_get(id);
     }
+    if (page == MD7_PAGE_MIDI) {
+        if (id == MD7_MIDI_USB && s_usb_midi_at_us) return s_usb_midi_wanted;
+        return midi_mode_host_get(id);
+    }
+    if (page == MD7_PAGE_VOLUMES) return synthesizer_app_get_output_vol(id);
     switch (id) {
     case MD7_SETTING_USB_AUDIO:
         return s_usb_audio_at_us ? s_usb_audio_wanted
@@ -135,12 +143,29 @@ static void set_setting(uint8_t id, int16_t value)
     }
 }
 
+/* USB MIDI restarts Board C into the other USB role, so the reply (and the
+ * value it carries) goes out first, as for USB audio.  Bluetooth can't turn
+ * on while USB is on, nor USB while Bluetooth is: the reply shows no change. */
+static void set_midi(uint8_t id, int16_t value)
+{
+    if (id != MD7_MIDI_USB) {
+        midi_mode_host_set(id, value);
+        return;
+    }
+    if (value == get(NULL, MD7_PAGE_MIDI, id)) return;
+    if (value && midi_mode_host_get(MD7_MIDI_BLUETOOTH)) return;
+    s_usb_midi_wanted = value != 0;
+    s_usb_midi_at_us = esp_timer_get_time() + REBOOT_DELAY_US;
+}
+
 static bool set(void *ctx, uint8_t page, uint8_t id, int16_t value)
 {
     (void)ctx;
     /* The editor is writing the card, and a patch may load from it. */
     if (host_link_syncing()) return false;
     if (page == MD7_PAGE_SOUND) set_sound(id, value);
+    else if (page == MD7_PAGE_MIDI) set_midi(id, value);
+    else if (page == MD7_PAGE_VOLUMES) synthesizer_app_set_output_vol(id, (uint8_t)value);
     else set_setting(id, value);
     return true;
 }
@@ -172,6 +197,12 @@ static void apply_usb_audio(void)
     settings_value_changed(false);
 }
 
+static void apply_usb_midi(void)
+{
+    s_usb_midi_at_us = 0;
+    midi_mode_host_set(MD7_MIDI_USB, s_usb_midi_wanted);
+}
+
 void host_params_poll(void)
 {
     if (!s_queue) return;
@@ -192,6 +223,7 @@ void host_params_poll(void)
         sound_comm_pitch_bend(8192);
     }
     if (s_usb_audio_at_us && now >= s_usb_audio_at_us) apply_usb_audio();
+    if (s_usb_midi_at_us && now >= s_usb_midi_at_us) apply_usb_midi();
     if (s_patch_save_us && now >= s_patch_save_us) {
         s_patch_save_us = 0;
         sfx_save_to_nvs();

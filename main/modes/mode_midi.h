@@ -40,6 +40,13 @@ void midi_mode_hid_pump(float m0_deg, float m1_deg);
  *  AUX3 shortcut when the USB row is highlighted). */
 void midi_mode_set_usb(bool on);
 
+/** The SysEx editor's view of this page (md7_midi_param_t).  A set that a row
+ *  would refuse (a transport while the other is on) or that is out of range
+ *  changes nothing.  The USB transport restarts Board C: the caller delays it
+ *  until the reply has left. */
+int16_t midi_mode_host_get(uint8_t id);
+void midi_mode_host_set(uint8_t id, int16_t value);
+
 /** The MIDI channel set on this page, 1..16 (loads it if needed). */
 uint8_t midi_mode_channel(void);
 
