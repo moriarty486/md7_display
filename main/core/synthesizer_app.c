@@ -30,6 +30,7 @@
 #include "modes/mode_dj_mixer.h"
 #include "modes/mode_midi.h"
 #include "modes/midi_in.h"
+#include "modes/midi_clock.h"
 #include "modes/mode_sequencer.h"
 #include "ui/ui_sfx.h"
 #include "ui/ui_drum_looper.h"
@@ -890,6 +891,9 @@ static void screen_capture_cmd_task(void *arg)
                          (unsigned)mon.used_pct, (unsigned)mon.free_size,
                          (unsigned)mon.free_biggest_size, (unsigned)mon.frag_pct);
                 ESP_LOGI(TAG, "reset reason: %d", (int)esp_reset_reason());
+                ESP_LOGI(TAG, "heap: internal %u B free (largest %u)",
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
                 ESP_LOGI(TAG, "PSRAM: %u KB free of %u KB",
                          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                          (unsigned)(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
@@ -2709,6 +2713,7 @@ static void synth_octave_poll_task(void *pvParameters)
         diag_tick();
         fw_page_tick();
         midi_in_poll();          /* notes and controls from a MIDI host */
+        midi_clock_poll();       /* the clock setting, for Board C */
         host_params_poll();      /* and values the SysEx editor asks about */
 
         /* The editor is writing the card: no mode may load or play from

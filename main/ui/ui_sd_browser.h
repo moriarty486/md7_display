@@ -25,6 +25,7 @@ typedef struct {
     bool        failed;                /* last load attempt failed        */
     uint16_t    slot;                  /* target slot (title "LOAD → #n") */
     const char *path;                  /* current dir ("" = card root)    */
+    bool        card_present;          /* SD card seated (Board C IO8)    */
 } sd_browser_view_t;
 
 /** Create the SD picker page under `parent` (called once from create_ui). */

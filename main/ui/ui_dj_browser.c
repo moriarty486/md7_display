@@ -30,17 +30,23 @@
 #define TT_NAV_H      26
 #define TT_CARD_Y     28
 #define TT_CARD_H     114
-#define TT_ROW_H      16        /* 7 rows + a 1 px inset = TT_CARD_H      */
+#define TT_ROW_H      18        /* 6 rows x 18 + 2 px inset = 110 of 112  */
+#define TT_LIST_TOP   2
 #define TT_LIST_X     2
 #define TT_LIST_W     288
 #define TT_SIDE_X     292
 #define TT_SIDE_W     134
 #define TT_PAD        8
 
+LV_FONT_DECLARE(font_noto_cjk_14);
+
 static lv_obj_t *s_row[DJ_BROWSER_ROWS];
 static lv_obj_t *s_name[DJ_BROWSER_ROWS];
 static lv_obj_t *s_count;
 static lv_obj_t *s_status;
+/* Montserrat 16 with the Noto CJK fallback: SD file names can carry accented
+ * Latin and Chinese characters Montserrat has no glyphs for. */
+static lv_font_t s_name_font;
 
 static void gloss(lv_obj_t *obj, uint32_t hi, uint32_t lo)
 {
@@ -94,6 +100,9 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
 
 void dj_browser_page_create(lv_obj_t *parent)
 {
+    s_name_font = lv_font_montserrat_16;
+    s_name_font.fallback = &font_noto_cjk_14;
+
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_bg_color(parent, lv_color_hex(TT_BLACK), 0);
@@ -116,7 +125,7 @@ void dj_browser_page_create(lv_obj_t *parent)
     lv_obj_set_pos(title, 2, 4);
 
     lv_obj_t *hint = make_label(nav,
-        "M1 SCROLL  AUX3 LOAD  AUX2 BACK", TT_MUTED,
+        "M0 SCROLL  AUX3 LOAD  AUX2 BACK", TT_MUTED,
         &lv_font_montserrat_12);
     lv_obj_set_pos(hint, 118, 5);
     lv_obj_set_width(hint, 279);
@@ -138,14 +147,17 @@ void dj_browser_page_create(lv_obj_t *parent)
     }
 
     /* ── File list card ────────────────────────── */
+    /* No clip_corner here: it makes LVGL render the children into ARGB layer
+     * buffers, and a failed layer alloc wedges the refresh loop for good.
+     * The rows are inset 2 px instead, which keeps their square corners
+     * inside the card's 6 px rounded outline. */
     lv_obj_t *list = make_panel(parent, TT_LIST_X, TT_CARD_Y, TT_LIST_W,
                                 TT_CARD_H, TT_CARD_HI, TT_CARD_LO, 6);
-    lv_obj_set_style_clip_corner(list, true, 0);
     for (int i = 0; i < DJ_BROWSER_ROWS; i++) {
         lv_obj_t *row = lv_obj_create(list);
         s_row[i] = row;
-        lv_obj_set_pos(row, 0, 1 + i * TT_ROW_H);
-        lv_obj_set_size(row, TT_LIST_W - 2, TT_ROW_H);
+        lv_obj_set_pos(row, 2, TT_LIST_TOP + i * TT_ROW_H);
+        lv_obj_set_size(row, TT_LIST_W - 6, TT_ROW_H);
         lv_obj_set_style_bg_color(row, lv_color_hex(C_ROW_SEL_BG), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(row, 0, 0);
@@ -155,14 +167,14 @@ void dj_browser_page_create(lv_obj_t *parent)
         lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
 
-        s_name[i] = make_label(row, "", TT_MUTED, &lv_font_montserrat_14);
+        s_name[i] = make_label(row, "", TT_MUTED, &s_name_font);
         lv_obj_set_width(s_name[i], TT_LIST_W - 24);
         lv_obj_set_height(s_name[i], TT_ROW_H);
         lv_label_set_long_mode(s_name[i], LV_LABEL_LONG_DOT);
         lv_obj_align(s_name[i], LV_ALIGN_LEFT_MID, 8, 0);
 
         if (i < DJ_BROWSER_ROWS - 1) {
-            make_sep(list, TT_PAD, 1 + (i + 1) * TT_ROW_H - 1,
+            make_sep(list, TT_PAD, TT_LIST_TOP + (i + 1) * TT_ROW_H - 1,
                      TT_LIST_W - 2 * TT_PAD);
         }
     }
@@ -207,9 +219,9 @@ void dj_browser_page_update(const dj_browser_view_t *view)
     if (!view || !s_row[0] || !lvgl_port_lock(0)) return;
 
     for (int i = 0; i < DJ_BROWSER_ROWS; i++) {
-        bool sel = (i == (int)view->cursor_row);
-        bool loaded = (i == (int)view->loaded_row);
         const char *text = view->rows[i] ? view->rows[i] : "";
+        bool sel = (i == (int)view->cursor_row) && text[0] != '\0';
+        bool loaded = (i == (int)view->loaded_row);
 
         lv_label_set_text(s_name[i], text);
         lv_obj_set_style_text_color(s_name[i],
@@ -220,6 +232,9 @@ void dj_browser_page_update(const dj_browser_view_t *view)
 
     if (view->loading) {
         lv_label_set_text(s_count, "LOADING...");
+        lv_obj_set_style_text_color(s_count, lv_color_hex(TT_WARN), 0);
+    } else if (!view->card_present) {
+        lv_label_set_text(s_count, "NO SD CARD");
         lv_obj_set_style_text_color(s_count, lv_color_hex(TT_WARN), 0);
     } else if (view->count > 0) {
         lv_label_set_text_fmt(s_count, "%u %s ON SD", (unsigned)view->count,

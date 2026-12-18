@@ -66,6 +66,11 @@ static lv_obj_t *s_detail      = NULL;   /* "#258" or "-"        */
 static lv_obj_t *s_detail_name = NULL;   /* patch name / - EMPTY - */
 static lv_obj_t *s_fmt         = NULL;   /* "44.1k STEREO 0.28s"  */
 
+/* Montserrat 14 with the Noto CJK fallback: SD sample names can hold
+ * accented Latin and Chinese characters Montserrat has no glyphs for. */
+LV_FONT_DECLARE(font_noto_cjk_14);
+static lv_font_t s_name_font;
+
 static lv_obj_t *bs_label(lv_obj_t *parent, const char *txt, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -109,6 +114,9 @@ static void bs_create_pad(lv_obj_t *parent, int i)
 
 void beat_sampler_page_create(lv_obj_t *parent)
 {
+    s_name_font = lv_font_montserrat_14;
+    s_name_font.fallback = &font_noto_cjk_14;
+
     lv_obj_t *title = bs_label(parent, "BEAT & SAMPLER", C_ACCENT);
     lv_obj_set_pos(title, 1, -3);
 
@@ -131,6 +139,7 @@ void beat_sampler_page_create(lv_obj_t *parent)
     lv_label_set_long_mode(s_detail, LV_LABEL_LONG_DOT);
 
     s_detail_name = bs_label(parent, "- EMPTY -", C_TEXT_DIM);
+    lv_obj_set_style_text_font(s_detail_name, &s_name_font, 0);
     lv_obj_set_pos(s_detail_name, 110, 124);
     lv_obj_set_width(s_detail_name, 156);
     lv_obj_set_height(s_detail_name, 16);

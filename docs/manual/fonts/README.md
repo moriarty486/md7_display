@@ -26,3 +26,30 @@ python3 -m fontTools.subset NotoSansSC-400.ttf --text-file=chars.txt \
   --output-file=NotoSansSC-Subset.woff2 --flavor=woff2 --no-hinting \
   --name-IDs='*' --layout-features='kern,lig,locl,mark,mkmk,ccmp'
 ```
+
+## Firmware CJK font
+
+`main/fonts/font_noto_cjk_14.c` is the LVGL fallback font used by the SD file
+browsers and the Turntable / Beat & Sampler name labels so Chinese (and
+accented Latin) filenames render.  It is generated from the same Noto Sans
+CJK SC (SIL Open Font License 1.1, `LICENSE-NotoSansSC.txt`) static 400
+instance, 14 px, 4 bpp, uncompressed (`bitmap_format = 0`, no
+`CONFIG_LV_USE_FONT_COMPRESSED` required):
+
+```sh
+# Instantiate the Google Fonts variable font at Regular weight
+python3 -m fontTools.varLib.instancer 'NotoSansSC[wght].ttf' wght=400 \
+  -o NotoSansSC-400.ttf
+
+# has characters = GB2312 + Big5 level-1 (8836 hanzi)
+lv_font_conv --size 14 --bpp 4 --format lvgl --font NotoSansSC-400.ttf \
+  -r 0x20-0x7E -r 0xA0-0xFF -r 0x2000-0x206F -r 0x3000-0x303F \
+  -r 0xFF00-0xFFEF --symbols "$(cat hanzi.txt)" --no-kerning --no-compress \
+  --lv-include lvgl.h --lv-font-name font_noto_cjk_14 \
+  -o main/fonts/font_noto_cjk_14.c
+```
+
+The UI applies it as a `fallback` on a per-label copy of the Montserrat font
+(see `ui_dj_browser.c`, `ui_dj_mixer.c`, `ui_sd_browser.c`,
+`ui_beat_sampler.c`), so ASCII stays in Montserrat and only the glyphs
+Montserrat lacks come from Noto.

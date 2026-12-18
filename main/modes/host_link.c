@@ -149,6 +149,18 @@ static void overlay_show(bool show)
     lvgl_port_unlock();
 }
 
+/** The card's contents are (or may be) different: every mode forgets its
+ *  SD-backed banks and asks for what it needs again, as at boot.  Used
+ *  after a sync and when Board C reports the card inserted or taken out. */
+static void reload_card_consumers(void)
+{
+    seq_card_changed();
+    looper_card_changed();
+    beat_sampler_card_changed();
+    freeplay_card_changed();
+    dj_mode_card_changed();
+}
+
 bool host_link_poll(void)
 {
     if (atomic_load(&s_syncing) && !sound_comm_is_alive()) {
@@ -158,15 +170,25 @@ bool host_link_poll(void)
     }
     bool syncing = atomic_load(&s_syncing);
     overlay_show(syncing);
+
+    /* SD socket switch (Board C IO8): inserted or pulled out.  Board C has
+     * already mounted/unmounted; reload what every SD browser and sample
+     * bank shows.  A sync owns the card, so leave its own end-of-sync
+     * reload to deal with any notice that arrives mid-session. */
+    static uint32_t s_sd_status_gen;
+    uint32_t sd_gen = sound_comm_sd_status_generation();
+    if (sd_gen != s_sd_status_gen) {
+        s_sd_status_gen = sd_gen;
+        if (!syncing) {
+            ESP_LOGI(TAG, "SD card %s — reloading card state",
+                     sound_comm_sd_card_present() ? "inserted" : "removed");
+            reload_card_consumers();
+        }
+    }
+
     if (syncing || !atomic_exchange(&s_reload, false)) return syncing;
 
-    /* The card changed and Board C closed its sample banks: forget every
-     * bank, then fetch slot names and the kit again, as at boot. */
     ESP_LOGI(TAG, "reloading after a sync");
-    seq_card_changed();
-    looper_card_changed();
-    beat_sampler_card_changed();
-    freeplay_card_changed();
-    dj_mode_card_changed();
+    reload_card_consumers();
     return false;
 }

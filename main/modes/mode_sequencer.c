@@ -51,6 +51,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "modes/midi_clock.h"
 #include "freertos/FreeRTOS.h"
 #include <string.h>
 #include <stdio.h>
@@ -1250,6 +1251,7 @@ static void record_key_off(uint8_t key)
 
 static void transport_stop(void)
 {
+    midi_clock_out_stop();
     s_transport = SEQ_TRANSPORT_STOP;
     s_rec_armed = false;
     s_start_pending = false;
@@ -1269,6 +1271,9 @@ static void transport_stop(void)
 
 static void transport_start(seq_transport_t t)
 {
+    /* The first step lands on the next pulse that begins a step of this
+     * time signature: tell Board C which tick that is, for a host to follow. */
+    midi_clock_out_start((uint8_t)(12u * pulses_per_step()));
     s_transport = t;
     s_rec_armed = false;
     s_start_pending = true;
@@ -1290,6 +1295,28 @@ static void transport_toggle(void)
         transport_start(SEQ_TRANSPORT_PLAY);
     } else {
         transport_stop();
+    }
+}
+
+void seq_midi_transport(mclk_act_t act)
+{
+    if (mode_nav_is_active()) return;
+    switch (act) {
+    case MCLK_START:
+        transport_start(SEQ_TRANSPORT_PLAY);      /* from the top, on the grid */
+        break;
+    case MCLK_CONTINUE:
+        /* Where the heads are: the next step pulse moves them on. */
+        s_transport = SEQ_TRANSPORT_PLAY;
+        s_rec_armed = false;
+        s_start_pending = false;
+        seq_page_request_refresh();
+        break;
+    case MCLK_STOP:
+        transport_stop();
+        break;
+    case MCLK_NONE:
+        break;
     }
 }
 
@@ -2290,6 +2317,7 @@ void seq_mode_enter(void)
 
 void seq_mode_exit(void)
 {
+    midi_clock_out_stop();
     s_transport = SEQ_TRANSPORT_STOP;
     s_rec_armed = false;
     s_start_pending = false;
@@ -2433,7 +2461,7 @@ void seq_poll(void)
 
 seq_transport_t seq_get_transport(void) { return s_transport; }
 bool seq_rec_is_armed(void) { return s_rec_armed; }
-uint16_t seq_get_bpm(void) { return s_bpm; }
+uint16_t seq_get_bpm(void) { return midi_clock_bpm(s_bpm); }
 uint8_t  seq_get_ts_index(void) { return s_ts_idx; }
 bool     seq_sampling_is_free(void) { return s_free_mode; }
 

@@ -22,6 +22,7 @@ typedef enum {
     MIDI_ACT_SUSTAIN,        /* value = 0 or 1                         */
     MIDI_ACT_PATCH,          /* value = patch 0..359                   */
     MIDI_ACT_PARAM,          /* param = PARAM_*, value = 0..127        */
+    MIDI_ACT_PART,           /* part mix: param = PARAM_PART_*, value = 0..127 */
     MIDI_ACT_ALL_NOTES_OFF,
     MIDI_ACT_RESET_CONTROLLERS,
     MIDI_ACT_STATE_REQUEST,  /* the host asks what everything is set to */
@@ -45,6 +46,18 @@ typedef struct {
 
 #define MIDI_CC_PARAM_COUNT 11
 extern const midi_cc_param_t MIDI_CC_PARAMS[MIDI_CC_PARAM_COUNT];
+
+/** Part mix a host sets with CC7 (volume), CC11 (expression) and CC10 (pan).
+ *  Neutral = the unit as it sounds without a host. */
+#define MIDI_PART_COUNT 3
+#define MIDI_PART_VOLUME_NEUTRAL     127
+#define MIDI_PART_EXPRESSION_NEUTRAL 127
+#define MIDI_PART_PAN_NEUTRAL        64
+
+/** Index into the part mix for a PARAM_PART_* id, or -1. */
+int midi_part_index(uint8_t param);
+/** The neutral value of part `index` (0 volume, 1 expression, 2 pan). */
+uint8_t midi_part_neutral(int index);
 
 /** Translate one complete message.  `channel` is 1..16: messages on other
  *  channels do nothing.  `bank` holds the last CC0 value and is updated. */
