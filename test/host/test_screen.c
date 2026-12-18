@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mirror/screen_draw.h"
 #include "mirror/screen_msg.h"
 #include "mirror/screen_stream.h"
 #include "mirror/screen_text.h"
@@ -416,8 +417,174 @@ static void test_text(void)
     assert(t.full && t.len == 0);
 }
 
+/* ── Objects ───────────────────────────────────────────────────────────── */
+
+static void expect_record(const screen_draw_obj_t *o, const uint8_t *want, size_t n)
+{
+    uint8_t out[SCREEN_DRAW_RECORD_MAX];
+    assert(screen_draw_encode(o, out) == n && memcmp(out, want, n) == 0);
+}
+
+static void test_draw_records(void)
+{
+    const uint8_t label[] = { 0x29, 0x1F, 3, 0xFB, 0xFF, 7, 0, 100, 0, 16, 0,
+                              0x1F, 0x00, 255,  0xE0, 0x07, 2,  1, 0x00, 0xF8, 128,
+                              0xFF, 0x7F,  200,  14, 0xFF, 0xFF, 'C', 'u', 't' };
+    expect_record(&(screen_draw_obj_t){
+        .kind = DRAW_LABEL, .clip = true, .align = 2, .parent = 3,
+        .x = -5, .y = 7, .w = 100, .h = 16, .bg = 0x001F, .bg_opacity = 255,
+        .gradient = 0x07E0, .gradient_dir = 2, .border = { 1, 128, 0xF800 },
+        .radius = 0x7FFF, .opacity = 200, .font = 14, .colour = 0xFFFF, .text = "Cut",
+    }, label, sizeof(label));
+
+    const int16_t pts[] = { 0, 1, -2, 300 };
+    const uint8_t line[] = { 2, 0, 255, 0, 0, 0, 0, 4, 0, 5, 0, 2, 0xFF, 0xFF, 255, 1,
+                             0, 0, 1, 0, 0xFE, 0xFF, 0x2C, 1 };
+    expect_record(&(screen_draw_obj_t){
+        .kind = DRAW_LINE, .parent = 255, .w = 4, .h = 5, .opacity = 255,
+        .stroke = { 2, 255, 0xFFFF }, .rounded = true, .points = pts, .point_count = 2,
+    }, line, sizeof(line));
+
+    const uint8_t arc[] = { 3, 0, 0, 0, 0, 0, 0, 4, 0, 4, 0, 10, 0, 20, 0, 0, 0, 0x68, 1,
+                            0x87, 0, 3, 1, 0, 255, 4, 2, 0, 9 };
+    expect_record(&(screen_draw_obj_t){
+        .kind = DRAW_ARC, .w = 4, .h = 4, .opacity = 255, .angles = { 10, 20, 0, 360, 135 },
+        .stroke = { 3, 255, 1 }, .track = { 4, 9, 2 },
+    }, arc, sizeof(arc));
+
+    const uint8_t bar[] = { 4, 0, 0, 0, 0, 0, 0, 4, 0, 4, 0, 0xF6, 0xFF, 0xCE, 0xFF, 50, 0,
+                            7, 0, 1 };
+    expect_record(&(screen_draw_obj_t){
+        .kind = DRAW_BAR, .w = 4, .h = 4, .opacity = 255, .value = -10, .min = -50,
+        .max = 50, .colour = 7, .from_zero = true,
+    }, bar, sizeof(bar));
+    expect_record(&(screen_draw_obj_t){ .kind = DRAW_HIDDEN, .w = 9 }, (const uint8_t[]){ 5 }, 1);
+}
+
+static void test_draw_limits(void)
+{
+    uint8_t out[SCREEN_DRAW_RECORD_MAX + 64];
+    /* The largest of each kind, with every optional part. */
+    static int16_t pts[2 * 256];
+    for (int i = 0; i < 512; i++) pts[i] = (int16_t)i;
+    char text[600];
+    memset(text, 'x', sizeof(text));
+    text[sizeof(text) - 1] = 0;
+    screen_draw_obj_t o = {
+        .bg_opacity = 1, .gradient_dir = 1, .border = { 1, 1, 1 }, .radius = 1,
+        .opacity = 1, .text = text, .points = pts,
+    };
+    for (int kind = DRAW_OBJ; kind <= DRAW_HIDDEN; kind++) {
+        o.kind = (screen_draw_kind_t)kind;
+        for (size_t n = 0; n <= 256; n++) {
+            o.point_count = n;
+            size_t len = screen_draw_encode(&o, out);
+            assert(len <= SCREEN_DRAW_RECORD_MAX);
+            if (kind == DRAW_LINE && n) {           /* ends where the line ends */
+                assert(out[len - 4] == (uint8_t)(2 * n - 2));
+                if (n <= SCREEN_DRAW_POINTS_MAX) assert(len == 24 + 5 + 4 * n);
+            }
+        }
+    }
+    /* A cut never splits a character: 199 x, then a euro sign. */
+    memcpy(text + SCREEN_DRAW_TEXT_MAX - 1, "\xE2\x82\xAC", 3);
+    o.kind = DRAW_LABEL;
+    size_t len = screen_draw_encode(&o, out);
+    assert(len == 24 + 3 + SCREEN_DRAW_TEXT_MAX - 1 && out[len - 1] == 'x');
+}
+
+/* What a host keeps: the records by slot. */
+static struct { uint8_t rec[SCREEN_DRAW_SLOTS][SCREEN_DRAW_RECORD_MAX]; size_t len[SCREEN_DRAW_SLOTS];
+                int count; } s_host;
+
+static size_t host_take(screen_draw_t *d, int *messages)
+{
+    uint8_t data[SCREEN_TILE_DATA_MAX];
+    size_t n, total = 0;
+    bool done = false;
+    while ((n = screen_draw_next(d, data, sizeof(data))) > 0) {
+        assert(!done && n <= sizeof(data));
+        total += n;
+        (*messages)++;
+        if (data[0] & SCREEN_DRAW_RESET) memset(&s_host, 0, sizeof(s_host));
+        done = data[0] & SCREEN_DRAW_COMMIT;
+        s_host.count = data[1];
+        for (size_t at = 2; at < n;) {
+            uint8_t slot = data[at];
+            size_t len = data[at + 1] | (size_t)data[at + 2] << 8;
+            assert(slot < s_host.count && at + 3 + len <= n);
+            memcpy(s_host.rec[slot], data + at + 3, len);
+            s_host.len[slot] = len;
+            at += 3 + len;
+        }
+    }
+    assert(!screen_draw_pending(d));
+    const screen_draw_list_t *l = &d->list[d->now];
+    assert(total == 0 || s_host.count == l->count);
+    for (int i = 0; i < l->count; i++) {
+        size_t len = (size_t)(l->at[i + 1] - l->at[i]);
+        assert(s_host.len[i] == len && memcmp(s_host.rec[i], l->bytes + l->at[i], len) == 0);
+    }
+    return total;
+}
+
+static void test_draw_changes(void)
+{
+    static screen_draw_t d;
+    screen_draw_init(&d);
+    int messages = 0;
+    char texts[300][12];
+    for (int round = 0; round < 400; round++) {
+        if (round % 50 == 49) screen_draw_restart(&d);
+        int n = round % 7 == 0 ? (int)(rnd() % 300) : 60;
+        screen_draw_begin(&d);
+        for (int i = 0; i < n; i++) {
+            snprintf(texts[i], sizeof(texts[i]), "%u", rnd() % 20 ? (unsigned)i : rnd());
+            int slot = screen_draw_add(&d, &(screen_draw_obj_t){
+                .kind = DRAW_LABEL, .w = 10, .h = 10, .opacity = 255, .text = texts[i] });
+            assert(slot == (i < SCREEN_DRAW_SLOTS ? i : -1));
+        }
+        screen_draw_end(&d);
+        host_take(&d, &messages);
+    }
+    /* The same list again sends nothing; one change sends one record. */
+    for (int round = 0; round < 3; round++) {
+        screen_draw_begin(&d);
+        for (int i = 0; i < 50; i++) {
+            screen_draw_add(&d, &(screen_draw_obj_t){ .kind = DRAW_OBJ, .opacity = 255,
+                            .x = round == 2 && i == 20 ? 1 : 0 });
+        }
+        bool changed = screen_draw_end(&d);
+        messages = 0;
+        size_t sent = host_take(&d, &messages);
+        assert(changed == (round != 1));
+        if (round == 1) assert(sent == 0);
+        if (round == 2) assert(sent == 2 + 3 + 11 && messages == 1);
+    }
+    /* Objects taken away leave a message with no records. */
+    screen_draw_begin(&d);
+    assert(screen_draw_end(&d));
+    messages = 0;
+    assert(host_take(&d, &messages) == 2 && messages == 1 && s_host.count == 0);
+    /* A full arena drops the rest, and says so by slot. */
+    char big[SCREEN_DRAW_TEXT_MAX + 1];
+    memset(big, 'y', SCREEN_DRAW_TEXT_MAX);
+    big[SCREEN_DRAW_TEXT_MAX] = 0;
+    screen_draw_begin(&d);
+    int added = 0;
+    for (int i = 0; i < 254; i++) {
+        added += screen_draw_add(&d, &(screen_draw_obj_t){ .kind = DRAW_LABEL, .text = big }) >= 0;
+    }
+    assert(added > 40 && added < 254);
+    screen_draw_end(&d);
+    host_take(&d, &messages);
+}
+
 int main(void)
 {
+    test_draw_records();
+    test_draw_limits();
+    test_draw_changes();
     test_tile_exact();
     test_tile_lossy();
     test_tile_limits();

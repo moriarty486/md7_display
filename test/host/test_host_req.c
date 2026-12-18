@@ -216,7 +216,8 @@ static void test_screen_subscribe(void)
     assert(host_req_screen(BYTES(USB, 0, 0x18), s_out, &len) == HOST_SCREEN_REFUSED);
 
     /* Untrusted: bad flags, wrong length, a BLE host, bit 7, bad source. */
-    assert(host_req_screen(BYTES(USB, 9, 0x18, 0x04), s_out, &len) == HOST_SCREEN_REFUSED);
+    assert(host_req_screen(BYTES(USB, 9, 0x18, 0x05), s_out, &len) == 5);
+    assert(host_req_screen(BYTES(USB, 9, 0x18, 0x08), s_out, &len) == HOST_SCREEN_REFUSED);
     expect_len(len, BYTES(USB, 9, 0x58, 0x02));
     assert(host_req_screen(BYTES(USB, 9, 0x18), s_out, &len) == HOST_SCREEN_REFUSED);
     expect_len(len, BYTES(USB, 9, 0x58, 0x02));

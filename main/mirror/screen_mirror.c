@@ -17,9 +17,11 @@
 #include "freertos/task.h"
 #include "lvgl.h"
 #include "md7_protocol.h"
+#include "mirror/screen_draw.h"
 #include "mirror/screen_msg.h"
 #include "mirror/screen_stream.h"
 #include "mirror/screen_text.h"
+#include "mirror/screen_walk.h"
 #include "modes/host_link.h"
 #include "modes/mode_settings.h"
 #include "ui/ui_mode_nav.h"
@@ -29,12 +31,16 @@ static const char *TAG = "MIRROR";
 /* Look for new text this often, and send it at most this often. */
 #define STATE_POLL_US     100000
 #define STATE_MIN_US      250000
+/* List the objects at most this often, and only after LVGL drew something. */
+#define DRAW_MIN_US       40000
 
 static atomic_uint s_flags;        /* MD7_SCREEN_*                          */
 static atomic_bool s_restart;      /* a (re)subscribe: whole frame, state   */
 static atomic_bool s_copying;      /* the flush fills the shadow            */
 static uint16_t   *s_shadow;       /* SCREEN_W × SCREEN_H, as LVGL drew it  */
 static screen_stream_t s_stream;
+static atomic_bool s_redrawn;      /* LVGL drew since the last object list  */
+static screen_draw_t *s_draw;      /* in PSRAM, from the first DRAW on      */
 static TaskHandle_t s_task;
 
 /* What the stream costs on the device, logged every STATS_US while on. */
@@ -42,19 +48,23 @@ static TaskHandle_t s_task;
 static volatile uint32_t s_copy_max_us;   /* longest flush copy */
 static struct {
     uint32_t tiles, lossy, states, bytes, encode_max_us, waits;
+    uint32_t walks, draws, walk_max_us;
     int64_t since;
 } s_stats;
 
 void screen_mirror_subscribe(uint8_t flags)
 {
     atomic_store(&s_flags, flags);
-    if (!(flags & MD7_SCREEN_TILES)) atomic_store(&s_copying, false);
+    if (!(flags & MD7_SCREEN_TILES) || (flags & MD7_SCREEN_DRAW)) {
+        atomic_store(&s_copying, false);
+    }
     if (flags) atomic_store(&s_restart, true);
     if (s_task) xTaskNotifyGive(s_task);
 }
 
 void screen_mirror_flush(int x1, int y1, int x2, int y2, const uint8_t *px)
 {
+    atomic_store(&s_redrawn, true);
     if (!atomic_load(&s_copying)) return;
     if (x1 < 0 || y1 < 0 || x2 >= SCREEN_W || y2 >= SCREEN_H || x1 > x2 || y1 > y2) {
         return;
@@ -92,13 +102,48 @@ static bool start_tiles(void)
     return true;
 }
 
-static lv_obj_tree_walk_res_t text_cb(lv_obj_t *obj, void *user)
+/* The host gets the whole object list next. */
+static bool start_draw(void)
 {
-    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return LV_OBJ_TREE_WALK_SKIP_CHILDREN;
-    if (lv_obj_check_type(obj, &lv_label_class) && lv_obj_is_visible(obj)) {
-        screen_text_add(user, lv_label_get_text(obj));
+    if (!s_draw) {
+        s_draw = heap_caps_malloc(sizeof(*s_draw), MALLOC_CAP_SPIRAM);
+        if (!s_draw) {
+            ESP_LOGE(TAG, "no PSRAM for the object list: drawing stays off");
+            atomic_fetch_and(&s_flags, ~(unsigned)MD7_SCREEN_DRAW);
+            return false;
+        }
+        screen_draw_init(s_draw);
     }
-    return LV_OBJ_TREE_WALK_NEXT;
+    screen_draw_restart(s_draw);
+    atomic_store(&s_redrawn, true);
+    return true;
+}
+
+/* The next message of the object list, listing again when that is due. */
+static size_t next_draw(uint8_t *body, int64_t now, int64_t *listed_at)
+{
+    static uint8_t data[SCREEN_TILE_DATA_MAX];
+    if (!screen_draw_pending(s_draw)) {
+        if (now - *listed_at < DRAW_MIN_US || !atomic_exchange(&s_redrawn, false)) return 0;
+        if (!lvgl_port_lock(10)) {
+            atomic_store(&s_redrawn, true);
+            return 0;
+        }
+        int64_t t0 = esp_timer_get_time();
+        screen_walk_objects(s_draw);
+        uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+        lvgl_port_unlock();
+        if (us > s_stats.walk_max_us) s_stats.walk_max_us = us;
+        s_stats.walks++;
+        *listed_at = now;
+    }
+    size_t n = screen_draw_next(s_draw, data, sizeof(data));
+    if (!n) return 0;
+    n = screen_msg_tile(s_stream.frame, 0, 0, SCREEN_W, SCREEN_H, MD7_SCREEN_FMT_DRAW,
+                        data, n, body);
+    s_stream.frame = (uint16_t)((s_stream.frame + 1) & 0x3FFF);
+    s_stats.draws++;
+    return n;
 }
 
 static uint8_t highlighted_row(synthesizer_page_t page)
@@ -108,7 +153,7 @@ static uint8_t highlighted_row(synthesizer_page_t page)
         return (s_settings_cursor >= 0 && s_settings_cursor < MD7_SCREEN_NO_ROW)
                    ? (uint8_t)s_settings_cursor : MD7_SCREEN_NO_ROW;
     case PAGE_MODE_NAV:
-        return (uint8_t)mode_nav_get_selection();
+        return (uint8_t)mode_nav_index_of(mode_nav_get_selection()) & 0x7F;
     default:
         return MD7_SCREEN_NO_ROW;
     }
@@ -121,10 +166,11 @@ static size_t build_state(uint8_t *body)
     screen_text_t t;
     screen_text_init(&t, text, sizeof(text));
     if (!lvgl_port_lock(10)) return 0;
-    lv_obj_tree_walk(lv_screen_active(), text_cb, &t);
-    lv_obj_tree_walk(lv_layer_top(), text_cb, &t);
+    screen_walk_text(&t);
     lvgl_port_unlock();
-    synthesizer_page_t page = synthesizer_app_current_page();
+    /* The Fn menu is an overlay: the page under it stays the current one. */
+    synthesizer_page_t page = mode_nav_is_active() ? PAGE_MODE_NAV
+                                                   : synthesizer_app_current_page();
     return screen_msg_state((uint8_t)synthesizer_app_get_mode(), (uint8_t)page,
                             highlighted_row(page), text, t.len, body);
 }
@@ -140,6 +186,11 @@ static void stats(int64_t now)
                  (unsigned long)s_stats.states, (unsigned long)s_stats.bytes,
                  (long long)((now - s_stats.since) / 1000000), (unsigned long)s_stats.waits,
                  (unsigned long)s_copy_max_us, (unsigned long)s_stats.encode_max_us);
+        if (s_stats.walks) {
+            ESP_LOGI(TAG, "%lu object lists, %lu messages; longest list %lu us",
+                     (unsigned long)s_stats.walks, (unsigned long)s_stats.draws,
+                     (unsigned long)s_stats.walk_max_us);
+        }
     }
     memset(&s_stats, 0, sizeof(s_stats));
     s_stats.since = now;
@@ -155,7 +206,7 @@ static void mirror_task(void *arg)
     uint8_t counter = 0;
     uint32_t state_crc = 0;
     bool state_sent = false;
-    int64_t state_at = 0, state_poll_at = 0;
+    int64_t state_at = 0, state_poll_at = 0, listed_at = 0;
     screen_pace_t pace;
     screen_pace_init(&pace, SCREEN_RATE, SCREEN_BURST, esp_timer_get_time());
     screen_stream_reset(&s_stream);
@@ -170,14 +221,17 @@ static void mirror_task(void *arg)
         }
         if (atomic_exchange(&s_restart, false)) {
             state_sent = false;
-            if ((flags & MD7_SCREEN_TILES) && !start_tiles()) {
+            if (flags & MD7_SCREEN_DRAW) {
+                if (!start_draw()) continue;
+            } else if ((flags & MD7_SCREEN_TILES) && !start_tiles()) {
                 /* LVGL busy building a page: try again shortly. */
                 atomic_store(&s_restart, true);
                 vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
             }
-            ESP_LOGI(TAG, "host subscribed: state %d, tiles %d",
-                     !!(flags & MD7_SCREEN_STATE), !!(flags & MD7_SCREEN_TILES));
+            ESP_LOGI(TAG, "host subscribed: state %d, tiles %d, objects %d",
+                     !!(flags & MD7_SCREEN_STATE), !!(flags & MD7_SCREEN_TILES),
+                     !!(flags & MD7_SCREEN_DRAW));
             continue;
         }
         /* Board C away, or the editor syncing the card: nothing goes. The
@@ -204,7 +258,9 @@ static void mirror_task(void *arg)
                     }
                 }
             }
-            if (!body_len && (flags & MD7_SCREEN_TILES) && atomic_load(&s_copying)) {
+            if (!body_len && (flags & MD7_SCREEN_DRAW) && s_draw) {
+                body_len = next_draw(body, now, &listed_at);
+            } else if (!body_len && (flags & MD7_SCREEN_TILES) && atomic_load(&s_copying)) {
                 screen_rect_t r;
                 bool lossy;
                 int64_t t0 = esp_timer_get_time();

@@ -1,7 +1,8 @@
 /*
  * screen_mirror.h — the MD-7's screen for the SysEx editor (spec §7):
  * SCREEN_STATE (mode, page, highlighted row and the text on screen) and
- * SCREEN_TILE (the pixels), sent only while a USB host has subscribed.
+ * SCREEN_TILE (the pixels, or the objects LVGL draws: screen_draw.h), sent
+ * only while a USB host has subscribed.
  *
  * Nothing here may slow the device down.  The LVGL flush only copies the
  * redrawn area into a shadow frame in PSRAM, and only while tiles are on;

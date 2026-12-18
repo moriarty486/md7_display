@@ -123,7 +123,7 @@ int host_req_screen(const uint8_t *data, size_t n, uint8_t *out,
     out[1] = seq;
     out[2] = (uint8_t)(MD7_HOST_SCREEN_SUBSCRIBE + REPLY);
     *out_len = 4;
-    const uint8_t all = MD7_SCREEN_STATE | MD7_SCREEN_TILES;
+    const uint8_t all = MD7_SCREEN_STATE | MD7_SCREEN_TILES | MD7_SCREEN_DRAW;
     if (n != 4 || (data[3] & ~all)) {
         out[3] = ERR_BAD_FORMAT;
         return HOST_SCREEN_REFUSED;

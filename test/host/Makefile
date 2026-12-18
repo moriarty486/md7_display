@@ -5,7 +5,8 @@ CFLAGS = -std=c11 -O1 -g -Wall -Wextra -Werror \
          -I../../main/modes -I../../../md7_protocol/include
 
 MIRROR = ../../main/mirror/screen_tile.c ../../main/mirror/screen_msg.c \
-         ../../main/mirror/screen_stream.c ../../main/mirror/screen_text.c
+         ../../main/mirror/screen_stream.c ../../main/mirror/screen_text.c \
+         ../../main/mirror/screen_draw.c
 MIRROR_H = $(MIRROR:.c=.h) ../../../md7_protocol/include/md7_protocol.h
 
 test: build/test_midi_in_map build/test_midi_echo build/test_host_req build/test_screen
