@@ -5,6 +5,7 @@
 
 #include "lvgl.h"
 #include "mirror/screen_tile.h"
+#include "ui/ui_paint.h"
 
 #define POINTS_MAX 256
 
@@ -97,6 +98,33 @@ static screen_draw_stroke_t arc_stroke(lv_obj_t *o, lv_part_t part)
     };
 }
 
+typedef struct {
+    screen_draw_t *d;
+    uint8_t parent;
+    lv_area_t from;
+} painted_t;
+
+/* A box an object paints itself, listed as if it were a child. */
+static void add_painted(void *ctx, const lv_draw_rect_dsc_t *dsc, const lv_area_t *area)
+{
+    painted_t *p = ctx;
+    screen_draw_add(p->d, &(screen_draw_obj_t){
+        .kind = DRAW_OBJ,
+        .parent = p->parent,
+        .x = area->x1 - p->from.x1, .y = area->y1 - p->from.y1,
+        .w = lv_area_get_width(area), .h = lv_area_get_height(area),
+        .bg_opacity = dsc->bg_opa,
+        .bg = lv_color_to_u16(dsc->bg_color),
+        .radius = dsc->radius,
+        .opacity = LV_OPA_COVER,
+        .border = {
+            .width = (uint8_t)LV_CLAMP(0, dsc->border_width, 255),
+            .colour = lv_color_to_u16(dsc->border_color),
+            .opacity = dsc->border_opa,
+        },
+    });
+}
+
 static void list_object(lv_obj_t *o, int parent, const lv_area_t *from, void *user)
 {
     screen_draw_t *d = user;
@@ -170,7 +198,10 @@ static void list_object(lv_obj_t *o, int parent, const lv_area_t *from, void *us
         r.from_zero = lv_bar_get_mode(o) == LV_BAR_MODE_SYMMETRICAL;
     }
     int slot = screen_draw_add(d, &r);
-    if (slot >= 0) children(o, slot, &a, list_object, d);
+    if (slot < 0) return;
+    ui_painter_t painter = ui_paint_of(o);
+    if (painter) painter(o, add_painted, &(painted_t){ d, (uint8_t)slot, a });
+    children(o, slot, &a, list_object, d);
 }
 
 void screen_walk_objects(screen_draw_t *d)

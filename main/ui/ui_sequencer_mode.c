@@ -30,6 +30,7 @@
  * again (double-tapping another AUX switches straight to that popup).
  */
 #include "ui_sequencer_mode.h"
+#include "ui/ui_paint.h"
 #include "modes/mode_sequencer.h"
 #include "modes/mode_sfx.h"          /* sfx_get_patch_name */
 #include "esp_lvgl_port.h"
@@ -358,10 +359,8 @@ static void strip_layout(uint16_t loop, lv_coord_t strip_w,
 }
 
 /** Paint one track's strip straight from the live sequencer state. */
-static void strip_draw_event(lv_event_t *e)
+static void strip_paint(lv_obj_t *obj, ui_paint_rect_t rect, void *ctx)
 {
-    lv_obj_t *obj = lv_event_get_target(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
     uint8_t t = (uint8_t)(uintptr_t)lv_obj_get_user_data(obj);
     if (t >= SEQ_TRACKS) return;
 
@@ -445,7 +444,7 @@ static void strip_draw_event(lv_event_t *e)
         a.x2 = a.x1 + cw - 1;
         a.y1 = coords.y1;
         a.y2 = coords.y2;
-        lv_draw_rect(layer, &dsc, &a);
+        rect(ctx, &dsc, &a);
     }
 
     /* One bright line per bar, exactly as the looper marks its boundaries.
@@ -465,7 +464,7 @@ static void strip_draw_event(lv_event_t *e)
             a.x2 = a.x1;
             a.y1 = coords.y1;
             a.y2 = coords.y2;
-            lv_draw_rect(layer, &line, &a);
+            rect(ctx, &line, &a);
         }
     }
 }
@@ -548,8 +547,7 @@ void sequencer_mode_page_create(lv_obj_t *parent)
         lv_obj_clear_flag(s_strip[t], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_scrollbar_mode(s_strip[t], LV_SCROLLBAR_MODE_OFF);
         lv_obj_set_user_data(s_strip[t], (void *)(uintptr_t)t);
-        lv_obj_add_event_cb(s_strip[t], strip_draw_event,
-                            LV_EVENT_DRAW_MAIN, NULL);
+        ui_paint_attach(s_strip[t], strip_paint);
     }
 
     /* ── M1 readout, on the header line: the step under the wheel, how long
