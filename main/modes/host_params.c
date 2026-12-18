@@ -15,6 +15,7 @@
 #include "hw/board_led.h"
 #include "modes/host_link.h"
 #include "modes/host_req.h"
+#include "modes/mode_diag.h"
 #include "modes/mode_freeplay.h"
 #include "modes/mode_settings.h"
 #include "modes/mode_sfx.h"
@@ -46,6 +47,7 @@ static int64_t       s_usb_audio_at_us;    /* 0 = nothing waiting       */
 static bool          s_usb_audio_wanted;
 static int64_t       s_octave_until_us;
 static int8_t        s_octave_target;
+static synth_mode_t  s_mode_wanted = SYNTH_MODE_COUNT;   /* COUNT = none */
 static bool          s_bent;               /* the host left bend off-centre */
 
 static bool in_free_play(void)
@@ -145,7 +147,22 @@ static bool set(void *ctx, uint8_t page, uint8_t id, int16_t value)
     return true;
 }
 
-static const host_params_io_t IO = { .get = get, .set = set };
+static host_mode_t set_mode(void *ctx, uint8_t mode)
+{
+    (void)ctx;
+    if (mode >= SYNTH_MODE_COUNT || mode_nav_index_of((synth_mode_t)mode) < 0) {
+        return HOST_MODE_UNKNOWN;
+    }
+    /* Fn would not change the mode now either, or the player is choosing. */
+    if (host_link_syncing() || mode_nav_is_active() || diag_mode_is_active() ||
+        (synthesizer_app_get_mode() == SYNTH_MODE_SETTINGS && settings_is_calibrating())) {
+        return HOST_MODE_BUSY;
+    }
+    s_mode_wanted = (synth_mode_t)mode;
+    return HOST_MODE_OK;
+}
+
+static const host_params_io_t IO = { .get = get, .set = set, .set_mode = set_mode };
 
 void host_params_init(void)
 {
@@ -182,6 +199,14 @@ void host_params_poll(void)
         uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
         size_t len = host_req_handle(&s_req, &IO, r.data, r.len, now_ms, out);
         if (len) sound_comm_send(CMD_HOST_RSP, out, len);
+    }
+    /* After the replies: a switch can wait a second for the discs.  The last
+     * one asked for wins. */
+    if (s_mode_wanted != SYNTH_MODE_COUNT) {
+        synth_mode_t mode = s_mode_wanted;
+        s_mode_wanted = SYNTH_MODE_COUNT;
+        ESP_LOGI(TAG, "host: mode -> %s", synthesizer_app_mode_name(mode));
+        synthesizer_app_set_mode(mode);
     }
 
     int64_t now = esp_timer_get_time();

@@ -21,12 +21,16 @@
 /* A host resends within 1 s; after this the same bytes are a new request. */
 #define HOST_REPEAT_MS      5000
 
+typedef enum { HOST_MODE_OK, HOST_MODE_BUSY, HOST_MODE_UNKNOWN } host_mode_t;
+
 typedef struct {
     void *ctx;
     /* The value of a parameter that exists. */
     int16_t (*get)(void *ctx, uint8_t page, uint8_t id);
     /* Apply an in-range value.  False = can't just now (NAK busy). */
     bool (*set)(void *ctx, uint8_t page, uint8_t id, int16_t value);
+    /* Switch to a mode once the reply has gone. */
+    host_mode_t (*set_mode)(void *ctx, uint8_t mode);
 } host_params_io_t;
 
 typedef struct {

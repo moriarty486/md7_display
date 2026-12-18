@@ -31,7 +31,18 @@ static bool set(void *ctx, uint8_t page, uint8_t id, int16_t v)
     return true;
 }
 
-static const host_params_io_t IO = { .get = get, .set = set };
+static host_mode_t s_mode_answer;
+static int         s_mode, s_mode_calls;
+
+static host_mode_t set_mode(void *ctx, uint8_t mode)
+{
+    (void)ctx;
+    s_mode = mode;
+    s_mode_calls++;
+    return s_mode_answer;
+}
+
+static const host_params_io_t IO = { .get = get, .set = set, .set_mode = set_mode };
 static host_req_t s_h;
 static uint8_t s_out[HOST_RSP_MAX];
 static uint32_t s_now;
@@ -111,6 +122,26 @@ static void test_errors(void)
     static uint8_t big[HOST_RSP_MAX + 1];
     assert(run(big, sizeof(big)) == 0);
     assert(s_sets == 0);
+}
+
+static void test_mode(void)
+{
+    reset();
+    s_mode_calls = 0;
+    s_mode_answer = HOST_MODE_OK;
+    expect_len(run(BYTES(USB, 1, 0x19, 4)), BYTES(USB, 1, 0x59, 0x00, 4));
+    assert(s_mode == 4 && s_mode_calls == 1);
+    expect_len(run(BYTES(BLE, 1, 0x19, 0)), BYTES(BLE, 1, 0x59, 0x00, 0));
+    s_mode_answer = HOST_MODE_BUSY;
+    expect_len(run(BYTES(USB, 2, 0x19, 4)), BYTES(USB, 2, 0x59, 0x04));
+    s_mode_answer = HOST_MODE_UNKNOWN;
+    expect_len(run(BYTES(USB, 3, 0x19, 0x7F)), BYTES(USB, 3, 0x59, 0x07));
+    assert(s_mode_calls == 4);
+    expect_len(run(BYTES(USB, 4, 0x19)), BYTES(USB, 4, 0x59, 0x02));
+    expect_len(run(BYTES(USB, 5, 0x19, 1, 1)), BYTES(USB, 5, 0x59, 0x02));
+    assert(run(BYTES(USB, 6, 0x19, 0x84)) == 0);
+    assert(run(BYTES(USB, 0, 0x19, 4)) == 0);
+    assert(s_mode_calls == 4);
 }
 
 static void test_busy_is_not_remembered(void)
@@ -243,6 +274,7 @@ int main(void)
     test_get_set();
     test_clamps();
     test_errors();
+    test_mode();
     test_busy_is_not_remembered();
     test_repeat();
     test_dump();

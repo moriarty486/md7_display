@@ -143,6 +143,18 @@ static size_t answer(host_req_t *h, const host_params_io_t *io,
     uint8_t source = data[0], cmd = data[2];
     const uint8_t *p = data + 3;
     size_t len = n - 3;
+
+    if (cmd == MD7_HOST_MODE_SET) {
+        if (len != 1) {
+            out[3] = ERR_BAD_FORMAT;
+            return 4;
+        }
+        host_mode_t did = io->set_mode(io->ctx, p[0]);
+        out[3] = did == HOST_MODE_OK     ? STATUS_OK
+                 : did == HOST_MODE_BUSY ? ERR_BUSY : ERR_NOT_FOUND;
+        out[4] = p[0];
+        return did == HOST_MODE_OK ? 5 : 4;
+    }
     size_t want = cmd == MD7_HOST_PARAM_SET ? 4 : 2;
 
     if (cmd != MD7_HOST_PARAM_GET && cmd != MD7_HOST_PARAM_SET &&
