@@ -46,6 +46,7 @@
 #include "ui/ui_mic.h"
 #include "modes/host_link.h"
 #include "modes/host_params.h"
+#include "mirror/screen_mirror.h"
 #include "state/synth_state.h"
 #include "input/piano_keyboard.h"
 #include "ui/ui_components.h"
@@ -3078,6 +3079,8 @@ static void app_flush_cb(lv_display_t *disp, const lv_area_t *area,
         len -= sz;
     }
 
+    /* The editor's screen mirror, if one is open: a copy, nothing more. */
+    screen_mirror_flush(area->x1, area->y1, area->x2, area->y2, px_map);
     lv_display_flush_ready(disp);
 }
 
@@ -3172,6 +3175,7 @@ esp_err_t synthesizer_app_init(void) {
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Sound comm init failed: %s", esp_err_to_name(ret));
     }
+    screen_mirror_init();
     boot_bar_set(15);
 
     /* 7. LED strip */
