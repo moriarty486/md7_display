@@ -10,6 +10,7 @@
  * Pure view — all state lives in mode_beat_sampler.c.
  */
 #include "ui_mic.h"
+#include "ui/ui_paint.h"
 #include "esp_lvgl_port.h"
 #include <stdio.h>
 #include <string.h>
@@ -57,10 +58,8 @@ static lv_obj_t *mic_label(lv_obj_t *parent, const char *txt, uint32_t color,
 
 /* The 24 meter segments are drawn from ONE object (a per-segment object
  * set exhausted LVGL's internal pool once already — see the trim page). */
-static void meter_draw_cb(lv_event_t *e)
+static void meter_paint(lv_obj_t *obj, ui_paint_rect_t rect, void *ctx)
 {
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_obj_t *obj = lv_event_get_target(e);
     lv_area_t oc;
     lv_obj_get_coords(obj, &oc);
     lv_draw_rect_dsc_t dsc;
@@ -76,7 +75,7 @@ static void meter_draw_cb(lv_event_t *e)
         a.y1 = oc.y1;
         a.x2 = a.x1 + 13;
         a.y2 = a.y1 + 15;
-        lv_draw_rect(layer, &dsc, &a);
+        rect(ctx, &dsc, &a);
     }
 }
 
@@ -124,7 +123,7 @@ void mic_page_create(lv_obj_t *parent)
     lv_obj_set_style_border_width(s_meter, 0, 0);
     lv_obj_set_style_pad_all(s_meter, 0, 0);
     lv_obj_clear_flag(s_meter, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_meter, meter_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
+    ui_paint_attach(s_meter, meter_paint);
 
     s_input = mic_label(parent, "INPUT USB MIC - 48 kHz - MONO", C_TEXT_IDLE,
                         &lv_font_montserrat_14);
