@@ -457,3 +457,162 @@ td .idx {
   color: #d8eae6;
   font-weight: 600;
 }
+
+/* ── Screen ────────────────────────────────────────
+   The rules above lay the manual out on A4 for print and PDF. On screens the
+   same markup reflows to the viewport, so text stays at a readable size and
+   artwork scales instead of needing pinch-zoom. Sizes are px so they do not
+   ride on the print pt scale. */
+@media screen {
+  body { font-size: 16px; line-height: 1.55; max-width: 1320px; margin: 0 auto; padding: 0 16.5px; }
+  .chapter, .back { width: 100%; height: auto; min-height: 0; break-before: auto; break-after: auto; }
+
+  .chapter { padding: 35px 0 22px; }
+  .chapter + .chapter { border-top: 1px solid rgba(255, 255, 255, 0.07); margin-top: 19px; }
+  .back { padding: 35px 0; }
+  .cols2 { column-count: 1; }
+  .cmap-wrap, .figure.narrow { width: 100%; }
+  .cont.break { break-before: auto; margin-top: 26px; }
+
+  h1 { font-size: clamp(27px, 5vw, 37px); }
+  h2 { font-size: clamp(19px, 3.4vw, 23px); margin-top: 32px; }
+  h3 { font-size: 17px; }
+  .lead { font-size: 17px; }
+  .small, .tiny { font-size: 13.5px; }
+  .caption, .fig-label, .map-legend, .fig-grid .cap { font-size: 13px; }
+  .callout { font-size: 15px; }
+  .card p, .quick span { font-size: 15px; }
+  .figure img { max-height: none; height: auto; }
+
+  /* Wide tables scroll sideways instead of squeezing their columns. */
+  table { display: block; overflow-x: auto; font-size: 14px; -webkit-overflow-scrolling: touch; }
+  th, td { padding: 7px 10px; }
+  table.modes td:first-child, .spec td:first-child { width: auto; min-width: 104px; }
+
+  .cards, .fig-grid, .quick { grid-template-columns: 1fr; }
+
+  /* Media must never stretch a grid, column or flex box past the viewport. */
+  img, svg, canvas, .cmap { max-width: 100%; }
+  .figure, .fig-grid, .cards, .quick, .cols2, .cmap-wrap, .fig-grid > * { min-width: 0; max-width: 100%; }
+
+  .manual-main > .chapter:first-child { padding-top: 0; }
+}
+
+@media screen and (min-width: 750px) {
+  body { font-size: 17px; padding: 0 55px; }
+  .cards, .fig-grid { grid-template-columns: 1fr 1fr; }
+}
+
+@media screen and (min-width: 990px) {
+  .quick { grid-template-columns: repeat(3, 1fr); }
+  .cols2 { column-count: 2; }
+}
+
+/* ── Contents rail ─────────────────────────────────
+   A directory beside the chapters, built like the specification page's
+   Contents box. The rail is for reading on screen; print keeps the A4 flow
+   with the rail removed. */
+.manual-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.manual-main {
+  min-width: 0;
+}
+
+.manual-toc {
+  margin: 0 0 26px;
+  padding: 15px 18px 16px;
+  border: 1px solid var(--line);
+}
+
+.manual-toc__title {
+  margin: 0 0 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.manual-toc__list,
+.manual-toc__sub {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.manual-toc__list {
+  columns: 2;
+  column-gap: 24px;
+}
+
+.manual-toc__item {
+  margin: 0 0 7px;
+  font-size: 13px;
+  line-height: 1.4;
+  break-inside: avoid;
+}
+
+.manual-toc__item:last-child { margin-bottom: 0; }
+
+.manual-toc a {
+  color: #b7cad4;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.manual-toc a:hover,
+.manual-toc a:focus-visible {
+  color: var(--ink);
+  border-bottom-color: currentColor;
+}
+
+.manual-toc__num {
+  margin-right: 4px;
+  color: var(--teal);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.manual-toc__sub {
+  margin: 6px 0 2px 2px;
+  padding-left: 11px;
+  border-left: 1px solid var(--line);
+}
+
+.manual-toc__sub .manual-toc__item {
+  margin-bottom: 5px;
+  font-size: 12.5px;
+}
+
+.manual-toc__sub a { color: var(--muted); }
+
+.manual-toc__sub a:hover,
+.manual-toc__sub a:focus-visible { color: var(--ink); }
+
+@media screen and (min-width: 990px) {
+  .manual-layout {
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 48px;
+    align-items: start;
+  }
+
+  .manual-toc {
+    position: sticky;
+    top: 20px;
+    margin: 0;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+  }
+
+  .manual-toc__list { columns: 1; }
+}
+
+@media print {
+  .manual-layout { display: block; }
+  .manual-toc { display: none; }
+}
