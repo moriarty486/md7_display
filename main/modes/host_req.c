@@ -46,9 +46,30 @@ static const range_t SETTINGS[MD7_SETTING_COUNT] = {
     [MD7_SETTING_MIC_GAIN]       = { 0, 100 },
 };
 
-static const struct { const range_t *params; uint8_t count; } PAGES[] = {
-    [MD7_PAGE_SOUND]    = { SOUND, MD7_SOUND_COUNT },
-    [MD7_PAGE_SETTINGS] = { SETTINGS, MD7_SETTING_COUNT },
+static const range_t MIDI[MD7_MIDI_COUNT] = {
+    [MD7_MIDI_BLUETOOTH]  = { 0, 1 },
+    [MD7_MIDI_USB]        = { 0, 1 },
+    [MD7_MIDI_CHANNEL]    = { 1, 16 },
+    [MD7_MIDI_M0_FEEL]    = { 0, 4 },
+    [MD7_MIDI_M0_FEATURE] = { 0, 4 },
+    [MD7_MIDI_M1_FEEL]    = { 0, 4 },
+    [MD7_MIDI_M1_FEATURE] = { 0, 4 },
+};
+
+static const range_t VOLUMES[MD7_VOLUME_COUNT] = {
+    [MD7_VOLUME_SPEAKER]   = { 0, 100 },
+    [MD7_VOLUME_HEADPHONE] = { 0, 100 },
+    [MD7_VOLUME_USB]       = { 0, 100 },
+};
+
+/* first is the page's place in `heard`: the counts before it. */
+static const struct { const range_t *params; uint8_t count, first; } PAGES[] = {
+    [MD7_PAGE_SOUND]    = { SOUND, MD7_SOUND_COUNT, 0 },
+    [MD7_PAGE_SETTINGS] = { SETTINGS, MD7_SETTING_COUNT, MD7_SOUND_COUNT },
+    [MD7_PAGE_MIDI]     = { MIDI, MD7_MIDI_COUNT,
+                            MD7_SOUND_COUNT + MD7_SETTING_COUNT },
+    [MD7_PAGE_VOLUMES]  = { VOLUMES, MD7_VOLUME_COUNT,
+                            MD7_SOUND_COUNT + MD7_SETTING_COUNT + MD7_MIDI_COUNT },
 };
 #define PAGE_COUNT (sizeof(PAGES) / sizeof(PAGES[0]))
 
@@ -62,8 +83,10 @@ static void put_s14(uint8_t *out, int16_t v)
 /* The page and id of a flat index into `heard`. */
 static void address(uint8_t i, uint8_t *page, uint8_t *id)
 {
-    *page = i < MD7_SOUND_COUNT ? MD7_PAGE_SOUND : MD7_PAGE_SETTINGS;
-    *id = i < MD7_SOUND_COUNT ? i : (uint8_t)(i - MD7_SOUND_COUNT);
+    uint8_t p = 0;
+    while (p + 1 < PAGE_COUNT && i >= PAGES[p + 1].first) p++;
+    *page = p;
+    *id = (uint8_t)(i - PAGES[p].first);
 }
 
 static void listen(host_req_t *h, const host_params_io_t *io)
@@ -99,7 +122,7 @@ size_t host_req_caps(uint8_t source, uint8_t *out)
     out[1] = 0;                       /* not a reply */
     out[2] = MD7_HOST_CAPS;
     out[3] = MD7_HOST_CAP_PARAMS | MD7_HOST_CAP_SCREEN_STATE |
-             MD7_HOST_CAP_SCREEN_TILES;
+             MD7_HOST_CAP_SCREEN_TILES | MD7_HOST_CAP_PAGES_2_3;
     out[4] = 0;
     return 5;
 }
@@ -202,7 +225,7 @@ static size_t answer(host_req_t *h, const host_params_io_t *io,
         }
         value = io->get(io->ctx, page, id);
         if (source == SRC_USB) {      /* not echoed to the host that set it */
-            h->heard[page == MD7_PAGE_SOUND ? id : MD7_SOUND_COUNT + id] = value;
+            h->heard[PAGES[page].first + id] = value;
         }
     } else {
         value = io->get(io->ctx, page, id);

@@ -85,6 +85,12 @@ uint8_t synthesizer_app_current_nav_volume(void);
 /** Active output: 0 = speaker, 1 = headphone, 2 = USB. */
 uint8_t synthesizer_app_current_nav_output(void);
 
+/** Volume of the mode showing for an output (0 speaker, 1 headphone, 2 USB),
+ *  as the SysEx editor reads and writes it.  A set is ignored in a mode with
+ *  no volume and while the mode menu is open. */
+uint8_t synthesizer_app_get_output_vol(uint8_t output);
+void synthesizer_app_set_output_vol(uint8_t output, uint8_t vol);
+
 /** USB mic input gain (0-100, persisted; 50 = 2x board default) — the
  *  value the mic page's M1 knob edits. */
 uint8_t synthesizer_app_get_mic_vol(void);

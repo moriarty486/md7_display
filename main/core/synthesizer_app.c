@@ -242,6 +242,38 @@ uint8_t synthesizer_app_current_nav_output(void)
     return (uint8_t)nav_active_volume_kind();
 }
 
+/* The SysEx editor's volumes: the mode showing, one per output (0 speaker,
+ * 1 headphone, 2 USB).  Settings has no volume of its own, so the mirrors are
+ * what the unit is playing at. */
+uint8_t synthesizer_app_get_output_vol(uint8_t output)
+{
+    if (output == 2) return s_synth_state.usb_vol;
+    return output == 1 ? s_synth_state.hp_vol : s_synth_state.speaker_vol;
+}
+
+void synthesizer_app_set_output_vol(uint8_t output, uint8_t vol)
+{
+    /* The mode menu is editing a mode's volume with M1. */
+    if (vol > 100 || output > 2 || !mode_has_volume(s_current_mode) ||
+        mode_nav_is_active()) {
+        return;
+    }
+    if (output == 2) {
+        s_synth_state.usb_vol = vol;
+        s_synth_state.mode_usb_vol[s_current_mode] = vol;
+        sound_comm_set_usb_vol(vol);
+    } else if (output == 1) {
+        s_synth_state.hp_vol = vol;
+        s_synth_state.mode_hp_vol[s_current_mode] = vol;
+        sound_comm_set_hp_vol(vol);
+    } else {
+        s_synth_state.speaker_vol = vol;
+        s_synth_state.mode_spk_vol[s_current_mode] = vol;
+        sound_comm_set_speaker_vol(vol);
+    }
+    synthesizer_app_save_hw_deferred();
+}
+
 /* ── USB mic input gain (mic page M1 knob) ── */
 uint8_t synthesizer_app_get_mic_vol(void)
 {
