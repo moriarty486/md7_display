@@ -1822,6 +1822,16 @@ static void aux_poll_one(uint8_t i, bool pressed)
  *  Lifecycle
  * ═══════════════════════════════════════════════ */
 
+/* Effect values that leave a track's patch as it is. */
+static const uint8_t s_fx_default[SEQ_FX_COUNT] = {
+    [SEQ_FX_ATK]   = 0,
+    [SEQ_FX_LPF]   = 127,
+    [SEQ_FX_HPF]   = 0,
+    [SEQ_FX_PITCH] = 64,
+    [SEQ_FX_REL]   = 0,
+    [SEQ_FX_PAN]   = 64,
+};
+
 /* Defaults, applied once: every track is a 1-bar NOTES track on patch 0
  * (Junos "Brass Set 1"); FX start at "untouched" values. */
 static void defaults_init(void)
@@ -1836,12 +1846,7 @@ static void defaults_init(void)
         s_tracks[t].patch  = 0;
         s_tracks[t].volume = 127;
         s_tracks[t].muted  = false;
-        s_tracks[t].fx[SEQ_FX_ATK]   = 0;
-        s_tracks[t].fx[SEQ_FX_LPF]   = 127;
-        s_tracks[t].fx[SEQ_FX_HPF]   = 0;
-        s_tracks[t].fx[SEQ_FX_PITCH] = 64;
-        s_tracks[t].fx[SEQ_FX_REL]   = 0;
-        s_tracks[t].fx[SEQ_FX_PAN]   = 64;
+        memcpy(s_tracks[t].fx, s_fx_default, sizeof(s_tracks[t].fx));
         for (int k = 0; k < SEQ_KEYS; k++) {
             s_tracks[t].kit[k].kind = SEQ_KIT_NONE;
             s_tracks[t].kit[k].val  = 0;
@@ -2026,12 +2031,12 @@ static void seq_state_load(void)
     if (err != ESP_OK || sz < 7) { free(buf); return; }
 
     seq_rd_t r = { buf, 0, sz, false };
-    if (rd8(&r) != SEQ_NVS_VER) return;
+    if (rd8(&r) != SEQ_NVS_VER) { free(buf); return; }
     uint8_t sel = rd8(&r);
     uint16_t bpm = rd16(&r);
     uint8_t ts = rd8(&r);
     uint8_t free_mode = rd8(&r);
-    if (r.bad) return;
+    if (r.bad) { free(buf); return; }
 
     if (bpm >= SEQ_BPM_MIN && bpm <= SEQ_BPM_MAX) s_bpm = bpm;
     if (ts < SEQ_TS_COUNT) s_ts_idx = ts;
@@ -2048,7 +2053,14 @@ static void seq_state_load(void)
         tr->patch  = rd16(&r);
         tr->volume = rd8(&r);
         tr->muted  = (rd8(&r) != 0);
-        for (int i = 0; i < SEQ_FX_COUNT; i++) tr->fx[i] = rd8(&r);
+        for (int i = 0; i < SEQ_FX_COUNT; i++) {
+            tr->fx[i] = rd8(&r);
+            if (tr->fx[i] > 127) tr->fx[i] = 127;
+            /* The blob does not say which effects were touched, and only
+             * touched ones are sent to Board C: anything off its default was.
+             * A value past the end of a short blob is not one to send. */
+            tr->fx_touched[i] = !r.bad && tr->fx[i] != s_fx_default[i];
+        }
         for (int k = 0; k < SEQ_KEYS; k++) {
             tr->kit[k].kind = rd8(&r);
             tr->kit[k].val  = rd16(&r);
@@ -2062,7 +2074,7 @@ static void seq_state_load(void)
         if (tr->volume > 127) tr->volume = 127;
         if (tr->patch > 257) tr->patch = 0;
         for (int k = 0; k < SEQ_KEYS; k++) {
-            if (tr->kit[k].kind > SEQ_KIT_WAV) tr->kit[k].kind = SEQ_KIT_NONE;
+            if (tr->kit[k].kind > SEQ_KIT_DRUM) tr->kit[k].kind = SEQ_KIT_NONE;
         }
 
         /* Wipe the pattern, then replay the stored runs. */
