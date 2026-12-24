@@ -9,9 +9,9 @@
  * Controls:
  *   M0  — left 180°: select track (4 zones); right 180°: select FX
  *         parameter (ATK/LPF/HPF/PITCH/REL/PAN, 6 zones), 24 detents.
- *   M1  — track head: 60 steps/rev (6°/step).  Driven by the beat
- *         grid (step = beat of the time signature); can be nudged at
- *         any time.  STOP = edit cursor, PLAY/REC = playhead.
+ *   M1  — track head: one detent per step.  Driven by the 16th-note
+ *         grid (step = one 16th note at the master BPM); can be nudged
+ *         at any time.  STOP = edit cursor, PLAY/REC = playhead.
  *   Keys— play the selected track live; in REC they are recorded into
  *         the selected track's loop; in STOP they toggle events at the
  *         cursor step.

@@ -3,10 +3,11 @@
  *
  * Musical model
  * -------------
- *   step      = one beat of the time signature (4/4 → quarter, 9/8 →
- *               eighth, 2/2 → half).  A bar is `numerator` steps.
+ *   step      = one sixteenth note at the master BPM (125 ms at 120 BPM,
+ *               8 steps/s).  A bar is `numerator × 16 / denominator`
+ *               steps (4/4 → 16, 3/4 → 12, 9/8 → 18, 6/4 → 24).
  *   loop      = per-track length in bars (1..99); steps wrap at
- *               bars × numerator.
+ *               bars × steps per bar.
  *   M1 dial   = one detent per step of the selected track, so the detent
  *               number IS the step number and one revolution walks the
  *               whole loop.  Loops longer than SEQ_M1_DETENT_MAX (255
@@ -18,10 +19,10 @@
  *               pattern can be checked position by position without running.
  *   heads     = one position for the whole sequencer.  All four rewind to
  *               step one on play/rec, on stop and on mode entry, advance
- *               together one step per beat while playing, and a dial nudge
- *               shifts every track by the same number of steps (each
- *               wrapping at its own loop), so the loops never drift apart
- *               in time and never start mid-pattern.
+ *               together one step per 16th-note pulse while playing, and a
+ *               dial nudge shifts every track by the same number of steps
+ *               (each wrapping at its own loop), so the loops never drift
+ *               apart in time and never start mid-pattern.
  *   M0 dial   = two grids split at 180°: the left half clicks once per
  *               track, the right half twice per FX parameter (unchanged).
  *               The half the knob stands in selects the detent count.
@@ -32,12 +33,11 @@
  *
  * Playback
  * --------
- *   Board C's AMY sequencer emits 16th-note pulses at the master BPM.
- *   At every step boundary (pulse index % pulses_per_step == 0) all four
- *   tracks advance their own head and fire their events through the
- *   per-track sound channels (CMD_SEQ_TRK_NOTE).  Sub-step events and
- *   releases go through a 500 µs micro-timer so free recordings keep
- *   their feel.
+ *   Board C's AMY sequencer emits 16th-note pulses at the master BPM
+ *   (12 ticks at PPQ 48).  One pulse is one step: every pulse advances the
+ *   four heads and fires their events through the per-track sound channels
+ *   (CMD_SEQ_TRK_NOTE).  Sub-step events and releases go through a 500 µs
+ *   micro-timer so free recordings keep their feel.
  */
 #include "mode_sequencer.h"
 #include "mode_sfx.h"                 /* sfx_get_patch_name */
@@ -59,15 +59,16 @@
 static const char *TAG = "SEQ";
 
 /* ── Model constants ─────────────────────────── */
-#define SEQ_STEPS_PER_BAR_MAX 9               /* 9/8 = 9 beats          */
+#define SEQ_STEPS_PER_BAR_MAX 24              /* 6/4 or 3/2 = 24 16ths  */
 #define SEQ_BPM_MIN         50
 #define SEQ_BPM_MAX        180
-#define SEQ_STEPS_MAX  (SEQ_BARS_MAX * SEQ_STEPS_PER_BAR_MAX)  /* 891   */
+#define SEQ_STEPS_MAX  (SEQ_BARS_MAX * SEQ_STEPS_PER_BAR_MAX)  /* 2376  */
 /* One slot per sequencer key: a step must be able to hold a full 13-key
- * chord.  Memory is the only cost — 891 steps x 13 slots x 6 B ~ 70 KB per
+ * chord.  Memory is the only cost — 2376 steps x 13 slots x 6 B ~ 185 KB per
  * track, from PSRAM. */
 #define SEQ_EVTS_PER_STEP     SEQ_KEYS
 #define SEQ_TICKS_PER_QUARTER 48              /* PPQ 48                 */
+#define SEQ_TICKS_PER_STEP    12              /* a sixteenth note       */
 
 typedef struct __attribute__((packed)) {
     uint8_t  key;    /* 0..12, 0xFF = slot free                         */
@@ -258,13 +259,16 @@ extern bool s_btn_aux3_pressed;
 static uint8_t ts_num(void) { return s_ts[s_ts_idx].num; }
 static uint8_t ts_den(void) { return s_ts[s_ts_idx].den; }
 
-/** 16th-note pulses per step (den 2 → 8, 4 → 4, 8 → 2). */
-static uint8_t pulses_per_step(void) { return (uint8_t)(16 / ts_den()); }
+/** Sixteenth-note steps in one bar (4/4 → 16, 3/4 → 12, 9/8 → 18). */
+static uint16_t steps_per_bar(void)
+{
+    return (uint16_t)((uint32_t)ts_num() * 16u / ts_den());
+}
 
-/** PPQ-48 ticks per step (quarter = 48). */
+/** PPQ-48 ticks per step: one sixteenth note. */
 static uint32_t ticks_per_step(void)
 {
-    return (uint32_t)SEQ_TICKS_PER_QUARTER * 4u / ts_den();
+    return (uint32_t)SEQ_TICKS_PER_STEP;
 }
 
 static uint32_t seq_us_per_tick(void)
@@ -275,7 +279,7 @@ static uint32_t seq_us_per_tick(void)
 
 static uint16_t track_loop(uint8_t t)
 {
-    uint32_t steps = (uint32_t)s_tracks[t].bars * ts_num();
+    uint32_t steps = (uint32_t)s_tracks[t].bars * steps_per_bar();
     if (steps > s_steps_cap) steps = s_steps_cap;
     if (steps < 1) steps = 1;
     return (uint16_t)steps;
@@ -889,11 +893,11 @@ static void heads_rewind(void)
     s_dial_pos = 0;
 }
 
-/** Move every track's head by the same step delta.  A step is one beat on
- *  every track (the loop is always whole bars), so the four heads have to
- *  move together: shifting only the selected track would leave its notes a
- *  beat — or more — away from the other three for good.  Each head wraps at
- *  its own loop, which keeps the bar phase intact. */
+/** Move every track's head by the same step delta.  A step is the same
+ *  sixteenth note on every track (the loop is always whole bars), so the
+ *  four heads have to move together: shifting only the selected track would
+ *  leave its notes a step — or more — away from the other three for good.
+ *  Each head wraps at its own loop, which keeps the bar phase intact. */
 static void heads_shift(int delta)
 {
     if (delta == 0) return;
@@ -1271,9 +1275,9 @@ static void transport_stop(void)
 
 static void transport_start(seq_transport_t t)
 {
-    /* The first step lands on the next pulse that begins a step of this
-     * time signature: tell Board C which tick that is, for a host to follow. */
-    midi_clock_out_start((uint8_t)(12u * pulses_per_step()));
+    /* The first step lands on the next 16th-note pulse: tell Board C which
+     * tick that is, for a host to follow. */
+    midi_clock_out_start((uint8_t)ticks_per_step());
     s_transport = t;
     s_rec_armed = false;
     s_start_pending = true;
@@ -1632,13 +1636,11 @@ void seq_update_notches(uint8_t m0_notch, uint8_t m1_notch)
  *  Beat pulse
  * ═══════════════════════════════════════════════ */
 
-/* Board C's step length is shared by both pages: loopers step on the beat
- * (48 ticks), the sequencer page on 16ths (12).  Re-pushes must match the
- * page that is actually running or they retime the other page's clock. */
+/* Board C's pulse grid is 16th notes (12 ticks at PPQ 48) for both pages:
+ * each pulse is one step on the sequencer page and on the drum looper. */
 static void push_pattern_len(void)
 {
-    uint8_t ticks = (synthesizer_app_current_page() == PAGE_LOOPER) ? 48 : 12;
-    sound_comm_set_pattern_len(16, ticks);
+    sound_comm_set_pattern_len(16, 12);
 }
 
 void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
@@ -1657,8 +1659,8 @@ void seq_on_beat_pulse(uint8_t step, uint8_t total_steps)
     }
     if (mode_nav_is_active()) return;
     if (s_transport == SEQ_TRANSPORT_STOP) return;
-    if ((step % pulses_per_step()) != 0) return;   /* only step boundaries */
 
+    /* One pulse is one step (a 16th note). */
     s_step_us = esp_timer_get_time();
 
     for (uint8_t t = 0; t < SEQ_TRACKS; t++) {
@@ -1854,13 +1856,14 @@ static void defaults_init(void)
  *  Persistence — the take survives a power cycle
  * ═══════════════════════════════════════════════
  * Settings and the pattern both live in one NVS blob.  The pattern is
- * variable length (up to 891 steps x 13 events per track), so it is written
+ * variable length (up to 2376 steps x 13 events per track), so it is written
  * into a fixed budget instead of a struct: whatever does not fit is dropped
  * and the track is flagged, because a settings-only save is better than a
  * failed write.  Saves are debounced — the wheels change state continuously
  * and NVS is flash. */
 #define SEQ_NVS_KEY        "seq1"
-#define SEQ_NVS_VER        1
+#define SEQ_NVS_VER        2              /* v2: one step = one 16th note  */
+#define SEQ_NVS_VER_BEAT   1              /* v1: one step = one beat       */
 #define SEQ_NVS_MAX        10240          /* bytes of blob we will write   */
 #define SEQ_SAVE_IDLE_US   1500000LL      /* write once the user settles   */
 #define SEQ_SUM_PERIOD_US   250000LL      /* how often the state is hashed */
@@ -2026,12 +2029,17 @@ static void seq_state_load(void)
     if (err != ESP_OK || sz < 7) { free(buf); return; }
 
     seq_rd_t r = { buf, 0, sz, false };
-    if (rd8(&r) != SEQ_NVS_VER) return;
+    const uint8_t ver = rd8(&r);
+    /* v2 numbers its steps in 16th notes.  A v1 blob numbered them in whole
+     * beats, so its events are remapped onto the finer grid below — an old
+     * take then plays at exactly the same musical times. */
+    if (ver != SEQ_NVS_VER && ver != SEQ_NVS_VER_BEAT) { free(buf); return; }
+    const bool beat_steps = (ver == SEQ_NVS_VER_BEAT);
     uint8_t sel = rd8(&r);
     uint16_t bpm = rd16(&r);
     uint8_t ts = rd8(&r);
     uint8_t free_mode = rd8(&r);
-    if (r.bad) return;
+    if (r.bad) { free(buf); return; }
 
     if (bpm >= SEQ_BPM_MIN && bpm <= SEQ_BPM_MAX) s_bpm = bpm;
     if (ts < SEQ_TS_COUNT) s_ts_idx = ts;
@@ -2076,20 +2084,34 @@ static void seq_state_load(void)
         uint16_t done  = rd16(&r);
         uint8_t trunc  = rd8(&r);
         uint16_t loop  = track_loop(t);
-        if (done > loop) done = loop;
+        /* Steps saved per old step: 4 in 4/4 (one beat → four 16ths). */
+        const uint16_t factor = beat_steps ? (uint16_t)(16u / ts_den()) : 1u;
+        if (done > loop / factor) done = (uint16_t)(loop / factor);
         for (uint16_t st = 0; st < done && !r.bad; st++) {
             uint8_t cnt = rd8(&r);
-            uint8_t slot = 0;
             for (uint8_t i = 0; i < cnt && !r.bad; i++) {
                 uint8_t key  = rd8(&r);
                 uint8_t tick = rd8(&r);
                 uint16_t dur = rd16(&r);
                 uint8_t vel  = rd8(&r);
                 uint8_t flg  = rd8(&r);
-                if (key >= SEQ_KEYS || slot >= SEQ_EVTS_PER_STEP) continue;
-                seq_evt_t *e = evt_at(t, st, slot++);
+                if (key >= SEQ_KEYS) continue;
+                uint16_t nstep = st;
+                uint8_t  ntick = tick;
+                if (factor > 1) {
+                    /* v1: split the beat-sized step's tick offset onto the
+                     * 16th-note grid (a tick stays a PPQ-48 tick, so `dur`
+                     * needs no change). */
+                    nstep = (uint16_t)(st * factor + tick / SEQ_TICKS_PER_STEP);
+                    ntick = (uint8_t)(tick % SEQ_TICKS_PER_STEP);
+                }
+                seq_evt_t *e = NULL;
+                for (int sl = 0; sl < SEQ_EVTS_PER_STEP; sl++) {
+                    seq_evt_t *c = evt_at(t, nstep, (uint8_t)sl);
+                    if (c && c->key == 0xFF) { e = c; break; }
+                }
                 if (!e) continue;
-                e->key = key; e->tick = tick; e->dur = dur;
+                e->key = key; e->tick = ntick; e->dur = dur;
                 e->vel = vel; e->flags = flg;
             }
         }
@@ -2108,6 +2130,13 @@ static void seq_state_load(void)
     ESP_LOGI(TAG, "state restored: BPM=%u TS %u/%u %s | %u steps",
              (unsigned)s_bpm, ts_num(), ts_den(),
              s_free_mode ? "FREE" : "QNT", (unsigned)restored);
+    if (beat_steps) {
+        /* Re-save the remapped take as v2 once the page settles; if the
+         * device resets first, the next load migrates it again. */
+        s_state_dirty = true;
+        s_state_dirty_us = esp_timer_get_time();
+        ESP_LOGI(TAG, "state blob v1 (beat steps) migrated to 16th-note steps");
+    }
 }
 
 /** Debounced save + change detection, called from the 10 ms poll. */

@@ -573,8 +573,8 @@
   <div class="mode-strip"><span class="badge">Drum Looper</span>
     <span class="desc">16 步 · 7 个声部 · 21 种鼓 · 速度在手里</span></div>
 
-  <p class="lead">一台十六步、七声部的鼓机，播放头是一个实体转盘。电机每拍前进一格，
-    并在强拍上推得更用力，因此你不用盯着屏幕也能感受到小节。</p>
+  <p class="lead">一台十六步、七声部的鼓机，播放头是一个实体转盘。电机每十六分音符前进一格
+    （120 BPM 时为 125 毫秒，十六步一小节），并在强拍上推得更用力，因此你不用盯着屏幕也能感受到小节。</p>
 
   <div class="figure ui" style="width:172mm;margin:2.4mm auto 3.6mm auto">
     <img src="images/ui/drum_looper.svg" alt="鼓循环器界面，显示十六步图案">
@@ -679,7 +679,8 @@
     <span class="desc">4 条轨道 · 每轨独立循环 · 13 键录制</span></div>
 
   <p class="lead">四条轨道同时播放，每条轨道有自己的循环长度。右转盘是播放头，
-    左转盘选择你正在编辑的内容。</p>
+    左转盘选择你正在编辑的内容。步进是主速度下的十六分音符——4/4 拍每小节十六步
+    （120 BPM 时每步 125 毫秒）。</p>
 
   <h2>控件</h2>
   <table>
@@ -1031,10 +1032,10 @@
     <tr><th style="width:42mm">属性</th><th>支持</th></tr>
     <tr><td>容器</td><td>RIFF / WAVE</td></tr>
     <tr><td>编码</td><td>未压缩 PCM</td></tr>
-    <tr><td>位深</td><td>16 位</td></tr>
+    <tr><td>位深</td><td>16 位或 24 位 PCM</td></tr>
     <tr><td>声道</td><td>单声道或立体声</td></tr>
     <tr><td>采样率</td><td>常见采样率均可；引擎会重采样到 48 kHz</td></tr>
-    <tr><td>不支持</td><td>MP3、AAC、FLAC、24/32 位 PCM、压缩 WAV</td></tr>
+    <tr><td>不支持</td><td>MP3、AAC、FLAC、32 位浮点、压缩 WAV</td></tr>
   </table>
 
   <h2>文件放在哪里</h2>
@@ -1092,7 +1093,7 @@
       确认麦克风连接在数据接口上。</td></tr>
     <tr><td>无法识别 SD 卡</td><td>重新格式化为 FAT32 或 exFAT，重新插卡，
       并确保唱盘 WAV 在根目录。</td></tr>
-    <tr><td>某个采样无法加载</td><td>确认它是 16 位 PCM WAV，而不是 MP3 或压缩 WAV。
+    <tr><td>某个采样无法加载</td><td>确认它是 16 位或 24 位 PCM WAV，而不是 MP3 或压缩 WAV。
       缩短过长的文件名。</td></tr>
     <tr><td>屏幕卡住</td><td>拔掉电源线，等几秒再重新接上。如果反复出现，
       记录当前模式并联系支持；不要打开外壳。</td></tr>

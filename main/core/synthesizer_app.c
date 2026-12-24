@@ -763,6 +763,9 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "bm") == 0) { ESP_LOGI(TAG, "SIM: mode -> BEAT_SAMPLER"); synthesizer_app_set_mode(SYNTH_MODE_BEAT_SAMPLER); }
             /* Sequencer remote-test commands (same paths as the buttons) */
             else if (strcmp(line, "sq") == 0) { ESP_LOGI(TAG, "SIM: mode -> SEQUENCER"); synthesizer_app_set_mode(SYNTH_MODE_SEQUENCER); }
+            else if (strcmp(line, "sj1") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX1"); seq_aux1_press(); }
+            else if (strcmp(line, "sj2") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX2"); seq_aux2_press(); }
+            else if (strcmp(line, "sj3") == 0) { ESP_LOGI(TAG, "SIM: SEQ AUX3"); seq_aux3_press(); }
             else if (strcmp(line, "lp") == 0) { ESP_LOGI(TAG, "SIM: mode -> LOOPER"); synthesizer_app_set_mode(SYNTH_MODE_LOOPER); }
             else if (strcmp(line, "tt") == 0) { ESP_LOGI(TAG, "SIM: mode -> TURNTABLE"); synthesizer_app_set_mode(SYNTH_MODE_DJ_MIXER); }
             /* Turntable remote-test commands (same paths as the buttons) */

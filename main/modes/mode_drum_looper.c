@@ -24,6 +24,11 @@
 
 static const char *TAG = "LOOPER";
 
+/* Length of one sequencer step in Board C's AMY clock ticks (PPQ 48):
+ * 12 = a 16th note.  Sixteen steps are one 4/4 bar, so at 120 BPM a step is
+ * 125 ms (8 steps/s). */
+#define LOOPER_STEP_TICKS 12
+
 /* ── Voice bank (all reassignable) ────────────
  * Curated from AMY's GM drum map (MIDI 35..81): only notes that map to a
  * real PCM sample are listed, and notes that render the same sample at the
@@ -514,9 +519,10 @@ void looper_mode_enter(void)
     /* Board C's AMY sequencer is the master clock: sync tempo + 16-step
      * pattern length, then start it so beat pulses drive M1 stepping. */
     sound_comm_set_bpm(s_bpm);
-    /* 16 steps span 4 bars → each step is one beat (48 ticks at PPQ 48),
-     * which also makes Board C's beat pulses arrive once per step. */
-    sound_comm_set_pattern_len(LOOPER_STEPS, 48);
+    /* 16 steps span one 4/4 bar → each step is a 16th note (12 ticks at
+     * PPQ 48: 125 ms at 120 BPM, 8 steps/s), which also makes Board C's
+     * beat pulses arrive once per step. */
+    sound_comm_set_pattern_len(LOOPER_STEPS, LOOPER_STEP_TICKS);
     sound_comm_sequencer_run(true);
     /* The page painted itself before this function ran, i.e. with the old
      * (or, after a reboot, empty) pattern in s_pattern.  Repaint the whole
@@ -1165,7 +1171,7 @@ void looper_poll(void)
         ESP_LOGW(TAG, "Board C back — re-pushing looper state");
         sound_comm_drums_on();
         sound_comm_set_bpm(s_bpm);
-        sound_comm_set_pattern_len(LOOPER_STEPS, 48);
+        sound_comm_set_pattern_len(LOOPER_STEPS, LOOPER_STEP_TICKS);
         /* NOT schedule_full_pattern(): that fallback played the whole pattern
          * on the shared GM kit, i.e. a second, centred copy of every drum.
          * With the per-voice synths that copy leaked into both channels and
@@ -1249,7 +1255,7 @@ void looper_handle_aux3(void)
         s_playing   = true;
         /* The beat now owns M1 — tell Board B to stop letting M0 drive it. */
         motor_comm_set_looper_cascade(true);
-        midi_clock_out_start(48);     /* the looper moves on every beat */
+        midi_clock_out_start(LOOPER_STEP_TICKS);  /* align to a step boundary */
     }
     /* EDIT mode: AUX3 does nothing */
     ESP_LOGI(TAG, "AUX3 → %s", s_playing ? "PLAY" : "PAUSE");

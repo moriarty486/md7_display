@@ -628,8 +628,9 @@
     <span class="desc">16 steps · 7 voices · 21 drums · tempo in your hand</span></div>
 
   <p class="lead">A sixteen-step, seven-voice drum machine where the playhead is a
-    physical disc. The motor steps one notch per beat and pushes harder on the
-    downbeat, so you can feel the bar without watching a screen.</p>
+    physical disc. The motor steps one notch per sixteenth note — 125 ms at
+    120 BPM, sixteen steps to the bar — and pushes harder on the downbeat, so
+    you can feel the bar without watching a screen.</p>
 
   <div class="figure ui" style="width:172mm;margin:2.4mm auto 3.6mm auto">
     <img src="images/ui/drum_looper.svg" alt="Drum Looper screen showing a sixteen-step pattern">
@@ -748,7 +749,9 @@
     <span class="desc">4 tracks · per-track loops · 13-key capture</span></div>
 
   <p class="lead">Four tracks, each with its own loop length, playing together. The
-    right disc is the playhead; the left disc chooses what you are editing.</p>
+    right disc is the playhead; the left disc chooses what you are editing. A step
+    is one sixteenth note at the master tempo — sixteen steps to a 4/4 bar (125 ms
+    per step at 120 BPM).</p>
 
   <h2>The controls</h2>
   <table>
@@ -1142,10 +1145,10 @@
     <tr><th style="width:42mm">Property</th><th>Supported</th></tr>
     <tr><td>Container</td><td>RIFF / WAVE</td></tr>
     <tr><td>Encoding</td><td>Uncompressed PCM</td></tr>
-    <tr><td>Bit depth</td><td>16-bit</td></tr>
+    <tr><td>Bit depth</td><td>16-bit or 24-bit PCM</td></tr>
     <tr><td>Channels</td><td>Mono or stereo</td></tr>
     <tr><td>Sample rate</td><td>Any common rate; the engine resamples to 48 kHz</td></tr>
-    <tr><td>Not supported</td><td>MP3, AAC, FLAC, 24/32-bit PCM, compressed WAV</td></tr>
+    <tr><td>Not supported</td><td>MP3, AAC, FLAC, 32-bit float, compressed WAV</td></tr>
   </table>
 
   <h2>Where files go</h2>
@@ -1212,8 +1215,8 @@
       wait for the reboot. Check the mic is connected to the Data port.</td></tr>
     <tr><td>SD card not recognised</td><td>Reformat as FAT32 or exFAT, reseat the
       card, and keep Turntable WAVs in the root folder.</td></tr>
-    <tr><td>A sample will not load</td><td>Check it is 16-bit PCM WAV, not MP3 or a
-      compressed WAV. Shorten very long file names.</td></tr>
+    <tr><td>A sample will not load</td><td>Check it is a 16- or 24-bit PCM WAV, not MP3
+      or a compressed WAV. Shorten very long file names.</td></tr>
     <tr><td>Display is frozen</td><td>Unplug the power cable, wait a few seconds and
       reconnect. If it recurs, note the mode and
       contact support; do not open the case.</td></tr>

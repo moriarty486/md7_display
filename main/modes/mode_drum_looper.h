@@ -9,7 +9,7 @@
  *  picker restores the built-in sample.
  *
  *  ── Motors ──────────────────────────────────
- *  M1 = step head  (16 detents = 4 bars at 4/4) — the step authority
+ *  M1 = step head  (16 detents = 16 sixteenth-note steps = 1 bar at 4/4)
  *  M0 = bar head   ( 4 detents = 1 bar)         — slaved 1:1 to M1
  *  Step = M1 notch % 16; M0 is pushed one detent for every M1 detent
  *  (Board B cascade), so one M0 turn always spans one bar.

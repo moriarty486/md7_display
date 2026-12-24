@@ -5,7 +5,7 @@
  *   y  0-19  header — track/FX chip, transport chip (STOP/PLAY/REC), the M1
  *              readout (step / loop length) and the BPM/TS/mode clock
  *   y 22-141 four track rows at 30 px pitch:
- *              [N/S/D #] [#patch  ·  OCT±n  or  n KEYS] [N BARS] [steps]
+ *              [N/S/D #] [#patch  ·  ±n  or  n KEYS] [N BARS] [steps]
  *
  * The chip names the track by what it plays — N1, S2, D3 — so the row never
  * has to spell the type out.
@@ -196,12 +196,15 @@ static const char *track_kind_word(int t)
 #define ROW_CHIP_H  20
 #define ROW_CHIP_DY 5            /* centred in the taller row           */
 #define ROW_NAME_X  30
-#define ROW_NAME_W  80           /* "#123" / "13 KEYS" at m16            */
-#define ROW_OCT_X   116          /* "OCT+0"                              */
-#define ROW_BAR_X   158          /* "4 BARS x2" / "MUTE"                 */
-#define ROW_BAR_W   60
-#define STRIP_X     226
-#define STRIP_W     200          /* all four strips share this track     */
+#define ROW_NAME_W  64           /* "#000" (43) / "13 KEYS" (62) at m16  */
+/* The octave only shows on NOTES tracks, where the patch column is just
+ * "#000" (43 px) — so it starts right after that.  Sampler tracks show
+ * "13 KEYS" there and leave the octave column blank. */
+#define ROW_OCT_X   76           /* "+0" / "-2" at m16 (20 px)           */
+#define ROW_BAR_X   104          /* "1 BAR" (46) / "4 BARS" (60) / "MUTE" at m16 */
+#define ROW_BAR_W   62
+#define STRIP_X     168
+#define STRIP_W     258          /* all four strips share this track     */
 #define STRIP_DY    5            /* spans the T-chip, as the looper row  */
 #define STRIP_H     20
 #define STRIP_MAX_CW 30          /* a short loop keeps cell size, not slugs */
@@ -523,12 +526,11 @@ void sequencer_mode_page_create(lv_obj_t *parent)
         /* CLIP alone let "NOTES #000" paint past its box into the octave
          * column; DOT reserves the width and ellipsises the rare long one. */
         lv_label_set_long_mode(s_row_what[t], LV_LABEL_LONG_MODE_DOTS);
-        s_row_oct[t] = make_label_f(parent, ROW_OCT_X, y + 9, C_DIM,
-                                    &lv_font_montserrat_12, "");
-        s_row_loop[t] = make_label_f(parent, ROW_BAR_X, y + 9, C_DIM,
-                                     &lv_font_montserrat_12, "");
+        s_row_oct[t] = make_label_f(parent, ROW_OCT_X, y + 6, C_DIM,
+                                    &lv_font_montserrat_16, "");
+        s_row_loop[t] = make_label_f(parent, ROW_BAR_X, y + 6, C_DIM,
+                                     &lv_font_montserrat_16, "");
         lv_obj_set_width(s_row_loop[t], ROW_BAR_W);
-        lv_obj_set_style_text_align(s_row_loop[t], LV_TEXT_ALIGN_RIGHT, 0);
         lv_label_set_long_mode(s_row_loop[t], LV_LABEL_LONG_MODE_DOTS);
 
         s_strip[t] = lv_obj_create(parent);
@@ -855,7 +857,7 @@ void seq_page_refresh_locked(void)
         if (notes) {
             snprintf(what, sizeof(what), "#%03u",
                      (unsigned)seq_get_track_patch((uint8_t)t));
-            snprintf(octbuf, sizeof(octbuf), "OCT%+d",
+            snprintf(octbuf, sizeof(octbuf), "%+d",
                      (int)seq_get_track_octave((uint8_t)t));
         } else {
             /* Sampler and drum tracks have no patch number or transpose, so
