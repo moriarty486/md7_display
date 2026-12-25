@@ -12,6 +12,7 @@
  * LCD / NV3007 code copied verbatim from lvgl.c — do not modify.
  */
 #include "core/synthesizer_app.h"
+#include "core/fw_version.h"
 #include "core/pin_config_a.h"
 #include "md7_protocol.h"
 #include "driver/usb_serial_jtag.h"
@@ -722,6 +723,39 @@ static volatile uint8_t s_vu_probe_max    = 0;
 static volatile bool    s_vu_probe_active = false;
 static int64_t          s_vu_probe_start_us = 0;
 
+/* Firmware updater handshake.  The website sends "md7id? <token>" on the
+ * USB console and waits for "MD7ID:A:<version>:<token>"; Board C answers
+ * the same command with "C".  The token lets the page ignore stale log
+ * lines and answers from an earlier attempt. */
+static bool updater_identify_command(const char *line)
+{
+    if (strncmp(line, "md7id?", 6) != 0) return false;
+
+    char token[17] = "";
+    if (line[6] == ' ') {
+        const char *arg = line + 7;
+        size_t len = strlen(arg);
+        if (len == 0 || len >= sizeof(token)) return false;
+        for (size_t i = 0; i < len; i++) {
+            const char c = arg[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                  (c >= 'a' && c <= 'z') || c == '-' || c == '_')) {
+                return false;
+            }
+        }
+        memcpy(token, arg, len + 1);
+    } else if (line[6] != '\0') {
+        return false;
+    }
+
+    if (token[0] != '\0') {
+        ESP_LOGI(TAG, "MD7ID:A:%s:%s", FW_VERSION_STRING, token);
+    } else {
+        ESP_LOGI(TAG, "MD7ID:A:%s", FW_VERSION_STRING);
+    }
+    return true;
+}
+
 static void screen_capture_cmd_task(void *arg)
 {
     (void)arg;
@@ -731,7 +765,7 @@ static void screen_capture_cmd_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    char line[24];   /* room for longer test commands */
+    char line[48];   /* room for longer test commands */
     int  n = 0;
     for (;;) {
         char c;
@@ -741,6 +775,10 @@ static void screen_capture_cmd_task(void *arg)
         }
         if (c == '\r' || c == '\n') {
             line[n] = '\0';
+            if (updater_identify_command(line)) {
+                n = 0;
+                continue;
+            }
             if (strcmp(line, "cap") == 0) {
                 if (esp_timer_get_time() > 8000000) {      /* UI settled */
                     s_capture_req = true;
@@ -2008,6 +2046,10 @@ static void aux_hints_poll(void)
         h3 = LED_AUX_TAP;                        /* value +1        */
         break;
     case SYNTH_MODE_SETTINGS:
+        if (fw_page_is_active()) {
+            h2 = LED_AUX_BACK;                   /* both AUX2 flanks blink */
+            break;
+        }
         /* Only rows with an AUX action light the button (USB-Audio 0,
          * Disc Notch Zero 2, Diagnostics 3 — LED Bright is M1-only)   */
         h1 = (s_settings_cursor == 0 || s_settings_cursor >= 2)

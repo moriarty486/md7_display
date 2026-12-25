@@ -75,6 +75,7 @@ typedef enum {
     LED_AUX_STOP,      /* red MAX — stops the transport / playing */
     LED_AUX_REC,       /* red MAX blink — recording               */
     LED_AUX_ATTN,      /* amber MAX blink — attention (error/...) */
+    LED_AUX_BACK,      /* soft alternating white — back/exit      */
 } led_aux_hint_t;
 
 /** Set the three AUX hint states; hold_mask bit0/1/2 = that button also

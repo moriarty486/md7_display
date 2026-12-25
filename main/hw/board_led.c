@@ -114,7 +114,8 @@ void board_led_debug_dump(void)
  * IDLE availability is DIM WHITE; real indications (play/stop/rec/attention)
  * run at MAX brightness and ignore the global brightness scaling so they
  * stand out.  ATTN/REC blink and a hold gesture dims/brightens (breathes)
- * the colour so tap vs hold reads without a legend. */
+ * the colour so tap vs hold reads without a legend; BACK crossfades the
+ * two AUX2 flanks in soft white. */
 static uint8_t s_aux_hint[3]  = { LED_AUX_OFF, LED_AUX_OFF, LED_AUX_OFF };
 static uint8_t s_aux_hold_mask = 0;   /* bit0/1/2 = hold action available */
 
@@ -139,6 +140,8 @@ static void aux_hint_rgb(uint8_t aux, int64_t t_us, uint8_t rgb[3])
     case LED_AUX_ATTN:                                           /* amber ~1.5 Hz  */
         if ((t_us / 330000) & 1) { rgb[0] = 255; rgb[1] = 180; }
         break;
+    case LED_AUX_BACK:                                           /* per-flank fade */
+        break;
     default:
         return;
     }
@@ -161,15 +164,31 @@ static void led_aux_render_locked(void)
     uint8_t c[3][3];
     for (int a = 0; a < 3; a++) aux_hint_rgb((uint8_t)a, t_us, c[a]);
 
+    /* LED_AUX_BACK crossfades the two AUX2 flanks in white (1.6 s cycle). */
+    uint8_t back_l = 0, back_r = 0;
+    if (s_aux_hint[1] == LED_AUX_BACK) {
+        float ph = (float)(t_us % 1600000) / 1600000.0f;
+        float blend = 0.5f - 0.5f * cosf(ph * 6.2831853f);
+        back_l = (uint8_t)(blend * 180.0f);
+        back_r = (uint8_t)((1.0f - blend) * 180.0f);
+    }
+
     /* Exclusive owner of each of the four LEDs (no merging) */
     static const int8_t owner[4] = { 0, 1, 1, 2 };
     for (int l = 0; l < 4; l++) {
-        const uint8_t *src = c[owner[l]];
+        uint8_t rgb[3];
+        if (s_aux_hint[1] == LED_AUX_BACK && owner[l] == 1) {
+            rgb[0] = rgb[1] = rgb[2] =
+                (LED_EXTRA_FIRST + l == 15) ? back_l : back_r;
+        } else {
+            const uint8_t *src = c[owner[l]];
+            rgb[0] = src[0]; rgb[1] = src[1]; rgb[2] = src[2];
+        }
         led_strip_set_pixel(s_led_strip, (uint8_t)(LED_EXTRA_FIRST + l),
-                            src[0], src[1], src[2]);
-        s_dbg_px[LED_EXTRA_FIRST + l][0] = src[0];
-        s_dbg_px[LED_EXTRA_FIRST + l][1] = src[1];
-        s_dbg_px[LED_EXTRA_FIRST + l][2] = src[2];
+                            rgb[0], rgb[1], rgb[2]);
+        s_dbg_px[LED_EXTRA_FIRST + l][0] = rgb[0];
+        s_dbg_px[LED_EXTRA_FIRST + l][1] = rgb[1];
+        s_dbg_px[LED_EXTRA_FIRST + l][2] = rgb[2];
     }
 }
 
