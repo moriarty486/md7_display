@@ -26,9 +26,9 @@ static lv_obj_t *s_title   = NULL;   /* "LOAD → #260"                */
 static lv_obj_t *s_action1 = NULL;   /* "AUX1 = ASSIGN → #260"       */
 static lv_obj_t *s_count   = NULL;   /* right-column status line     */
 
-/* Montserrat with the Noto CJK fallback: SD names can hold accented Latin
- * and Chinese characters Montserrat has no glyphs for. */
-LV_FONT_DECLARE(font_noto_cjk_14);
+/* Montserrat 16 with the matching 16 px Noto CJK fallback: SD names can hold
+ * accented Latin and Chinese characters Montserrat has no glyphs for. */
+LV_FONT_DECLARE(font_noto_cjk_16);
 static lv_font_t s_row_font;
 static lv_font_t s_path_font;
 
@@ -44,9 +44,9 @@ static lv_obj_t *sb_label(lv_obj_t *parent, const char *txt, uint32_t color)
 void sd_browser_page_create(lv_obj_t *parent)
 {
     s_row_font = lv_font_montserrat_16;
-    s_row_font.fallback = &font_noto_cjk_14;
+    s_row_font.fallback = &font_noto_cjk_16;
+    /* s_count is ASCII-only ("0 FILES FROM SD", "LOADING..." ...). */
     s_path_font = lv_font_montserrat_12;
-    s_path_font.fallback = &font_noto_cjk_14;
 
     s_title = sb_label(parent, "LOAD -> -", C_ACCENT);
     lv_obj_set_pos(s_title, 1, -3);

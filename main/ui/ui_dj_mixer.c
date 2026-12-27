@@ -105,7 +105,7 @@ static void fmt_time(char *out, size_t n, uint32_t frames, uint32_t rate,
     }
 }
 
-LV_FONT_DECLARE(font_noto_cjk_14);
+LV_FONT_DECLARE(font_noto_cjk_16);
 
 static lv_obj_t *s_arc;
 static lv_obj_t *s_needle;
@@ -113,7 +113,8 @@ static lv_point_precise_t s_needle_pts[2];   /* deck-local, caller-owned */
 static lv_point_precise_t s_needle_prev;     /* last drawn tip            */
 static lv_obj_t *s_state_deck;
 static lv_obj_t *s_file;
-/* s_file's font (Montserrat 20) with the Noto CJK fallback for SD names. */
+/* s_file's font (Montserrat 16) with the matching 16 px Noto CJK fallback
+ * for SD names, so Chinese and Latin file names render at the same size. */
 static lv_font_t s_file_font;
 static lv_obj_t *s_info;
 static lv_obj_t *s_progress;
@@ -374,8 +375,8 @@ static void create_platter(lv_obj_t *deck)
 
 void dj_mixer_page_create(lv_obj_t *parent)
 {
-    s_file_font = lv_font_montserrat_20;
-    s_file_font.fallback = &font_noto_cjk_14;
+    s_file_font = lv_font_montserrat_16;
+    s_file_font.fallback = &font_noto_cjk_16;
 
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);
@@ -418,7 +419,7 @@ void dj_mixer_page_create(lv_obj_t *parent)
     lv_obj_set_style_border_color(info, lv_color_hex(TT_BLACK), 0);
 
     /* row 1 — file name */
-    s_file = make_label(info, "SCANNING SD...", TT_PAD, 2, TT_ROW_W, 26,
+    s_file = make_label(info, "SCANNING SD...", TT_PAD, 5, TT_ROW_W, 26,
                         TT_TEXT, &s_file_font, LV_TEXT_ALIGN_LEFT);
     /* Long names marquee instead of truncating with "..." */
     lv_label_set_long_mode(s_file, LV_LABEL_LONG_SCROLL_CIRCULAR);

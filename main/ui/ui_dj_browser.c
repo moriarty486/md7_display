@@ -38,14 +38,16 @@
 #define TT_SIDE_W     134
 #define TT_PAD        8
 
-LV_FONT_DECLARE(font_noto_cjk_14);
+LV_FONT_DECLARE(font_noto_cjk_16);
 
 static lv_obj_t *s_row[DJ_BROWSER_ROWS];
 static lv_obj_t *s_name[DJ_BROWSER_ROWS];
 static lv_obj_t *s_count;
 static lv_obj_t *s_status;
-/* Montserrat 16 with the Noto CJK fallback: SD file names can carry accented
- * Latin and Chinese characters Montserrat has no glyphs for. */
+/* Montserrat 16 with the matching 16 px Noto CJK fallback: SD file names can
+ * carry accented Latin and Chinese characters Montserrat has no glyphs for,
+ * and the fallback must be the same pixel size so Chinese names don't render
+ * smaller than Latin ones. */
 static lv_font_t s_name_font;
 
 static void gloss(lv_obj_t *obj, uint32_t hi, uint32_t lo)
@@ -101,7 +103,7 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
 void dj_browser_page_create(lv_obj_t *parent)
 {
     s_name_font = lv_font_montserrat_16;
-    s_name_font.fallback = &font_noto_cjk_14;
+    s_name_font.fallback = &font_noto_cjk_16;
 
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_scrollbar_mode(parent, LV_SCROLLBAR_MODE_OFF);

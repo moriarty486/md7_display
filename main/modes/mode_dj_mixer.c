@@ -324,9 +324,9 @@ static void start_playback(void)
         sound_comm_dj_transport(TT_DECK, true);
         s_transport_on = true;
     }
-    /* Play at nominal until the spin-up grace ends; after that the relayed
-     * shaft frames drive the deck. */
-    sound_comm_dj_rate(TT_DECK, 1000);
+    /* Play at the chosen pitch until the spin-up grace ends; after that the
+     * relayed shaft frames drive the deck. */
+    sound_comm_dj_rate(TT_DECK, bg_rate_pm());
     start_platter_spin(now_us);
     sound_comm_get_dj_status(NULL, &s_play_status_generation);
     s_ui_dirty = true;
@@ -743,7 +743,7 @@ void dj_mode_restore_motors(void)
         motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
         motor_comm_set_detents(TT_PITCH_MOTOR, TT_PITCH_DETENTS);
         s_play_started_us = now_us;      /* fresh scrub grace after overlay */
-        sound_comm_dj_rate(TT_DECK, 1000);
+        sound_comm_dj_rate(TT_DECK, bg_rate_pm());
         start_platter_spin(now_us);
     } else {
         motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
