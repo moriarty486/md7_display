@@ -62,6 +62,12 @@ synthesizer_page_t synthesizer_app_current_page(void);
  *  Sampler slot views). */
 void synthesizer_app_restore_mode_motors(void);
 
+/** True while the mode-nav overlay owns the motors or their restore (M0
+ *  snap-back / mode table re-apply) is still in flight.  A mode whose
+ *  feedback loop reads a motor as a physical control (the Turntable platter)
+ *  must ignore motor frames until this clears. */
+bool synthesizer_app_nav_busy(void);
+
 /** Inject a synthetic key event through the normal keyboard handler path
  *  (host harness / remote testing — see "diag"/"dfake" console commands). */
 void synthesizer_app_simulate_key(uint8_t note, uint8_t velocity, bool on);

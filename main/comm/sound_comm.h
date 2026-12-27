@@ -133,13 +133,19 @@ esp_err_t sound_comm_set_mic_vol(uint8_t pct);
 /** True while Board C reports an active USB audio stream. */
 bool sound_comm_usb_audio_is_streaming(void);
 
+/** True while Board C has detected a USB audio device and is bringing its
+ *  stream up (status 9 = loading). The active output is still the local
+ *  speaker/headphones until the stream starts. */
+bool sound_comm_usb_audio_is_loading(void);
+
 /** Persist Board C USB host audio mode and reboot it into the selected role. */
 esp_err_t sound_comm_set_usb_audio(bool enabled);
 
 /** Latest USB-audio host state reported by Board C in its PONG.
  *  status: 0=disabled, 1=waiting, 2=streaming, 3=unsupported,
  *  4=init-error, 5=open-error, 6=start-error, 7=transfer-error,
- *  8=write-error; error is the last USB host error code (0 = none). */
+ *  8=write-error, 9=loading (device attached, stream starting);
+ *  error is the last USB host error code (0 = none). */
 void sound_comm_get_usb_status(uint8_t *status, uint16_t *error);
 
 /* ── Factory diagnostics (Settings → Diagnostics) ── */
@@ -316,10 +322,11 @@ esp_err_t sound_comm_dj_scrub(uint8_t deck, int16_t delta_centidegrees);
  *  negative = play backwards, 0 = stop and hold the file position. */
 esp_err_t sound_comm_dj_rate(uint8_t deck, int16_t rate_permille);
 
-/** Platter travel since the previous message, in centidegrees (signed).
- *  Board C servos the audio frame position onto the accumulated angle so
- *  forward and reverse always retrace the same span of the file. */
-esp_err_t sound_comm_dj_pos(uint8_t deck, int32_t delta_centidegrees);
+/** Raw platter shaft report relayed to Board C: the platter's absolute
+ *  angle (degrees) and Board B's observer rate (deg/s), same units and
+ *  cadence as CMD_SHAFT_TELEMETRY.  Board C derives the deck rate, the stop
+ *  dwell/crawl and the disc→file position servo from it. */
+esp_err_t sound_comm_dj_shaft(uint8_t deck, float angle_deg, float rate_deg_s);
 
 /** Get cached source-frame progress for both decks. */
 void sound_comm_get_dj_progress(uint32_t current_frame[2],
@@ -329,9 +336,9 @@ void sound_comm_get_dj_progress(uint32_t current_frame[2],
 /** Source sample rate of a deck's file in Hz (0 = not loaded). */
 uint32_t sound_comm_get_dj_sample_rate(uint8_t deck);
 
-/** Count of CMD_DJ_POS frames sent — the Turntable's position-report rate.
+/** Count of CMD_DJ_SHAFT frames sent — the Turntable's shaft-relay rate.
  *  Verifies the fast shaft relay is running at Board B's frame rate. */
-uint32_t sound_comm_get_dj_pos_count(void);
+uint32_t sound_comm_get_dj_shaft_count(void);
 
 /** Request an immediate two-deck progress snapshot. */
 esp_err_t sound_comm_dj_request_status(void);

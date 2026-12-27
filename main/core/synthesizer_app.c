@@ -203,6 +203,18 @@ static nav_volume_kind_t nav_active_volume_kind(void)
     return s_hp_plugged ? NAV_VOLUME_HP : NAV_VOLUME_SPK;
 }
 
+/* Composite key of what the nav volume readout shows: the active output
+ * plus a "USB device detected, stream still loading" bit.  While loading the
+ * output kind is still Speaker/Headphones (the USB stream has not started),
+ * so the poll task watches this key to redraw the Loading... state. */
+#define NAV_SHOWN_USB_LOADING 0x80U
+
+static uint8_t nav_shown_key(nav_volume_kind_t output)
+{
+    return (uint8_t)output |
+           (sound_comm_usb_audio_is_loading() ? NAV_SHOWN_USB_LOADING : 0U);
+}
+
 static uint8_t nav_mode_volume(synth_mode_t mode, nav_volume_kind_t kind)
 {
     if (kind == NAV_VOLUME_USB) return s_synth_state.mode_usb_vol[mode];
@@ -379,7 +391,7 @@ static void nav_m1_apply_volume(uint8_t v)
     s_nav_vol_dirty_ms = esp_timer_get_time() / 1000;
     mode_nav_update_volume(v, output);
     s_nav_m1_vol       = v;
-    s_nav_shown_output = (uint8_t)output;
+    s_nav_shown_output = nav_shown_key(output);
     /* DEBUG only: this runs once per M1 notch while the knob is turned, and
      * two INFO lines per notch (~8 ms of 115200-baud console) visibly
      * stuttered the overlay.  Same reason as the note path above. */
@@ -1165,17 +1177,17 @@ static void screen_capture_cmd_task(void *arg)
              * 2 ms path end to end. */
             else if (strcmp(line, "sf?") == 0) {
                 uint32_t g0 = motor_comm_shaft_generation();
-                uint32_t p0 = sound_comm_get_dj_pos_count();
+                uint32_t p0 = sound_comm_get_dj_shaft_count();
                 int64_t  t0 = esp_timer_get_time();
                 vTaskDelay(pdMS_TO_TICKS(500));
                 uint32_t g1 = motor_comm_shaft_generation();
-                uint32_t p1 = sound_comm_get_dj_pos_count();
+                uint32_t p1 = sound_comm_get_dj_shaft_count();
                 int64_t  dt_us = esp_timer_get_time() - t0;
                 float m1_deg = 0.0f, m1_rate = 0.0f;
                 motor_comm_get_shaft(1, &m1_deg, &m1_rate);
                 uint32_t frames = g1 - g0;
                 ESP_LOGI(TAG, "sf? shaft=%lu/%lldms (%.0f Hz) "
-                              "dj_pos=%lu (%.0f Hz) M1=%.2fdeg %.1fdeg/s",
+                              "dj_shaft=%lu (%.0f Hz) M1=%.2fdeg %.1fdeg/s",
                          (unsigned long)frames, (long long)(dt_us / 1000),
                          dt_us > 0 ? 1000000.0f * (float)frames / (float)dt_us
                                    : 0.0f,
@@ -2374,6 +2386,11 @@ void synthesizer_app_restore_mode_motors(void)
     }
 }
 
+bool synthesizer_app_nav_busy(void)
+{
+    return mode_nav_is_active() || s_nav_m0_restore_pending;
+}
+
 void synthesizer_app_set_mode(synth_mode_t mode) {
     if (mode == s_current_mode) return;
     if (mode >= SYNTH_MODE_COUNT) return;
@@ -2631,7 +2648,7 @@ static void fn_key_state_update(bool pressed) {
             uint8_t v0 = nav_mode_volume(s_current_mode, output);
             mode_nav_update_volume(v0, output);
             nav_m1_snap(v0);
-            s_nav_shown_output = (uint8_t)output;
+            s_nav_shown_output = nav_shown_key(output);
         } else {
             mode_nav_update_volume_none();
             s_nav_shown_output = 0xFF;
@@ -2683,14 +2700,18 @@ static void fn_key_state_update(bool pressed) {
         /* Clear nav state last — new page is already in place underneath */
         nav_m1_limits_enable(false);   /* the knob is free again outside nav */
         nav_vol_save_now();            /* flush a volume still waiting to settle */
+        /* Arm the restore BEFORE closing the overlay: closing clears
+         * nav_busy, and a mode that reads a motor as a control (the
+         * Turntable platter) must stay off it until the restore below has
+         * re-seated the motor and re-armed its spin-up grace. */
+        s_nav_m0_restore_pending   = true;
+        s_nav_m0_restore_start_ms  = esp_timer_get_time() / 1000;
+        s_nav_m0_restore_last_send_ms = s_nav_m0_restore_start_ms;
         mode_nav_close();
 
         /* Restore M0 to the angle it had BEFORE entering nav: snap now,
          * release via poll task after transit. */
         motor_comm_set_angle(0, s_nav_m0_orig_centideg);
-        s_nav_m0_restore_pending   = true;
-        s_nav_m0_restore_start_ms  = esp_timer_get_time() / 1000;
-        s_nav_m0_restore_last_send_ms = s_nav_m0_restore_start_ms;
 
         ESP_LOGI(TAG, "Fn UP → jump to %s", synthesizer_app_mode_name(sel));
     }
@@ -2911,14 +2932,20 @@ static void synth_octave_poll_task(void *pvParameters)
              *  turning it writes the value via absolute notch reads. */
             synth_mode_t sel_d = mode_nav_get_selection();
             nav_volume_kind_t output = nav_active_volume_kind();
+            uint8_t shown = nav_shown_key(output);
             if ((int)sel_d != s_nav_vol_mode ||
-                (uint8_t)output != s_nav_shown_output) {
+                shown != s_nav_shown_output) {
+                /* Re-snap the disc only when the mode or output changed —
+                 * the USB loading flag alone just redraws the label. */
+                bool resnap = ((int)sel_d != s_nav_vol_mode) ||
+                              ((uint8_t)output !=
+                               (s_nav_shown_output & ~NAV_SHOWN_USB_LOADING));
                 s_nav_vol_mode = (int)sel_d;
-                s_nav_shown_output = (uint8_t)output;
+                s_nav_shown_output = shown;
                 if (mode_has_volume(sel_d)) {
                     uint8_t v = nav_mode_volume(sel_d, output);
                     mode_nav_update_volume(v, output);
-                    nav_m1_snap(v);  /* sync disc, then release */
+                    if (resnap) nav_m1_snap(v);  /* sync disc, then release */
                 } else {
                     mode_nav_update_volume_none();
                     if (!mode_has_volume(mode_nav_get_selection()))
@@ -2943,11 +2970,13 @@ static void synth_octave_poll_task(void *pvParameters)
                 motor_comm_set_angle(0, s_nav_m0_orig_centideg);
             }
             if (t_rest - s_nav_m0_restore_start_ms >= NAV_SNAP_SETTLE_MS) {
-                s_nav_m0_restore_pending = false;
                 apply_motor_table(s_current_mode);
                 if (s_current_mode == SYNTH_MODE_DJ_MIXER) {
                     dj_mode_restore_motors();
                 }
+                /* Cleared last: nav_busy stays true through the motor
+                 * re-apply and the DJ restore's fresh spin-up grace. */
+                s_nav_m0_restore_pending = false;
             }
         }
 

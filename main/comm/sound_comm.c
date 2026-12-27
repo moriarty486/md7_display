@@ -26,6 +26,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <math.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -415,14 +416,15 @@ static void sound_comm_rx_task(void *pvParameters)
                             static const char *names[] = {
                                 "disabled", "waiting", "streaming",
                                 "unsupported", "init-error", "open-error",
-                                "start-error", "transfer-error", "write-error"
+                                "start-error", "transfer-error", "write-error",
+                                "loading"
                             };
                             last_usb_status = usb_status;
                             last_usb_error = usb_error;
                             ESP_LOGI(TAG,
                                      "Board C USB-Audio: %s (%u), err=0x%04X",
-                                     usb_status < 9 ? names[usb_status]
-                                                    : "unknown",
+                                     usb_status < 10 ? names[usb_status]
+                                                     : "unknown",
                                      usb_status, usb_error);
                         }
                     }
@@ -1324,6 +1326,11 @@ bool sound_comm_usb_audio_is_streaming(void)
     return s_board_c_usb_status == 2;
 }
 
+bool sound_comm_usb_audio_is_loading(void)
+{
+    return s_board_c_usb_status == 9;
+}
+
 esp_err_t sound_comm_set_usb_audio(bool enabled)
 {
     uint8_t data[1] = { enabled ? 1 : 0 };
@@ -1623,24 +1630,33 @@ esp_err_t sound_comm_dj_rate(uint8_t deck, int16_t rate_permille)
     return sound_comm_send_frame_fast(CMD_DJ_RATE, data, sizeof(data));
 }
 
-static uint32_t s_dj_pos_count;
+static uint32_t s_dj_shaft_count;
 
-uint32_t sound_comm_get_dj_pos_count(void)
+uint32_t sound_comm_get_dj_shaft_count(void)
 {
-    return s_dj_pos_count;
+    return s_dj_shaft_count;
 }
 
-esp_err_t sound_comm_dj_pos(uint8_t deck, int32_t delta_centidegrees)
+/* Raw platter shaft report: absolute angle in centidegrees (0..35999) and the
+ * FOC observer's rate in 0.1 deg/s, exactly as Board B sends them in
+ * CMD_SHAFT_TELEMETRY.  Fire-and-forget, ~2 ms cadence. */
+esp_err_t sound_comm_dj_shaft(uint8_t deck, float angle_deg, float rate_deg_s)
 {
-    if (deck > 1 || delta_centidegrees == 0) return ESP_ERR_INVALID_ARG;
-    uint32_t raw = (uint32_t)delta_centidegrees;
+    if (deck > 1) return ESP_ERR_INVALID_ARG;
+    float a = fmodf(angle_deg, 360.0f);
+    if (a < 0.0f) a += 360.0f;
+    uint16_t angle_cd = (uint16_t)(lroundf(a * 100.0f) % 36000L);
+    long rd = lroundf(rate_deg_s * 10.0f);
+    if (rd > 32767) rd = 32767;
+    if (rd < -32768) rd = -32768;
+    uint16_t rate_dd = (uint16_t)(int16_t)rd;
     uint8_t data[5] = {
         deck,
-        (uint8_t)(raw >> 24), (uint8_t)(raw >> 16),
-        (uint8_t)(raw >> 8),  (uint8_t)raw,
+        (uint8_t)(angle_cd >> 8), (uint8_t)(angle_cd & 0xFF),
+        (uint8_t)(rate_dd >> 8), (uint8_t)(rate_dd & 0xFF),
     };
-    s_dj_pos_count++;
-    return sound_comm_send_frame_fast(CMD_DJ_POS, data, sizeof(data));
+    s_dj_shaft_count++;
+    return sound_comm_send_frame_fast(CMD_DJ_SHAFT, data, sizeof(data));
 }
 
 esp_err_t sound_comm_sd_list_presets(const char *filename)

@@ -6,6 +6,7 @@
  * Fn makes synthesizer_app.c jump to the highlighted mode.
  */
 #include "ui_mode_nav.h"
+#include "comm/sound_comm.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -637,13 +638,20 @@ void mode_nav_update_volume(uint8_t vol, nav_volume_kind_t kind)
 
     static const char *labels[] = { "Speaker", "Headphones", "USB-Audio" };
     static const uint32_t colors[] = { C_TEXT_SEL, 0xFFAA00, 0x4DA6FF };
-    lv_label_set_text(s_vol_kind, labels[kind]);
+    /* A USB device has been inserted and its stream is still starting: show
+     * Loading... (in the USB accent colour) instead of the stale local
+     * output name until the switch actually happens. */
+    bool usb_loading = sound_comm_usb_audio_is_loading();
+    uint8_t shown_kind = usb_loading ? NAV_VOLUME_USB : (uint8_t)kind;
+    lv_label_set_text(s_vol_kind, usb_loading ? "Loading..." : labels[kind]);
     lv_obj_set_style_text_color(s_vol_kind,
-                                lv_color_hex(colors[kind]), 0);
+                                lv_color_hex(colors[shown_kind]), 0);
     /* The needle carries the level, so it takes the same colour as the
      * output the level belongs to. */
-    lv_obj_set_style_line_color(s_vol_needle, lv_color_hex(colors[kind]), 0);
-    lv_obj_set_style_bg_color(s_vol_hub, lv_color_hex(colors[kind]), 0);
+    lv_obj_set_style_line_color(s_vol_needle,
+                                lv_color_hex(colors[shown_kind]), 0);
+    lv_obj_set_style_bg_color(s_vol_hub,
+                              lv_color_hex(colors[shown_kind]), 0);
     lv_label_set_text_fmt(s_vol_val, "%d%%", (int)vol);
     vol_labels_place();          /* the group re-centres as the digits change */
 

@@ -915,7 +915,8 @@ static void diag_ui_refresh(void)
         uint16_t usb_error = 0;
         static const char *usb_names[] = {
             "disabled", "waiting", "streaming", "unsupported", "init-error",
-            "open-error", "start-error", "transfer-error", "write-error"
+            "open-error", "start-error", "transfer-error", "write-error",
+            "loading"
         };
         sound_comm_get_usb_status(&usb_status, &usb_error);
         bool cdc = usb_serial_jtag_is_connected();
@@ -927,7 +928,7 @@ static void diag_ui_refresh(void)
                  "Board B link: %s",
                  cdc ? "CONNECTED" : "not connected",
                  link_c ? "alive" : "NO LINK",
-                 usb_status < 9 ? usb_names[usb_status] : "unknown",
+                 usb_status < 10 ? usb_names[usb_status] : "unknown",
                  (unsigned)usb_error,
                  link_b ? "alive" : "NO LINK");
         lv_label_set_text(s_usb_label, buf);

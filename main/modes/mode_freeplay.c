@@ -397,6 +397,7 @@ static int8_t    s_md_ftype_last = -1;
 static int16_t   s_md_env_last[4] = { -1, -1, -1, -1 };
 static uint8_t   s_md_vol_last = 255;
 static int8_t    s_md_vol_kind_last = -1;
+static bool      s_md_vol_loading_last = false;
 static int8_t    s_md_vu_level = 0;
 static int8_t    s_md_vu_shown = -1;
 static bool      s_md_vu_lit[MD_VU_BARS] = { false };  /* mirrored on-screen state */
@@ -511,10 +512,13 @@ static void fp_md_vol_update(void)
     if (!s_md_vol_arc || !s_md_vol_cap || !s_md_vol_val) return;
     uint8_t vol  = synthesizer_app_current_nav_volume();
     uint8_t kind = synthesizer_app_current_nav_output();
+    bool loading = sound_comm_usb_audio_is_loading();
     if (vol > 100) vol = 100;
-    if (vol == s_md_vol_last && kind == (uint8_t)s_md_vol_kind_last) return;
+    if (vol == s_md_vol_last && kind == (uint8_t)s_md_vol_kind_last &&
+        loading == s_md_vol_loading_last) return;
     s_md_vol_last = vol;
     s_md_vol_kind_last = (int8_t)kind;
+    s_md_vol_loading_last = loading;
 
     if (lvgl_port_lock(0)) {
         lv_arc_set_value(s_md_vol_arc, (int32_t)vol);
@@ -526,12 +530,23 @@ static void fp_md_vol_update(void)
                        (lv_coord_t)(lroundf(57.0f + 17.5f * sinf(ang)) - 2));
         lv_obj_remove_flag(s_md_vol_dot, LV_OBJ_FLAG_HIDDEN);
 
-        /* Readout of the active output only */
+        /* Readout of the active output only.  While a just-inserted USB
+         * device is still starting its stream, say so instead of showing
+         * the stale local output until the switch happens. */
         static const char *out_names[3] = {
             "SPK VOL", "HP VOL", "USB VOL"
         };
-        lv_label_set_text(s_md_vol_cap, out_names[kind > 2 ? 0 : kind]);
-        lv_label_set_text_fmt(s_md_vol_val, "%u%%", (unsigned)vol);
+        if (loading) {
+            lv_label_set_text(s_md_vol_cap, "LOADING...");
+            lv_obj_set_style_text_color(s_md_vol_cap,
+                                        lv_color_hex(0x4DA6FF), 0);
+            lv_label_set_text(s_md_vol_val, "--");
+        } else {
+            lv_label_set_text(s_md_vol_cap, out_names[kind > 2 ? 0 : kind]);
+            lv_obj_set_style_text_color(s_md_vol_cap,
+                                        lv_color_hex(0x606078), 0);
+            lv_label_set_text_fmt(s_md_vol_val, "%u%%", (unsigned)vol);
+        }
 
         lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
         lvgl_port_unlock();
