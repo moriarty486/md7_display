@@ -12,7 +12,7 @@
 #define USB 0
 #define BLE 1
 
-static int16_t s_value[4][MD7_SOUND_COUNT];
+static int16_t s_value[5][MD7_LOOPER_COUNT];
 static int     s_sets;
 static bool    s_busy;
 
@@ -288,12 +288,12 @@ static void test_midi_and_volume_pages(void)
     run(BYTES(USB, 6, 0x11, MD7_PAGE_VOLUMES, MD7_VOLUME_SPEAKER, 0x00, 0x00));
     assert(s_value[MD7_PAGE_VOLUMES][MD7_VOLUME_SPEAKER] == 0);
 
-    /* nothing past the last id of either page, nor a fifth page */
+    /* nothing past the last id of either page, nor a sixth page */
     expect_len(run(BYTES(USB, 7, 0x10, MD7_PAGE_MIDI, MD7_MIDI_COUNT)),
                BYTES(USB, 7, 0x50, 0x07));
     expect_len(run(BYTES(USB, 8, 0x10, MD7_PAGE_VOLUMES, MD7_VOLUME_COUNT)),
                BYTES(USB, 8, 0x50, 0x07));
-    expect_len(run(BYTES(USB, 9, 0x10, 4, 0)), BYTES(USB, 9, 0x50, 0x07));
+    expect_len(run(BYTES(USB, 9, 0x10, 5, 0)), BYTES(USB, 9, 0x50, 0x07));
 
     /* each page dumps whole */
     size_t n = run(BYTES(USB, 10, 0x12, MD7_PAGE_MIDI, 0));
@@ -313,8 +313,66 @@ static void test_midi_and_volume_pages(void)
     assert(host_req_notice(&s_h, &IO, s_out) == 0);
 }
 
+static int16_t set_looper(uint8_t id, uint8_t lo, uint8_t hi)
+{
+    static uint8_t seq;
+    seq = (uint8_t)(seq % 127 + 1);
+    run(BYTES(USB, seq, 0x11, MD7_PAGE_LOOPER, id, lo, hi));
+    assert(s_out[3] == 0 && s_out[4] == MD7_PAGE_LOOPER && s_out[5] == id);
+    return s_value[MD7_PAGE_LOOPER][id];
+}
+
+static void test_looper_page(void)
+{
+    reset();
+    /* the ids are the wire contract */
+    assert(MD7_LOOPER_PLAYING == 16 && MD7_LOOPER_BPM == 17 && MD7_LOOPER_SOUND == 18);
+    assert(MD7_LOOPER_VOLUME == 25 && MD7_LOOPER_PAN == 32 && MD7_LOOPER_PITCH == 39);
+    assert(MD7_LOOPER_COUNT == 46);
+
+    /* the first and last of each run are clamped */
+    static const struct { uint8_t first, n; int16_t min, max; } RUNS[] = {
+        { MD7_LOOPER_STEP, MD7_LOOPER_STEPS, 0, 127 },
+        { MD7_LOOPER_PLAYING, 1, 0, 1 },
+        { MD7_LOOPER_BPM, 1, 60, 400 },
+        { MD7_LOOPER_SOUND, MD7_LOOPER_VOICES, 0, 359 },
+        { MD7_LOOPER_VOLUME, MD7_LOOPER_VOICES, 0, 127 },
+        { MD7_LOOPER_PAN, MD7_LOOPER_VOICES, 0, 127 },
+        { MD7_LOOPER_PITCH, MD7_LOOPER_VOICES, -12, 12 },
+    };
+    for (size_t i = 0; i < sizeof(RUNS) / sizeof(RUNS[0]); i++) {
+        for (uint8_t v = 0; v < RUNS[i].n; v++) {
+            uint8_t id = (uint8_t)(RUNS[i].first + v);
+            assert(set_looper(id, 0x00, 0x00) == RUNS[i].min);
+            assert(set_looper(id, 0x7F, 0x7F) == RUNS[i].max);
+        }
+    }
+    expect_len(run(BYTES(USB, 1, 0x10, MD7_PAGE_LOOPER, MD7_LOOPER_COUNT)),
+               BYTES(USB, 1, 0x50, 0x07));
+
+    /* too long for one reply: the first says where the second starts */
+    size_t n = run(BYTES(USB, 2, 0x12, MD7_PAGE_LOOPER, 0));
+    assert(n <= HOST_RSP_MAX && s_out[5] == 40 && s_out[n - 1] == 40);
+    n = run(BYTES(USB, 3, 0x12, MD7_PAGE_LOOPER, 40));
+    assert(s_out[5] == 6 && s_out[6] == 40 && s_out[n - 1] == MD7_HOST_DUMP_DONE);
+
+    /* a step changed on the unit, the last of all the values, and one before */
+    s_value[MD7_PAGE_LOOPER][3] = 5;
+    s_value[MD7_PAGE_LOOPER][MD7_LOOPER_COUNT - 1] = 0;
+    s_value[MD7_PAGE_VOLUMES][0] = 1;
+    uint8_t seen = 0;
+    while (host_req_notice(&s_h, &IO, s_out)) {
+        if (s_out[3] == MD7_PAGE_LOOPER && s_out[4] == 3) seen |= 1;
+        else if (s_out[3] == MD7_PAGE_LOOPER && s_out[4] == MD7_LOOPER_COUNT - 1) seen |= 2;
+        else if (s_out[3] == MD7_PAGE_VOLUMES && s_out[4] == 0) seen |= 4;
+        else assert(!"a notice nobody caused");
+    }
+    assert(seen == 7);
+}
+
 int main(void)
 {
+    test_looper_page();
     test_screen_subscribe();
     test_hello();
     test_get_set();

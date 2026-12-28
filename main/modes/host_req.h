@@ -18,7 +18,7 @@
 /* Longest request worth remembering: source + seq + cmd + PARAM_SET. */
 #define HOST_REQ_SET_LEN    7
 #define HOST_PARAM_COUNT    (MD7_SOUND_COUNT + MD7_SETTING_COUNT + MD7_MIDI_COUNT + \
-                             MD7_VOLUME_COUNT)
+                             MD7_VOLUME_COUNT + MD7_LOOPER_COUNT)
 /* A host resends within 1 s; after this the same bytes are a new request. */
 #define HOST_REPEAT_MS      5000
 

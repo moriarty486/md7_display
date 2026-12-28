@@ -137,6 +137,12 @@ void looper_on_beat_pulse(uint8_t step, uint8_t total_steps);
 /** Board B says the M0 grip started/ended: pause/resume the loop. */
 void looper_on_m0_hold(bool held);
 
+/** A value of the editor's Drum Looper page (MD7_LOOPER_*), and setting one
+ *  already in range.  A value the player has in hand, or that can't be used,
+ *  stays as it was.  App task, and only while the mode is showing. */
+int16_t looper_host_get(uint8_t id);
+void looper_host_set(uint8_t id, int16_t value);
+
 /** The card changed: forget the loaded sample banks. */
 void looper_card_changed(void);
 
