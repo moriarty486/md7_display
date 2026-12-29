@@ -9,11 +9,13 @@ MIRROR = ../../main/mirror/screen_tile.c ../../main/mirror/screen_msg.c \
          ../../main/mirror/screen_draw.c
 MIRROR_H = $(MIRROR:.c=.h) ../../../md7_protocol/include/md7_protocol.h
 
-test: build/test_midi_in_map build/test_midi_echo build/test_host_req build/test_midi_clock_map build/test_screen
+test: build/test_midi_in_map build/test_midi_echo build/test_host_req build/test_midi_clock_map build/test_power_in_msg build/test_relay build/test_screen
 	./build/test_midi_in_map
 	./build/test_midi_echo
 	./build/test_host_req
 	./build/test_midi_clock_map
+	./build/test_power_in_msg
+	./build/test_relay
 	./build/test_screen
 
 build/test_screen: test_screen.c $(MIRROR) $(MIRROR_H)
@@ -47,6 +49,14 @@ build/test_midi_in_map: test_midi_in_map.c ../../main/modes/midi_in_map.c ../../
 build/test_midi_clock_map: test_midi_clock_map.c ../../main/modes/midi_clock_map.c ../../main/modes/midi_clock_map.h ../../../md7_protocol/include/md7_protocol.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ test_midi_clock_map.c ../../main/modes/midi_clock_map.c
+
+build/test_power_in_msg: test_power_in_msg.c ../../main/modes/power_in_msg.c ../../main/modes/power_in_msg.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test_power_in_msg.c ../../main/modes/power_in_msg.c
+
+build/test_relay: test_relay.c ../../../md7_protocol/include/md7_relay.h ../../../md7_protocol/include/md7_protocol.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test_relay.c
 
 clean:
 	rm -rf build

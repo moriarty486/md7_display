@@ -11,6 +11,7 @@
 
 #define USB 0
 #define BLE 1
+#define POWER_IN 2
 
 static int16_t s_value[4][MD7_SOUND_COUNT];
 static int     s_sets;
@@ -92,6 +93,23 @@ static void test_get_set(void)
                BYTES(USB, 5, 0x50, 0x00, 0x00, 0x01, 0x64, 0x40));
 }
 
+static void test_power_in(void)
+{
+    reset();
+    expect_len(run(BYTES(POWER_IN, 4, 0x11, 0x00, 0x01, 0x64, 0x40)),
+               BYTES(POWER_IN, 4, 0x51, 0x00, 0x00, 0x01, 0x64, 0x40));
+    assert(s_sets == 1);
+    /* its own repeat rule: a resend acts once, another host's request acts */
+    run(BYTES(POWER_IN, 4, 0x11, 0x00, 0x01, 0x64, 0x40));
+    assert(s_sets == 1);
+    run(BYTES(USB, 4, 0x11, 0x00, 0x01, 0x64, 0x40));
+    assert(s_sets == 2);
+    /* it hears of changes, but not of its own */
+    assert(host_req_notice(&s_h, &IO, s_out) == 0);
+    s_value[0][1] = 50;
+    assert(host_req_notice(&s_h, &IO, s_out) > 0);
+}
+
 static void test_clamps(void)
 {
     reset();
@@ -115,7 +133,7 @@ static void test_errors(void)
     expect_len(run(BYTES(USB, 7, 0x18, 1)), BYTES(USB, 7, 0x58, 0x01));
     assert(run(BYTES(USB, 0, 0x10, 0, 0)) == 0);        /* a notice */
     assert(run(BYTES(USB, 1, 0x50, 0, 0)) == 0);        /* a reply */
-    assert(run(BYTES(2, 1, 0x10, 0, 0)) == 0);          /* no such source */
+    assert(run(BYTES(3, 1, 0x10, 0, 0)) == 0);          /* no such source */
     assert(run(BYTES(USB, 1, 0x10, 0x80, 0)) == 0);     /* not 7-bit */
     assert(run(BYTES(USB, 1)) == 0);
     assert(host_req_handle(&s_h, &IO, NULL, 0, 0, s_out) == 0);
@@ -258,8 +276,12 @@ static void test_screen_subscribe(void)
     expect_len(len, BYTES(BLE, 9, 0x58, 0x0B));
     assert(host_req_screen(BYTES(USB, 9, 0x18, 0x81), s_out, &len) == HOST_SCREEN_REFUSED &&
            len == 0);
-    assert(host_req_screen(BYTES(2, 9, 0x18, 0x01), s_out, &len) == HOST_SCREEN_REFUSED &&
+    assert(host_req_screen(BYTES(3, 9, 0x18, 0x01), s_out, &len) == HOST_SCREEN_REFUSED &&
            len == 0);
+
+    /* The Power In host may have the screen, as the USB host may. */
+    assert(host_req_screen(BYTES(POWER_IN, 9, 0x18, 0x01), s_out, &len) == 1);
+    expect_len(len, BYTES(POWER_IN, 9, 0x58, 0x00));
 
     /* Not ours: everything else goes on to the parameters. */
     assert(host_req_screen(BYTES(USB, 9, 0x10, 0, 0), s_out, &len) == HOST_SCREEN_NOT_OURS);
@@ -318,6 +340,7 @@ int main(void)
     test_screen_subscribe();
     test_hello();
     test_get_set();
+    test_power_in();
     test_clamps();
     test_errors();
     test_mode();

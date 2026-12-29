@@ -7,7 +7,8 @@
  * their existing links. While the page is open, B and C are polled every 1 s
  * so a board reflashed behind it updates live; polling stops on exit. A board
  * that stops answering shows "---" so a stale build cannot be mistaken for a
- * live one. AUX2 (its two flank WS2812s) softly alternate white as the back
+ * live one. USB MIDI on Power In is off while the page is open, so the updater
+ * finds the serial port. AUX2 (its two flank WS2812s) softly alternate white as the back
  * cue while this page is open.
  */
 #include "mode_fw_page.h"
@@ -15,6 +16,7 @@
 #include "core/synthesizer_app.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
+#include "hw/power_in_midi.h"
 #include "esp_timer.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
@@ -131,6 +133,7 @@ void fw_page_open(void)
 {
     if (s_active) return;
     s_active = true;
+    power_in_midi_hold(true);
 
     s_ver_num[0][0] = FW_VERSION_MAJOR;
     s_ver_num[0][1] = FW_VERSION_MINOR;
@@ -153,6 +156,7 @@ void fw_page_close(void)
 {
     if (!s_active) return;
     s_active = false;
+    power_in_midi_hold(false);
     s_waiting[1] = s_waiting[2] = false;
     synthesizer_app_show_page(PAGE_SETTINGS);
     ESP_LOGI(TAG, "Firmware page closed");

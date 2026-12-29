@@ -56,6 +56,14 @@ SYNC (0xAA) | LENGTH (1B) | CMD (1B) | DATA… | CHECKSUM (1B)
 
 > Board A's UART0 is reserved for USB-CDC console output.
 
+### USB on Power In
+
+Board A has one USB PHY, shared by the serial console and USB MIDI (`hw/power_in_midi.c`). The
+console has it for the first 10 s after a power-on, then MIDI, unless something was typed. After a
+crash, a software restart or a flash the console stays until the next power-on. Settings → Firmware
+switches MIDI off while it is open, so the updater finds the serial port, and on again when it
+closes. Other pages can do the same with `power_in_midi_hold()`.
+
 ### Heartbeat / Ping
 
 | Command | Code | Purpose |

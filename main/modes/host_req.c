@@ -13,7 +13,8 @@
 #define ERR_BUSY         0x04
 #define ERR_NOT_FOUND    0x07
 #define ERR_NOT_SUPPORTED 0x0B
-#define SRC_USB          MIDI_IN_SRC_USB
+/* On a cable, Data or Power In: gets notices and may have the screen. */
+#define WIRED(source)    ((source) != MIDI_IN_SRC_BLE)
 
 /* Entries one PARAM_DUMP reply holds: the body is seq, cmd, status, page,
  * count, count × (id, s14), next. */
@@ -138,7 +139,7 @@ int host_req_screen(const uint8_t *data, size_t n, uint8_t *out,
         if (data[i] & 0x80) return HOST_SCREEN_REFUSED;   /* not from Board C */
     }
     uint8_t source = data[0], seq = data[1];
-    if (source > MIDI_IN_SRC_BLE) return HOST_SCREEN_REFUSED;
+    if (source >= MIDI_IN_SRC_COUNT) return HOST_SCREEN_REFUSED;
     if (seq == 0) {                    /* Board C: the USB host went quiet */
         return (n == 4 && data[3] == 0) ? 0 : HOST_SCREEN_REFUSED;
     }
@@ -151,7 +152,7 @@ int host_req_screen(const uint8_t *data, size_t n, uint8_t *out,
         out[3] = ERR_BAD_FORMAT;
         return HOST_SCREEN_REFUSED;
     }
-    if (source != SRC_USB) {
+    if (!WIRED(source)) {
         out[3] = ERR_NOT_SUPPORTED;
         return HOST_SCREEN_REFUSED;
     }
@@ -194,7 +195,7 @@ static size_t answer(host_req_t *h, const host_params_io_t *io,
         out[3] = ERR_NOT_FOUND;
         return 4;
     }
-    if (source == SRC_USB) listen(h, io);
+    if (WIRED(source)) listen(h, io);
     out[3] = STATUS_OK;
     out[4] = page;
 
@@ -224,7 +225,7 @@ static size_t answer(host_req_t *h, const host_params_io_t *io,
             return 4;
         }
         value = io->get(io->ctx, page, id);
-        if (source == SRC_USB) {      /* not echoed to the host that set it */
+        if (WIRED(source)) {      /* not echoed to the host that set it */
             h->heard[PAGES[page].first + id] = value;
         }
     } else {
@@ -244,7 +245,7 @@ size_t host_req_handle(host_req_t *h, const host_params_io_t *io,
         if (data[i] & 0x80) return 0;           /* Board C never sends this */
     }
     uint8_t source = data[0], seq = data[1], cmd = data[2];
-    if (source > MIDI_IN_SRC_BLE || seq == 0 || cmd >= REPLY) return 0;
+    if (source >= MIDI_IN_SRC_COUNT || seq == 0 || cmd >= REPLY) return 0;
 
     /* The repeat rule (spec §2).  Only PARAM_SET acts, so only it is
      * remembered; anything else from this host ends the chance of a resend. */
@@ -283,7 +284,7 @@ size_t host_req_notice(host_req_t *h, const host_params_io_t *io, uint8_t *out)
         if (v == h->heard[i]) continue;
         h->heard[i] = v;
         h->next = (uint8_t)((i + 1) % HOST_PARAM_COUNT);  /* take turns */
-        out[0] = SRC_USB;
+        out[0] = MIDI_IN_SRC_USB;   /* Board C picks the host */
         out[1] = 0;
         out[2] = MD7_HOST_PARAM_CHANGED;
         out[3] = page;

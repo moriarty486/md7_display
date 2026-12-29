@@ -8,6 +8,7 @@
  * TX=GPIO42, RX=GPIO41 — same GPIOs as former I²C bus.
  */
 
+#include "esp_attr.h"
 #include "comm/sound_comm.h"
 #include "md7_protocol.h"
 #include "core/synthesizer_app.h"
@@ -19,6 +20,7 @@
 #include "modes/midi_clock.h"
 #include "modes/host_link.h"
 #include "modes/host_params.h"
+#include "hw/power_in_midi.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -76,7 +78,7 @@ static bool     s_ss_pending = false;
  * RAM cache. */
 #define SOUND_COMM_SL_MAX 102
 static uint16_t s_sl_slots[SOUND_COMM_SL_MAX];
-static char     s_sl_names[SOUND_COMM_SL_MAX][21];
+EXT_RAM_BSS_ATTR static char s_sl_names[SOUND_COMM_SL_MAX][21];
 static uint8_t  s_sl_total = 0;
 static uint8_t  s_sl_count = 0;
 static bool     s_sl_pending = false;
@@ -164,6 +166,13 @@ static uint8_t s_wave_buf[128];
 static volatile uint8_t  s_wave_len = 0;
 static volatile uint32_t s_wave_gen = 0;
 static volatile uint32_t s_rx_csum_err = 0;  /* RX checksum failures (link health) */
+
+/* The Power In relay can keep the line busy without a break, and its USB
+ * interrupts share core 0 with the UART's. The driver's default leaves 8 bytes
+ * (0.2 ms) to empty the UART in time: take it at 32 bytes, 2 ms to spare, and
+ * hold 44 ms for a receive task that is kept waiting. */
+#define RX_BUFFER        2048
+#define RX_THRESHOLD     32
 
 static void log_usb_headset_report(const uint8_t *report, uint8_t length,
                                    uint8_t volume)
@@ -378,7 +387,7 @@ static void sound_comm_rx_task(void *pvParameters)
                 /* Hex dump only for low-rate frames — building it costs
                  * ~133 snprintf() for every 30 Hz waveform frame otherwise. */
                 if (cmd != CMD_PONG && cmd != CMD_VU_LEVEL &&
-                    cmd != CMD_WAVE_DATA) {
+                    cmd != CMD_WAVE_DATA && cmd != CMD_RELAY_TO_A) {
                     char hex_buf[256];
                     size_t hex_off = 0;
                     for (uint8_t i = 0; i < data_idx && hex_off < sizeof(hex_buf) - 4; i++) {
@@ -757,6 +766,9 @@ static void sound_comm_rx_task(void *pvParameters)
                 else if (cmd == CMD_HOST_REQ && data_idx >= 2) {
                     host_link_request(&buf[1], (size_t)(data_idx - 1));
                 }
+                else if (cmd == CMD_RELAY_TO_A && data_idx >= 3) {
+                    power_in_midi_from_sound(&buf[1], (size_t)(data_idx - 1));
+                }
                 else if (cmd == CMD_HOST_SYNC && data_idx >= 2) {
                     host_link_sync_rx(buf[1]);
                 }
@@ -842,12 +854,13 @@ esp_err_t sound_comm_init(void)
         return err;
     }
 
-    err = uart_driver_install(UART_C_PORT, 512, 512,
+    err = uart_driver_install(UART_C_PORT, RX_BUFFER, 512,
                                0, NULL, 0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "uart_driver_install: %s", esp_err_to_name(err));
         return err;
     }
+    uart_set_rx_full_threshold(UART_C_PORT, RX_THRESHOLD);
 
     /* TX floating (driven by UART), RX pulled UP to hold idle HIGH */
     gpio_set_pull_mode(PIN_UART_C_TX, GPIO_FLOATING);

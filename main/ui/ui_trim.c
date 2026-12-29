@@ -8,6 +8,7 @@
  *
  * Pure view — all state lives in mode_beat_sampler.c.
  */
+#include "esp_attr.h"
 #include "ui_trim.h"
 #include "esp_lvgl_port.h"
 #include <stdio.h>
@@ -37,8 +38,8 @@ static lv_obj_t *s_wave    = NULL;   /* waveform panel */
  * approach exhausted LVGL's 128 KB pool) */
 static lv_obj_t *s_line_max = NULL;
 static lv_obj_t *s_line_min = NULL;
-static lv_point_precise_t s_pts_max[TRIM_POINTS];
-static lv_point_precise_t s_pts_min[TRIM_POINTS];
+EXT_RAM_BSS_ATTR static lv_point_precise_t s_pts_max[TRIM_POINTS];
+EXT_RAM_BSS_ATTR static lv_point_precise_t s_pts_min[TRIM_POINTS];
 static lv_obj_t *s_shade_l = NULL;
 static lv_obj_t *s_shade_r = NULL;
 static lv_obj_t *s_mark_s  = NULL;
