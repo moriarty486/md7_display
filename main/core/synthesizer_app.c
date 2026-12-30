@@ -17,6 +17,7 @@
 #include "md7_protocol.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
+#include "hw/power_in_midi.h"
 #include "comm/i2c_connection_monitor.h"
 #include "comm/motor_comm.h"
 #include "comm/sound_comm.h"
@@ -771,7 +772,9 @@ static bool updater_identify_command(const char *line)
 static void screen_capture_cmd_task(void *arg)
 {
     (void)arg;
-    int fd = open("/dev/secondary", O_RDONLY);
+    /* Not waiting: with a computer connected, a read would otherwise not
+     * return until something is typed, and this task also runs Power In MIDI. */
+    int fd = open("/dev/secondary", O_RDONLY | O_NONBLOCK);
     if (fd < 0) {
         ESP_LOGW(TAG, "capture: /dev/secondary unavailable (%d)", errno);
         vTaskDelete(NULL);
@@ -779,19 +782,23 @@ static void screen_capture_cmd_task(void *arg)
     }
     char line[48];   /* room for longer test commands */
     int  n = 0;
+    bool used = false;           /* something was typed */
     for (;;) {
         char c;
-        if (read(fd, &c, 1) != 1) {
+        if (power_in_midi_poll(used) || read(fd, &c, 1) != 1) {
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
+        used = true;
         if (c == '\r' || c == '\n') {
             line[n] = '\0';
             if (updater_identify_command(line)) {
                 n = 0;
                 continue;
             }
-            if (strcmp(line, "cap") == 0) {
+            /* umd1 = start USB MIDI on Power In now. The console goes. */
+            if (strcmp(line, "umd1") == 0) { power_in_midi_hold(false); }
+            else if (strcmp(line, "cap") == 0) {
                 if (esp_timer_get_time() > 8000000) {      /* UI settled */
                     s_capture_req = true;
                     ESP_LOGI(TAG, "capture: dumping current page");

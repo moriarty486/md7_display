@@ -149,7 +149,7 @@ The MD-7 uses three independent microcontrollers so that audio, motion and inter
 
 | Interface | Specification |
 |---|---|
-| USB-C Power In | 5.0 V DC · 2.0 A (10 W max). Power only, plus display and keyboard firmware updates |
+| USB-C Power In | 5.0 V DC · 2.0 A (10 W max). Power, USB-MIDI, and display and keyboard firmware updates |
 | USB-C Data | USB Full-Speed device / host. USB-MIDI, USB audio, USB microphone, sound-engine firmware; supplies 5 V / 1 A to a connected audio device in USB-audio host mode |
 | USB-C service port (front) | Motor-controller firmware updates |
 | USB-MIDI | Class-compliant, no driver required; channels 1–16; CC 1 and CC 7 |

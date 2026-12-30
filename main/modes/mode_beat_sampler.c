@@ -16,6 +16,7 @@
  *              AUX2 = close  ·  HOLD AUX1 = TRIM
  *   Keys play the kit: key k → its assigned slot's WAV bank.
  */
+#include "esp_attr.h"
 #include "mode_beat_sampler.h"
 #include "comm/sound_comm.h"
 #include "comm/motor_comm.h"
@@ -84,7 +85,7 @@ static uint8_t        s_browser_notch_m1 = 0xFF;        /* last M1 notch (echo d
 #define BS_NVS_KEY_V4     "kit13d"    /* v4: slot map + 102 slot names (migration only) */
 #define BS_NVS_KEY        "kit13e"    /* v5: slot map ONLY — names sync from load_info.json */
 static uint16_t s_key_slot[BS_KEY_COUNT];
-static char     s_slot_name[BS_SLOT_COUNT][64]; /* RAM cache; Board C syncs it */
+EXT_RAM_BSS_ATTR static char s_slot_name[BS_SLOT_COUNT][64]; /* RAM cache; Board C syncs it */
 static uint8_t  s_slot_bank[BS_SLOT_COUNT];     /* Board C bank per slot, 0xFF = none */
 static bool     s_slot_bank_ok[BS_SLOT_COUNT];  /* bank load confirmed by Board C   */
 static uint8_t  s_slot_bank_fails[BS_SLOT_COUNT]; /* failed load attempts per slot  */
@@ -1326,7 +1327,7 @@ void beat_sampler_request_names_sync(void)
 
 void beat_sampler_slot_sync_poll(void)
 {
-    static sound_comm_slot_name_t s_sl_buf[BS_SLOT_COUNT];
+    EXT_RAM_BSS_ATTR static sound_comm_slot_name_t s_sl_buf[BS_SLOT_COUNT];
     bool sl_timed_out = false;
     int sl_n = sound_comm_poll_slot_list(s_sl_buf, BS_SLOT_COUNT,
                                          &sl_timed_out);

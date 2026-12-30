@@ -19,6 +19,7 @@
  * Controls: M0 selects a step, M1 advances / runs the selected test,
  * hold AUX2 (~1.5 s) to leave the page.
  */
+#include "esp_attr.h"
 #include "mode_diag.h"
 #include "mode_settings.h"
 #include "core/synthesizer_app.h"
@@ -26,6 +27,7 @@
 #include "comm/sound_comm.h"
 #include "hw/board_led.h"
 #include "driver/usb_serial_jtag.h"
+#include "hw/power_in_midi.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_lvgl_port.h"
@@ -919,11 +921,11 @@ static void diag_ui_refresh(void)
             "loading"
         };
         sound_comm_get_usb_status(&usb_status, &usb_error);
-        bool cdc = usb_serial_jtag_is_connected();
+        bool cdc = usb_serial_jtag_is_connected() || power_in_midi_connected();
         bool link_c = sound_comm_is_alive();
         bool link_b = motor_comm_is_alive();
         snprintf(buf, sizeof(buf),
-                 "USB-CDC console: %s\n"
+                 "USB Power In: %s\n"
                  "Board C link: %s   USB-Audio: %s (err 0x%04X)\n"
                  "Board B link: %s",
                  cdc ? "CONNECTED" : "not connected",
@@ -1113,7 +1115,7 @@ static void diag_ui_refresh(void)
 #define DIAG_RESULT_MAX 12
 
 static uint32_t s_result_seq = 0;          /* increments per test run */
-static char     s_results[DIAG_RESULT_MAX][128];
+EXT_RAM_BSS_ATTR static char s_results[DIAG_RESULT_MAX][128];
 static uint8_t  s_result_count = 0;
 static uint8_t  s_run_pass = 0, s_run_fail = 0, s_run_manual = 0;
 static char     s_summary[96];
@@ -1273,7 +1275,7 @@ void diag_harness_auto_all(void)
     /* 5 — USB console + inter-board links (machine-checked) */
     diag_step_enter(DIAG_STEP_USB);
     vTaskDelay(pdMS_TO_TICKS(300));
-    bool cdc = usb_serial_jtag_is_connected();
+    bool cdc = usb_serial_jtag_is_connected() || power_in_midi_connected();
     bool link_c = sound_comm_is_alive();
     bool link_b = motor_comm_is_alive();
     uint8_t usb_status = 0;

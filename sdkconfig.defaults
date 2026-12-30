@@ -49,3 +49,8 @@ CONFIG_LV_FONT_MONTSERRAT_20=y
 # bitmap_index in the compact glyph descriptor), so LVGL's large-font
 # descriptor format is required.
 CONFIG_LV_FONT_FMT_TXT_LARGE=y
+
+# Rarely used buffers marked EXT_RAM_BSS_ATTR live in PSRAM: internal memory
+# is nearly full, and USB MIDI on Power In needs some.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+CONFIG_TINYUSB_MIDI_COUNT=1

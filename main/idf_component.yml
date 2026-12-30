@@ -4,8 +4,10 @@ dependencies:
   idf:
     version: '>=5.0.0'
   ## LVGL graphics library (v9)
-  lvgl/lvgl: "^9.2.0"
+  lvgl/lvgl: "9.5.0"
   ## Espressif's official LVGL port for ESP-IDF (handles display/touch driver integration)
-  espressif/esp_lvgl_port: "^2"
+  espressif/esp_lvgl_port: "2.7.2"
   ## WS2812 LED strip driver (RMT backend)
-  espressif/led_strip: "^2"
+  espressif/led_strip: "2.5.5"
+  ## USB MIDI on Power In; same version as Board C
+  espressif/esp_tinyusb: "3.0.1"

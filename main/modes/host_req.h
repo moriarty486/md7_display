@@ -40,8 +40,8 @@ typedef struct {
         uint8_t  rsp[9];
         uint8_t  rsp_len;              /* 0 = nothing remembered */
         uint32_t at_ms;
-    } last[2];                         /* per source */
-    int16_t heard[HOST_PARAM_COUNT];   /* what the USB host knows */
+    } last[MIDI_IN_SRC_COUNT];         /* per source */
+    int16_t heard[HOST_PARAM_COUNT];   /* what the wired host knows */
     bool    listening;                 /* a USB host has asked about values */
     uint8_t next;                      /* where the next notice search starts */
 } host_req_t;
