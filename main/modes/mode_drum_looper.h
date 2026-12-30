@@ -91,6 +91,12 @@ const char *looper_assign_item_name(uint8_t i);
 /** True while AUX2 hold has M0 editing the tempo. */
 bool looper_is_bpm_edit(void);
 
+/** Swing in percent (looper_swing.h). C# and D# step it, except in the sound
+ *  menu; the title and those keys' lights show it for a moment, and all the
+ *  time AUX2 hold has the tempo open. */
+uint8_t looper_get_swing(void);
+bool looper_swing_is_shown(void);
+
 /** Harness hook: enter/leave the BPM editor without a button press. */
 void looper_debug_bpm_edit(bool on);
 
