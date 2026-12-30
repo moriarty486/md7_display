@@ -63,6 +63,18 @@ static const range_t VOLUMES[MD7_VOLUME_COUNT] = {
     [MD7_VOLUME_USB]       = { 0, 100 },
 };
 
+/* n ids from first, one per step or voice, with one range. */
+#define RUN(first, n) [(first) ... (first) + (n) - 1]
+static const range_t LOOPER[MD7_LOOPER_COUNT] = {
+    RUN(MD7_LOOPER_STEP, MD7_LOOPER_STEPS)    = { 0, 127 },
+    [MD7_LOOPER_PLAYING]                      = { 0, 1 },
+    [MD7_LOOPER_BPM]                          = { 60, 400 },
+    RUN(MD7_LOOPER_SOUND, MD7_LOOPER_VOICES)  = { 0, 359 },
+    RUN(MD7_LOOPER_VOLUME, MD7_LOOPER_VOICES) = { 0, 127 },
+    RUN(MD7_LOOPER_PAN, MD7_LOOPER_VOICES)    = { 0, 127 },
+    RUN(MD7_LOOPER_PITCH, MD7_LOOPER_VOICES)  = { -12, 12 },
+};
+
 /* first is the page's place in `heard`: the counts before it. */
 static const struct { const range_t *params; uint8_t count, first; } PAGES[] = {
     [MD7_PAGE_SOUND]    = { SOUND, MD7_SOUND_COUNT, 0 },
@@ -71,6 +83,8 @@ static const struct { const range_t *params; uint8_t count, first; } PAGES[] = {
                             MD7_SOUND_COUNT + MD7_SETTING_COUNT },
     [MD7_PAGE_VOLUMES]  = { VOLUMES, MD7_VOLUME_COUNT,
                             MD7_SOUND_COUNT + MD7_SETTING_COUNT + MD7_MIDI_COUNT },
+    [MD7_PAGE_LOOPER]   = { LOOPER, MD7_LOOPER_COUNT,
+                            HOST_PARAM_COUNT - MD7_LOOPER_COUNT },
 };
 #define PAGE_COUNT (sizeof(PAGES) / sizeof(PAGES[0]))
 

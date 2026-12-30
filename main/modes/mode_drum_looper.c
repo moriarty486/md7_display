@@ -1395,6 +1395,88 @@ void looper_cycle_bpm(void)
     sequencer_page_refresh();
 }
 
+/* ═══════════════════════════════════════════════
+ *  The SysEx editor's page (host_params.c)
+ * ═══════════════════════════════════════════════ */
+
+_Static_assert(MD7_LOOPER_STEPS == LOOPER_STEPS && MD7_LOOPER_VOICES == LOOPER_VOICES,
+               "the editor's page has another shape");
+
+/* One hit of a voice being changed, as the mixer page gives; the loop itself
+ * is heard while it plays. */
+static void host_audition(uint8_t v)
+{
+    static int64_t s_hit_us;
+    int64_t now = esp_timer_get_time();
+    if (s_playing || now - s_hit_us < 150000) return;
+    s_hit_us = now;
+    looper_play_voice(v, 100);
+}
+
+static void host_set_sound(uint8_t v, uint16_t sound)
+{
+    if (sound == looper_host_get((uint8_t)(MD7_LOOPER_SOUND + v))) return;
+    if (sound < NUM_VOICE_BANK) {
+        looper_voice_set_drum(v, (uint8_t)sound);
+        host_audition(v);
+        looper_state_mark_dirty();
+        sequencer_force_full_refresh();
+        return;
+    }
+    /* As in the sound menu, not a slot without a file. */
+    if (beat_sampler_slot_name_ro(sound)[0]) looper_voice_set_slot(v, sound);
+}
+
+int16_t looper_host_get(uint8_t id)
+{
+    if (id < MD7_LOOPER_PLAYING) return s_pattern[id - MD7_LOOPER_STEP] & 0x7F;
+    if (id == MD7_LOOPER_PLAYING) return s_playing;
+    if (id == MD7_LOOPER_BPM) return (int16_t)looper_get_bpm();
+    if (id >= MD7_LOOPER_COUNT) return 0;
+    uint8_t v = (uint8_t)((id - MD7_LOOPER_SOUND) % LOOPER_VOICES);
+    if (id >= MD7_LOOPER_PITCH)  return s_pitch[v];
+    if (id >= MD7_LOOPER_PAN)    return s_pan[v];
+    if (id >= MD7_LOOPER_VOLUME) return s_vol[v];
+    return s_src[v].kind == SEQ_KIT_WAV ? (int16_t)s_src[v].val : s_voice_bank_idx[v];
+}
+
+void looper_host_set(uint8_t id, int16_t value)
+{
+    if (id < MD7_LOOPER_PLAYING) {
+        uint8_t step = (uint8_t)(id - MD7_LOOPER_STEP);
+        s_pattern[step] = (uint8_t)value;
+        looper_state_mark_dirty();
+        sequencer_column_refresh(step);
+        return;
+    }
+    /* The sound menu has the discs on a voice, and plays with the loop off. */
+    if (s_assign_open || id >= MD7_LOOPER_COUNT) return;
+    if (id == MD7_LOOPER_PLAYING) {
+        if ((value != 0) != s_playing) looper_handle_aux3();
+        return;
+    }
+    if (id == MD7_LOOPER_BPM) {
+        /* M0 is setting it, or a MIDI host's clock is. */
+        if (s_bpm_edit || looper_get_bpm() != s_bpm) return;
+        s_bpm = (uint16_t)value;
+        s_bpm_dirty = true;
+        s_bpm_dirty_us = esp_timer_get_time();
+        looper_state_mark_dirty();
+        sequencer_page_refresh();
+        return;
+    }
+    uint8_t v = (uint8_t)((id - MD7_LOOPER_SOUND) % LOOPER_VOICES);
+    if (id < MD7_LOOPER_VOLUME) {
+        host_set_sound(v, (uint16_t)value);
+        return;
+    }
+    if (id >= MD7_LOOPER_PITCH)    s_pitch[v] = (int8_t)value;
+    else if (id >= MD7_LOOPER_PAN) s_pan[v] = (uint8_t)value;
+    else                           s_vol[v] = (uint8_t)value;
+    if (id >= MD7_LOOPER_PAN) looper_push_voice_fx(v);
+    host_audition(v);
+    looper_state_mark_dirty();
+}
 
 static void clear_sequencer(void)
 {

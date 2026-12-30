@@ -16,6 +16,7 @@
 #include "modes/host_link.h"
 #include "modes/host_req.h"
 #include "modes/mode_diag.h"
+#include "modes/mode_drum_looper.h"
 #include "modes/mode_freeplay.h"
 #include "modes/mode_midi.h"
 #include "modes/mode_settings.h"
@@ -75,6 +76,7 @@ static int16_t get(void *ctx, uint8_t page, uint8_t id)
         return midi_mode_host_get(id);
     }
     if (page == MD7_PAGE_VOLUMES) return synthesizer_app_get_output_vol(id);
+    if (page == MD7_PAGE_LOOPER) return looper_host_get(id);
     switch (id) {
     case MD7_SETTING_USB_AUDIO:
         return s_usb_audio_at_us ? s_usb_audio_wanted
@@ -168,6 +170,12 @@ static bool set(void *ctx, uint8_t page, uint8_t id, int16_t value)
     if (page == MD7_PAGE_SOUND) set_sound(id, value);
     else if (page == MD7_PAGE_MIDI) set_midi(id, value);
     else if (page == MD7_PAGE_VOLUMES) synthesizer_app_set_output_vol(id, (uint8_t)value);
+    else if (page == MD7_PAGE_LOOPER) {
+        /* Entering the mode loads its saved state over anything set before. */
+        if (synthesizer_app_get_mode() == SYNTH_MODE_LOOPER && !mode_nav_is_active()) {
+            looper_host_set(id, value);
+        }
+    }
     else set_setting(id, value);
     return true;
 }

@@ -504,6 +504,19 @@ void sequencer_force_full_refresh(void)
     sequencer_page_refresh();
 }
 
+/* Repaint one step after an edit away from the current one. */
+void sequencer_column_refresh(uint8_t col)
+{
+    if (!lvgl_port_lock(0)) {
+        s_prev_step = 0xFF;          /* the next refresh paints everything */
+        s_refresh_requested = true;
+        return;
+    }
+    update_column(col, looper_get_cur_step(), looper_get_cur_voice());
+    lvgl_port_unlock();
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+}
+
 /* Repaint just the title-bar menu (knob turns). */
 void sequencer_assign_refresh(void)
 {
