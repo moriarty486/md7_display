@@ -1351,6 +1351,13 @@ esp_err_t sound_comm_set_usb_audio(bool enabled)
     return sound_comm_send_frame(CMD_SET_USB_AUDIO, data, sizeof(data));
 }
 
+esp_err_t sound_comm_usb_update_mode(bool enabled)
+{
+    uint8_t data[1] = { enabled ? 1 : 0 };
+    ESP_LOGD(TAG, "USB_UPDATE_MODE %s", enabled ? "ON" : "OFF");
+    return sound_comm_send_frame(CMD_USB_UPDATE_MODE, data, sizeof(data));
+}
+
 void sound_comm_get_usb_status(uint8_t *status, uint16_t *error)
 {
     if (status) *status = s_board_c_usb_status;

@@ -64,6 +64,7 @@ static void mode_freeplay_notches(uint8_t m0n, uint8_t m1n);
 static void mode_chord_angles(float m0, float m1, int8_t oct);
 static void mode_chord_notches(uint8_t m0n, uint8_t m1n);
 static void mode_beat_sampler_notches(uint8_t m0n, uint8_t m1n);
+static void mode_settings_angles(float m0, float m1, int8_t oct);
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n);
 
 #include "core/motor_table.h"
@@ -739,7 +740,10 @@ static int64_t          s_vu_probe_start_us = 0;
 /* Firmware updater handshake.  The website sends "md7id? <token>" on the
  * USB console and waits for "MD7ID:A:<version>:<token>"; Board C answers
  * the same command with "C".  The token lets the page ignore stale log
- * lines and answers from an earlier attempt. */
+ * lines and answers from an earlier attempt.  Both the USB-Serial-JTAG
+ * console and the Power In CDC control console answer: the page identifies
+ * Board A on the CDC port, releases it with "umd0", then flashes the
+ * USB-Serial-JTAG console that appears. */
 static bool updater_identify_command(const char *line)
 {
     if (strncmp(line, "md7id?", 6) != 0) return false;
@@ -785,7 +789,16 @@ static void screen_capture_cmd_task(void *arg)
     bool used = false;           /* something was typed */
     for (;;) {
         char c;
-        if (power_in_midi_poll(used) || read(fd, &c, 1) != 1) {
+        bool midi = power_in_midi_poll(used);
+        bool got;
+        if (midi) {
+            /* USB MIDI owns the Power In port: the composite carries a CDC
+             * control console for input. */
+            got = power_in_midi_console_read(&c);
+        } else {
+            got = read(fd, &c, 1) == 1;
+        }
+        if (!got) {
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
@@ -796,8 +809,28 @@ static void screen_capture_cmd_task(void *arg)
                 n = 0;
                 continue;
             }
-            /* umd1 = start USB MIDI on Power In now. The console goes. */
-            if (strcmp(line, "umd1") == 0) { power_in_midi_hold(false); }
+            /* umd0 = stop USB MIDI now (serial console returns);
+             * umd1 = start USB MIDI on Power In now (the console goes). */
+            if (strcmp(line, "umd0") == 0) {
+                ESP_LOGI(TAG, "SIM: USB MIDI on Power In OFF");
+                power_in_midi_hold(true);
+            }
+            else if (strcmp(line, "umd1") == 0) { power_in_midi_hold(false); }
+            /* Control console (CDC): on by default alongside USB MIDI on the
+             * Power In composite; dbg0 stores the opt-out, dbg1 turns it back
+             * on.  Takes effect at next MIDI start (umd0 stops, umd1 starts). */
+            else if (strcmp(line, "dbg1") == 0) {
+                power_in_midi_set_debug_console(true);
+            }
+            else if (strcmp(line, "dbg0") == 0) {
+                power_in_midi_set_debug_console(false);
+            }
+            else if (strcmp(line, "dbg?") == 0) {
+                ESP_LOGI(TAG, "CDC console %s, Debug Mode %s, USB MIDI %s",
+                         power_in_midi_debug_console_enabled() ? "ON" : "OFF",
+                         power_in_midi_debug_mode_enabled() ? "ON" : "OFF",
+                         power_in_midi_connected() ? "running" : "off");
+            }
             else if (strcmp(line, "cap") == 0) {
                 if (esp_timer_get_time() > 8000000) {      /* UI settled */
                     s_capture_req = true;
@@ -1335,10 +1368,45 @@ static void screen_capture_cmd_task(void *arg)
             }
             else if (strcmp(line, "nf0") == 0) { ESP_LOGI(TAG, "SIM: Fn DOWN"); fn_key_state_update(true); }
             else if (strcmp(line, "nf1") == 0) { ESP_LOGI(TAG, "SIM: Fn UP");   fn_key_state_update(false); }
-            /* sx1 = the Settings page's AUX1 action on the highlighted row */
+            /* sx1 = the Settings page's AUX1 action on the highlighted row
+             * (inside Developer it changes the highlighted row's value) */
+            else if (strcmp(line, "sx?") == 0) {
+                settings_debug_dump();
+            }
             else if (strcmp(line, "sx1") == 0) {
                 ESP_LOGI(TAG, "SIM: SETTINGS AUX1 (row %d)", s_settings_cursor);
                 settings_handle_aux1();
+            }
+            /* dev = toggle the Settings → Developer sub-page (harness) */
+            else if (strcmp(line, "dev") == 0) {
+                if (s_current_mode != SYNTH_MODE_SETTINGS) {
+                    ESP_LOGI(TAG, "SIM: open developer page");
+                    synthesizer_app_set_mode(SYNTH_MODE_SETTINGS);
+                    settings_developer_open();
+                } else if (settings_developer_is_active()) {
+                    ESP_LOGI(TAG, "SIM: close developer page");
+                    settings_developer_close();
+                } else {
+                    ESP_LOGI(TAG, "SIM: open developer page");
+                    settings_developer_open();
+                }
+            }
+            /* dv0 / dv1 = move M0 to that Developer row (harness) */
+            else if (settings_developer_is_active() &&
+                     (strcmp(line, "dv0") == 0 || strcmp(line, "dv1") == 0)) {
+                int row = line[2] - '0';
+                ESP_LOGI(TAG, "SIM: developer row %d", row);
+                motor_comm_set_angle(0, (uint16_t)(row * 18000));
+            }
+            /* sm0..sm6 = move M0 to that Settings row (harness) */
+            else if (line[0] == 's' && line[1] == 'm' &&
+                     line[2] >= '0' && line[2] <= '9' && line[3] == '\0') {
+                int row = line[2] - '0';
+                if (row < SETTINGS_ITEM_COUNT) {
+                    ESP_LOGI(TAG, "SIM: settings row %d", row);
+                    motor_comm_set_angle(0, (uint16_t)((uint32_t)row * 36000u /
+                                                       SETTINGS_ITEM_COUNT));
+                }
             }
             /* ── Factory diag harness (host-driven self-test) ──
              * diag  — switch to Settings and open the Diagnostics page
@@ -2069,8 +2137,13 @@ static void aux_hints_poll(void)
             h2 = LED_AUX_BACK;                   /* both AUX2 flanks blink */
             break;
         }
+        if (settings_developer_is_active()) {
+            h1 = LED_AUX_TAP;                    /* AUX1: change the value */
+            h2 = LED_AUX_BACK;                   /* AUX2: back to Settings */
+            break;
+        }
         /* Only rows with an AUX action light the button (USB-Audio 0,
-         * Disc Notch Zero 2, Diagnostics 3 — LED Bright is M1-only)   */
+         * Set Disc Zero Point 2, Diagnostics 3 — LED Bright is M1-only) */
         h1 = (s_settings_cursor == 0 || s_settings_cursor >= 2)
                  ? LED_AUX_TAP : LED_AUX_OFF;
         break;
@@ -2129,6 +2202,17 @@ static void btn_gpio_poll(void) {
      * AUX2/Fn can go back instead of acting on the mode underneath. */
     if (fw_page_is_active()) {
         fw_page_update_buttons(fn, aux1, aux2, aux3);
+        s_btn_fn_pressed     = fn;
+        s_btn_aux1_pressed   = aux1;
+        s_btn_aux2_pressed   = aux2;
+        s_btn_aux3_pressed   = aux3;
+        return;
+    }
+
+    /* Settings → Developer sub-page: AUX1 changes the highlighted row,
+     * AUX2 or Fn goes back to the Settings list. */
+    if (settings_developer_is_active() && !mode_nav_is_active()) {
+        settings_developer_update_buttons(fn, aux1, aux2, aux3);
         s_btn_fn_pressed     = fn;
         s_btn_aux1_pressed   = aux1;
         s_btn_aux2_pressed   = aux2;
@@ -2589,6 +2673,8 @@ static void fn_key_state_update(bool pressed) {
     /* While the factory diagnostics page is open, Fn is a test target —
      * the page has its own exit gesture (hold AUX2). */
     if (diag_mode_is_active()) return;
+    /* The Developer sub-page handles Fn as its Back button in btn_gpio_poll. */
+    if (settings_developer_is_active()) return;
 
     if (pressed) {
         /* Cooldown: ignore Fn for a short window after a mode switch */
@@ -2671,12 +2757,14 @@ static void fn_key_state_update(bool pressed) {
 
         synth_mode_t sel = mode_nav_get_selection();
 
+        bool switched = (sel != s_current_mode);
+
         /* Switch the underlying page FIRST, while the nav overlay still
          * covers it. show_page() hides all pages including the overlay,
          * so once the new page is shown we only then clear nav state.
          * Hiding the overlay first would let LVGL paint one frame of the
          * previous mode's content — the classic release flicker. */
-        if (sel != s_current_mode) {
+        if (switched) {
             synthesizer_app_set_mode(sel);
         } else {
             /* Same mode — restore motor config manually */
@@ -2704,21 +2792,35 @@ static void fn_key_state_update(bool pressed) {
             }
         }
 
+        /* Settings entry parks both discs on row 0 and resets its cursor.
+         * Restoring the pre-nav M0 angle here would snap the disc to some
+         * other 7-detent row while the cursor (text highlight + AUX1
+         * target) stayed at row 0 — the bar/selection offset. */
+        bool settings_entry = switched && sel == SYNTH_MODE_SETTINGS;
+
         /* Clear nav state last — new page is already in place underneath */
         nav_m1_limits_enable(false);   /* the knob is free again outside nav */
         nav_vol_save_now();            /* flush a volume still waiting to settle */
-        /* Arm the restore BEFORE closing the overlay: closing clears
-         * nav_busy, and a mode that reads a motor as a control (the
-         * Turntable platter) must stay off it until the restore below has
-         * re-seated the motor and re-armed its spin-up grace. */
-        s_nav_m0_restore_pending   = true;
-        s_nav_m0_restore_start_ms  = esp_timer_get_time() / 1000;
-        s_nav_m0_restore_last_send_ms = s_nav_m0_restore_start_ms;
+        if (settings_entry) {
+            s_nav_m0_snap_pending    = false;
+            s_nav_m1_snap_pending    = false;
+            s_nav_m0_restore_pending = false;
+        } else {
+            /* Arm the restore BEFORE closing the overlay: closing clears
+             * nav_busy, and a mode that reads a motor as a control (the
+             * Turntable platter) must stay off it until the restore below has
+             * re-seated the motor and re-armed its spin-up grace. */
+            s_nav_m0_restore_pending   = true;
+            s_nav_m0_restore_start_ms  = esp_timer_get_time() / 1000;
+            s_nav_m0_restore_last_send_ms = s_nav_m0_restore_start_ms;
+        }
         mode_nav_close();
 
         /* Restore M0 to the angle it had BEFORE entering nav: snap now,
          * release via poll task after transit. */
-        motor_comm_set_angle(0, s_nav_m0_orig_centideg);
+        if (!settings_entry) {
+            motor_comm_set_angle(0, s_nav_m0_orig_centideg);
+        }
 
         ESP_LOGI(TAG, "Fn UP → jump to %s", synthesizer_app_mode_name(sel));
     }
@@ -2757,6 +2859,11 @@ static void mode_chord_notches(uint8_t m0n, uint8_t m1n) {
 
 static void mode_beat_sampler_notches(uint8_t m0n, uint8_t m1n) {
     beat_sampler_update_notches(m0n, m1n);
+}
+
+static void mode_settings_angles(float m0, float m1, int8_t oct) {
+    (void)m1; (void)oct;
+    settings_track_angle(m0);
 }
 
 static void mode_settings_notches(uint8_t m0n, uint8_t m1n) {
@@ -2817,6 +2924,7 @@ static void synth_octave_poll_task(void *pvParameters)
         fn_key_poll();
         diag_tick();
         fw_page_tick();
+        settings_developer_tick();
         midi_in_poll();          /* notes and controls from a MIDI host */
         midi_clock_poll();       /* the clock setting, for Board C */
         host_params_poll();      /* and values the SysEx editor asks about */
@@ -2837,19 +2945,24 @@ static void synth_octave_poll_task(void *pvParameters)
             freeplay_cycle_tick();
         }
 
-        /* ── Settings mode: periodic motor re-send.
-         * The factory diag page keeps its own motor layout while open. ── */
+        /* ── Settings mode: periodic detent re-send.
+         * Do NOT re-send SET_MODE here: Board B's SET_MODE clears any
+         * in-flight SET_ANGLE position spring, which aborted the M0/M1
+         * snaps mid-travel (M0 overshot onto the wrong row and M1 was
+         * cut loose with residual velocity, ringing for seconds).  The
+         * detent count is idempotent and leaves the snaps alone.  The
+         * factory diag page keeps its own motor layout while open. ── */
         static uint32_t s_last_mode_send_ms = 0;
         uint32_t now_ms = esp_timer_get_time() / 1000;
         if (s_current_mode == SYNTH_MODE_SETTINGS &&
             !settings_is_calibrating() &&
+            !settings_developer_is_active() &&
+            !settings_developer_snap_active() &&
             !sfx_mode_is_active() &&
             !mode_nav_is_active() &&
             !diag_mode_is_active() &&
             (now_ms - s_last_mode_send_ms) >= 500) {
             s_last_mode_send_ms = now_ms;
-            motor_comm_set_mode(0, MOTOR_MODE_DETENT);
-            motor_comm_set_mode(1, MOTOR_MODE_DETENT);
             motor_comm_set_detents(0, tbl->m[0].detents);
             motor_comm_set_detents(1, tbl->m[1].detents);
         }
@@ -3632,6 +3745,8 @@ static void console_tx_make_non_blocking(void)
 
 void app_main(void) {
     console_tx_make_non_blocking();
+    /* Copy logs to the Power In debug console while USB MIDI runs. */
+    power_in_midi_log_hook_init();
     ESP_LOGI(TAG, "Starting Synthesizer Application...");
     esp_err_t ret = synthesizer_app_init();
     if (ret != ESP_OK) {

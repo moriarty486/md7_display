@@ -58,11 +58,46 @@ SYNC (0xAA) | LENGTH (1B) | CMD (1B) | DATA… | CHECKSUM (1B)
 
 ### USB on Power In
 
-Board A has one USB PHY, shared by the serial console and USB MIDI (`hw/power_in_midi.c`). The
-console has it for the first 10 s after a power-on, then MIDI, unless something was typed. After a
-crash, a software restart or a flash the console stays until the next power-on. Settings → Firmware
-switches MIDI off while it is open, so the updater finds the serial port, and on again when it
-closes. Other pages can do the same with `power_in_midi_hold()`.
+Board A has one USB PHY, shared by the serial console and USB MIDI (`hw/power_in_midi.c`).
+**Settings → Developer → Debug Mode** selects which one owns the port:
+
+- **OFF** (default): USB MIDI starts 10 s after every boot (the console has the port during that
+  window, and any input — a serial tool or the web updater — keeps it for that boot). MIDI hosts and
+  the MD-7 editor see the Power In MIDI composite. Toggling Debug Mode OFF starts MIDI immediately.
+- **ON**: USB MIDI is held off, so the USB-Serial-JTAG console — Board A's COM port — stays visible
+  for VS Code flashing/monitoring and the web updater. Stored in NVS (`md7_debug/debug_mode`), so it
+  survives resets and reflashes.
+
+**Settings → Firmware releases every board's serial port for the web updater.** While the page is
+open Board A switches Power In MIDI off (`power_in_midi_hold(true)`), so its Power In port is the
+USB-Serial-JTAG console again, and sends `CMD_USB_UPDATE_MODE 1` to Board C. Board C parks its
+USB-audio host and USB-MIDI device roles — the saved roles are untouched, only an NVS flag
+(`md7_update/console`) changes — and restarts with the OTG idle, which brings up the Data port's
+USB-Serial-JTAG console. Closing the page sends `CMD_USB_UPDATE_MODE 0` (repeated for a few seconds
+afterwards, in case Board C was still rebooting) and makes USB MIDI available again (unless Debug
+Mode is ON). The flag lives in NVS, so it survives software resets and reflashes: the ports stay
+visible while Board A itself is updated and restarted, leaving Board C's port up for its own
+update. A power cycle clears the flag in Board C (fresh start with the saved role). Board B's
+service port is a separate USB-UART and is always visible. Other pages can stop Power In MIDI with
+`power_in_midi_hold()`.
+
+**Control console (CDC, on by default).** The Power In MIDI composite also carries a CDC-ACM
+interface, so serial tooling keeps working while USB MIDI runs: while the host has the port open
+(DTR asserted) it carries the ESP_LOG stream, `cap` / `tre` and every console command. The flag is
+stored in NVS (`md7_debug/usb_console`) and is read when USB MIDI starts: **absent means ON** (so a
+factory-reset board has it too), `dbg0` stores the opt-out and `dbg1` turns it back on. Console
+commands `umd0` / `umd1` stop / start Power In MIDI at once: `umd0` puts MIDI on hold and brings the
+USB-Serial-JTAG console back for flashing. The VS Code ESP Board Toolbar
+(`md_7_vs_code_extension`) uses this channel to flash and monitor Board A without Debug Mode: it
+sends `umd0` over the CDC port, waits for the USB-Serial-JTAG port, and flashes. For Monitor it runs
+`idf.py monitor --no-reset` so the RAM hold survives, then sends `umd1` when the monitor exits to
+bring USB MIDI back; Build, Flash, Monitor re-sends `umd0` after the flash reset (a reset clears the
+hold) and restores MIDI the same way. The web updater (`machdevices.com/pages/firmware-update`) uses
+the same route: when the user picks the Power In control console, the page identifies Board A with
+`md7id?` on the CDC port, sends `umd0`, waits for the USB-Serial-JTAG console and flashes it; on a
+browser's first update `requestPort()` must be clicked once more for the new USB device. The
+control console therefore answers `md7id?` too, and the page treats the CDC port as a switchable
+console rather than a flashable port.
 
 ### Heartbeat / Ping
 
@@ -393,6 +428,19 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). A
 
 Board C initializes autonomously — no start command from Board A required.
 
+### Audio Outputs (ES8388 + USB-Audio host)
+- **Local ES8388** (I²S, speaker amplifier + 3.5 mm headphones): normally the only output.
+  Settings → Dual Audio Output ON keeps the speaker and headphones playing together;
+  OFF lets headphones take over from the speaker.
+- **USB-Audio host** (Data port, 48 kHz 16-bit stereo): while a USB speaker streams,
+  the rendered block goes to the USB device. With Dual Audio Output **OFF** the local
+  I2S path pauses ("USB only") and the blocking USB queue send paces the render loop.
+  With Dual Audio Output **ON** the same block is also written to the local codec
+  (USB + local speaker/headphones, jack-switched: headphones still mute the speaker),
+  the local level follows the USB-Audio volume (the nav knob controls both), and the
+  USB send is non-blocking so a full/stalled USB queue drops a USB block instead of
+  stalling the I2S ring that paces all audio.
+
 ---
 
 ## 6. UI/UX Design (Board A)
@@ -489,10 +537,19 @@ inflicted) notch traffic can never move the current check.
 
 A bare board whose keys/buttons are not reachable can be driven from the host
 over the USB console (`/dev/secondary` — the same channel as `cap`; commands
-are handled by `screen_capture_cmd_task` in `synthesizer_app.c`):
+are handled by `screen_capture_cmd_task` in `synthesizer_app.c`). While USB MIDI
+runs, with the debug console mode on (`dbg1`), the same commands also arrive on
+the CDC port of the Power In composite device.
 
 | Console line | Action |
 |--------------|--------|
+| `umd0` | stop USB MIDI on Power In now — the USB-Serial-JTAG console returns (for flashing) |
+| `umd1` | start USB MIDI on Power In now — the serial console goes |
+| `dbg0` / `dbg1` | turn the Power In CDC control console off / on (on by default if never set); applies next time USB MIDI starts |
+| `dbg?` | print whether the CDC console is on, Developer → Debug Mode and whether USB MIDI is running |
+| `dev` | toggle the Settings → Developer sub-page (MIDI Clock, Debug Mode) |
+| `dv0` / `dv1` | park the Developer sub-page on MIDI Clock / Debug Mode |
+| `sm0`..`sm6` | move M0 to that Settings row (e.g. `sm6` highlights Developer) |
 | `diag` | switch to Settings and open the Diagnostics page |
 | `dfake` | run the simulated first self-test — all 12 keys are injected through the real key handler (`synthesizer_app_simulate_key` → `kb_note_handler` → `diag_handle_key`) — then record the result |
 | `dauto` | auto-run **every** step (~20 s): injected keys + buttons, screen-colour and WS2812 pattern sequences, USB/inter-board links, ES8388 readback, speaker tone, encoder health + motor spin, motor R/L measurement and the SD speed test; records one result per step plus a summary |

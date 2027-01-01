@@ -141,6 +141,12 @@ bool sound_comm_usb_audio_is_loading(void);
 /** Persist Board C USB host audio mode and reboot it into the selected role. */
 esp_err_t sound_comm_set_usb_audio(bool enabled);
 
+/** Board C's Data port in update (console) mode: 1 parks the USB-audio host
+ *  and USB-MIDI roles so the USB-Serial-JTAG console the web updater flashes
+ *  appears, 0 returns to the saved role.  Board C restarts on a change; the
+ *  saved roles are untouched.  Sent by Settings -> Firmware. */
+esp_err_t sound_comm_usb_update_mode(bool enabled);
+
 /** Latest USB-audio host state reported by Board C in its PONG.
  *  status: 0=disabled, 1=waiting, 2=streaming, 3=unsupported,
  *  4=init-error, 5=open-error, 6=start-error, 7=transfer-error,

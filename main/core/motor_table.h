@@ -175,7 +175,7 @@ static const mode_motor_table_t s_motor_table[SYNTH_MODE_COUNT] = {
     [SYNTH_MODE_SETTINGS] = {
         .mode_name = "Settings",
         .track_octave = false,
-        .on_angles = NULL,
+        .on_angles = mode_settings_angles,
         .on_notches = mode_settings_notches,
         .m = {
             /* M0: menu cursor — one detent per row.  Driven by

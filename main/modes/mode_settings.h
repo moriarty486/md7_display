@@ -22,7 +22,6 @@ extern uint8_t s_setting_brightness;
 
 /* ── UI objects set by create_ui ──────────────── */
 extern struct _lv_obj_t *s_settings_labels[SETTINGS_ITEM_COUNT];
-extern struct _lv_obj_t *s_settings_title;
 
 /* ── Public API ─────────────────────────────────── */
 
@@ -42,6 +41,10 @@ void settings_value_changed(bool led);
 /** Motor notch handler (M0=select item, M1=change value). */
 void settings_update_notches(uint8_t m0_notch, uint8_t m1_notch);
 
+/** Live M0 disc angle (degrees, 0..360), called ~50 Hz from the octave-poll
+ *  task so the selection bar can glide with the disc between detents. */
+void settings_track_angle(float m0_deg);
+
 /** Handle Fn short press in settings mode.
  *  Returns true if the event was consumed (don't cycle modes). */
 bool settings_handle_fn_short_press(void);
@@ -53,11 +56,43 @@ void settings_handle_c_high(void);
 void settings_handle_c_sharp(void);
 
 /** Handle AUX1 — the page's one action button: toggles a switch row or opens
- *  the highlighted sub-page (Disc Notch Zero / Diagnostics / Firmware). */
+ *  the highlighted sub-page (Set Disc Zero Point / Diagnostics / Firmware /
+ *  Developer).  Inside the Developer sub-page it changes the highlighted
+ *  row's value. */
 void settings_handle_aux1(void);
 
 /** Returns true if calibration is currently active. */
 bool settings_is_calibrating(void);
+
+/** Console harness query (`sx?`): log cursor / bar state. */
+void settings_debug_dump(void);
+
+/* ── Developer sub-page (Settings → Developer) ────
+ * Two rows: MIDI Clock and Debug Mode ON/OFF.  Debug Mode OFF leaves the
+ * Power In port as USB MIDI (MIDI hosts and the MD-7 editor see the device);
+ * ON stops USB MIDI so Board A's USB-Serial-JTAG console (COM port) stays
+ * visible for VS Code and the web updater. */
+
+/** True while the Developer sub-page is open. */
+bool settings_developer_is_active(void);
+
+/** Open the Developer sub-page (two rows, M0 gets two detents). */
+void settings_developer_open(void);
+
+/** Close the Developer sub-page and park M0 back on the Developer row. */
+void settings_developer_close(void);
+
+/** True while the Developer page's M0 snap is still moving the disc. */
+bool settings_developer_snap_active(void);
+
+/** Button routing while the Developer sub-page is open (called from
+ *  btn_gpio_poll): AUX1 changes the highlighted value, AUX2 or Fn goes back. */
+void settings_developer_update_buttons(bool fn, bool aux1, bool aux2,
+                                       bool aux3);
+
+/** 10 ms service — refreshes the MIDI Clock value when an external clock
+ *  locks, drops or changes tempo. */
+void settings_developer_tick(void);
 
 #ifdef __cplusplus
 }

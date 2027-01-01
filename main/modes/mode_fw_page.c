@@ -7,8 +7,10 @@
  * their existing links. While the page is open, B and C are polled every 1 s
  * so a board reflashed behind it updates live; polling stops on exit. A board
  * that stops answering shows "---" so a stale build cannot be mistaken for a
- * live one. USB MIDI on Power In is off while the page is open, so the updater
- * finds the serial port. AUX2 (its two flank WS2812s) softly alternate white as the back
+ * live one. While the page is open all three boards' USB ports are put back on
+ * their serial consoles so the web updater finds them: Board A stops USB MIDI
+ * on Power In (power_in_midi_hold) and Board C parks its USB-audio / USB-MIDI
+ * roles (CMD_USB_UPDATE_MODE). AUX2 (its two flank WS2812s) softly alternate white as the back
  * cue while this page is open.
  */
 #include "mode_fw_page.h"
@@ -54,6 +56,13 @@ static bool     s_ok[3];
 static bool     s_waiting[3];         /* request sent, reply pending */
 static uint32_t s_last_poll_ms = 0;
 static bool     s_dirty = true;
+/* After closing, repeat the Board C "leave update mode" frame for a few
+ * seconds: Board C reboots when it entered update mode, and a close before
+ * that boot finished would otherwise drop the one frame. */
+#define FW_RELEASE_OFF_RETRY_MS  500
+#define FW_RELEASE_OFF_WINDOW_US 5000000
+static int64_t  s_release_off_until_us = 0;
+static int64_t  s_release_off_last_us  = 0;
 
 static uint32_t fw_now_ms(void)
 {
@@ -134,6 +143,10 @@ void fw_page_open(void)
     if (s_active) return;
     s_active = true;
     power_in_midi_hold(true);
+    /* Board C's Data port too: park its USB roles so its serial console is
+     * the port the updater sees. */
+    sound_comm_usb_update_mode(true);
+    s_release_off_until_us = 0;
 
     s_ver_num[0][0] = FW_VERSION_MAJOR;
     s_ver_num[0][1] = FW_VERSION_MINOR;
@@ -157,6 +170,10 @@ void fw_page_close(void)
     if (!s_active) return;
     s_active = false;
     power_in_midi_hold(false);
+    /* Give Board C its USB role back; retried in fw_page_tick(). */
+    sound_comm_usb_update_mode(false);
+    s_release_off_last_us  = esp_timer_get_time();
+    s_release_off_until_us = s_release_off_last_us + FW_RELEASE_OFF_WINDOW_US;
     s_waiting[1] = s_waiting[2] = false;
     synthesizer_app_show_page(PAGE_SETTINGS);
     ESP_LOGI(TAG, "Firmware page closed");
@@ -182,7 +199,19 @@ void fw_page_update_buttons(bool fn, bool aux1, bool aux2, bool aux3)
 
 void fw_page_tick(void)
 {
-    if (!s_active) return;
+    if (!s_active) {
+        if (s_release_off_until_us != 0) {
+            int64_t now_us = esp_timer_get_time();
+            if (now_us >= s_release_off_until_us) {
+                s_release_off_until_us = 0;
+            } else if (now_us - s_release_off_last_us >=
+                       FW_RELEASE_OFF_RETRY_MS * 1000) {
+                s_release_off_last_us = now_us;
+                sound_comm_usb_update_mode(false);
+            }
+        }
+        return;
+    }
     uint32_t now = fw_now_ms();
 
     uint8_t ver[3];
@@ -214,6 +243,9 @@ void fw_page_tick(void)
         s_waiting[1] = s_waiting[2] = true;
         motor_comm_fw_version_req();
         sound_comm_fw_version_req();
+        /* Idempotent on Board C; catches it if it was still booting when
+         * the page opened and missed the first request. */
+        sound_comm_usb_update_mode(true);
     }
 
     if (!s_dirty) return;

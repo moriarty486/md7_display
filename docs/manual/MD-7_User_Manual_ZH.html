@@ -461,7 +461,7 @@
     <span class="label">不要强行转动转盘</span>
     电机的力量足以抵抗刻意的推压。不要侧向撬动转盘、不要让它跌落，也不要把它当作
     提手。如果转盘和你“较劲”，先检查当前模式，然后拔掉电源等几秒再接上。
-    如果仍然不对，请运行 <em>设置 → Disc Notch Zero</em>。
+    如果仍然不对，请运行 <em>设置 → Set Disc Zero Point</em>。
   </div>
 </section>
 
@@ -831,24 +831,42 @@
     <h1>设置</h1>
   </div>
   <div class="mode-strip"><span class="badge">Settings</span>
-    <span class="desc">音频路由 · LED · 校准 · 诊断</span></div>
+    <span class="desc">音频路由 · LED · 校准 · 固件 · 开发者</span></div>
 
-  <p class="lead">四行，各司其职。M0 选择行，M1 调整数值，AUX1 执行高亮行。</p>
+  <p class="lead">转动 M0 时列表会随之滚动，让高亮行保持居中。M0 选择行，M1 调整数值，
+    AUX1 执行高亮行。</p>
 
   <table>
     <tr><th style="width:42mm">行</th><th>作用</th></tr>
     <tr><td>USB-Audio</td><td>把声音引擎的 USB 接口变成音频主机，用于有源音箱或
       USB 麦克风。更改后会重启声音引擎。关闭时，该接口可用于 USB MIDI。</td></tr>
-    <tr><td>LED Bright</td><td>用 M1 设置 LED 灯带亮度，0–100%。转盘停稳后自动保存。</td></tr>
-    <tr><td>Disc Notch Zero</td><td>校准两个转盘的零点。按 AUX1，把两个转盘转到你
+    <tr><td>Dual Audio Output</td><td>让扬声器和耳机同时出声。USB-Audio 串流时，
+      让 USB 音箱与本地扬声器或耳机同时出声——插入耳机后由耳机接管，音量转盘同时控制
+      两者。关闭时，插入耳机后只从耳机播放，USB-Audio 串流时本地输出暂停。</td></tr>
+    <tr><td>LED Brightness</td><td>用 M1 设置 LED 灯带亮度，0–100%。转盘停稳后自动保存。</td></tr>
+    <tr><td>Set Disc Zero Point</td><td>校准两个转盘的零点。按 AUX1，把两个转盘转到你
       希望作为零点的位置，然后按 Fn 保存。</td></tr>
     <tr><td>Diagnostics</td><td>出厂自检：琴键、按钮、屏幕、LED、USB、编解码器、
       扬声器、SD 卡和电机。</td></tr>
+    <tr><td>Firmware Update</td><td>显示 A、B、C 三块板的固件版本；打开该页面时会释放
+      所有板的 USB 接口，让网页更新器能够找到它们。</td></tr>
+    <tr><td>Developer</td><td>打开开发者子页面：MIDI Clock 和 Debug Mode。</td></tr>
+  </table>
+
+  <h2>开发者（Developer）</h2>
+  <p>M0 选择行，AUX1 更改数值，AUX2（或 Fn）返回设置。</p>
+  <table>
+    <tr><th style="width:42mm">行</th><th>作用</th></tr>
+    <tr><td>MIDI Clock</td><td>Internal（MD-7 使用自己的时钟）、Send（MD-7 向主机发送
+      时钟）或 External（MD-7 跟随主机的时钟）。</td></tr>
+    <tr><td>Debug Mode</td><td>关闭时，Power In 接口运行 USB MIDI，MIDI 主机和 MD-7 Editor
+      都能看到本机。开启时，USB MIDI 停止，保留 Board A 的串口（COM）供 VS Code 和网页
+      更新器使用。此设置会保存，重启和更新后仍然有效。</td></tr>
   </table>
 
   <h2>校准转盘</h2>
   <ol class="steps">
-    <li>选择 <b>Disc Notch Zero</b> 并按 <span class="kbd">AUX1</span>。两个转盘会
+    <li>选择 <b>Set Disc Zero Point</b> 并按 <span class="kbd">AUX1</span>。两个转盘会
       释放为自由旋转。</li>
     <li>把每个转盘转到你希望作为零点的物理位置——通常是 12 点钟方向。</li>
     <li>按 <span class="kbd">Fn</span> 保存。电机会重新接管，新的零点会在所有模式中生效。</li>
@@ -982,8 +1000,9 @@
   <h2>USB 音频输出</h2>
   <p>把 <em>设置 → USB-Audio</em> 设为 <b>ON</b>，声音引擎就会变成 USB 音频主机。
     这是为<b>有源</b> USB 音箱设计的：MD-7 不切换 VBUS。支持的音频流为
-    48 kHz、16 位立体声 PCM。串流时，音量转盘会显示 <cite>USB-Audio</cite>，
-    本地扬声器暂停。</p>
+    48 kHz、16 位立体声 PCM。串流时，音量转盘会显示 <cite>USB-Audio</cite>。
+    <em>Dual Audio Output</em> 关闭时本地扬声器暂停；开启时 USB 音箱与本地扬声器或
+    耳机同时播放（插入耳机后由耳机接管），音量转盘同时控制两者。</p>
 
   <div class="callout warn">
     <span class="label">USB MIDI 与 USB 音频互斥</span>
@@ -1083,7 +1102,7 @@
     <tr><th style="width:38mm">现象</th><th>可以尝试</th></tr>
     <tr><td>没有声音</td><td>按住 Fn 并转动 M1；检查输出名称和电平。拔掉耳机测试
       扬声器。确认你处于演奏模式。</td></tr>
-    <tr><td>转盘手感松、紧或偏心</td><td>运行 <em>设置 → Disc Notch Zero</em>。
+    <tr><td>转盘手感松、紧或偏心</td><td>运行 <em>设置 → Set Disc Zero Point</em>。
       如果仍然存在，拔掉电源等几秒再接上，并避免强行转动。</td></tr>
     <tr><td>找不到蓝牙设备</td><td>把 Bluetooth 设为 On，确认该行显示
       <em>Advertise</em>。关闭 USB。在旧主机上“忽略”MD-7 后重新配对。</td></tr>

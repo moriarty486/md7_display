@@ -501,7 +501,7 @@
     sideways, drop the instrument on it, or use it as a handle. If a disc fights you,
     check the current mode, then unplug the power for a few seconds and reconnect.
     If it still feels wrong, run
-    <em>Settings → Disc Notch Zero</em> (see Settings → Disc Notch Zero).
+    <em>Settings → Set Disc Zero Point</em> (see Settings → Set Disc Zero Point).
   </div>
 </section>
 
@@ -917,27 +917,50 @@
     <h1>Settings</h1>
   </div>
   <div class="mode-strip"><span class="badge">Settings</span>
-    <span class="desc">Audio routing · LEDs · calibration · diagnostics</span></div>
+    <span class="desc">Audio routing · LEDs · calibration · firmware · developer</span></div>
 
-  <p class="lead">Four rows, one job each. M0 selects the row, M1 adjusts the value,
-    AUX1 acts on the highlighted row.</p>
+  <p class="lead">The list scrolls as you turn M0, keeping the highlighted row centred.
+    M0 selects the row, M1 adjusts the value, AUX1 acts on the highlighted row.</p>
 
   <table>
     <tr><th style="width:42mm">Row</th><th>What it does</th></tr>
     <tr><td>USB-Audio</td><td>Turns the sound engine's USB port into an audio host
       for a self-powered speaker or a USB microphone. Changing it reboots the sound
       engine. When off, the port is available for USB MIDI.</td></tr>
-    <tr><td>LED Bright</td><td>Sets the LED strip brightness from 0 to 100% with M1.
+    <tr><td>Dual Audio Output</td><td>Keeps the speaker and headphones playing
+      together. With USB-Audio streaming it plays the USB speaker and the local
+      speaker/headphones together — headphones take over when plugged, and the volume
+      dial controls both. When off, plugging in headphones plays only the headphones,
+      and USB-Audio streaming pauses the local output.</td></tr>
+    <tr><td>LED Brightness</td><td>Sets the LED strip brightness from 0 to 100% with M1.
       Saved automatically after the disc rests.</td></tr>
-    <tr><td>Disc Notch Zero</td><td>Calibrates the zero point of both discs. Press
+    <tr><td>Set Disc Zero Point</td><td>Calibrates the zero point of both discs. Press
       AUX1, turn both discs to the position you want as zero, then press Fn to save.</td></tr>
     <tr><td>Diagnostics</td><td>Factory self-test: keys, buttons, screen, LEDs, USB,
       codec, speaker, SD card and motors.</td></tr>
+    <tr><td>Firmware Update</td><td>Shows the firmware version of Boards A, B and C, and
+      releases every board's USB port while the page is open so the web updater can
+      find them.</td></tr>
+    <tr><td>Developer</td><td>Opens the developer sub-page: MIDI Clock and
+      Debug Mode.</td></tr>
+  </table>
+
+  <h2>Developer</h2>
+  <p>M0 selects the row, AUX1 changes the value, and AUX2 (or Fn) returns to
+    Settings.</p>
+  <table>
+    <tr><th style="width:42mm">Row</th><th>What it does</th></tr>
+    <tr><td>MIDI Clock</td><td>Internal (the MD-7 runs its own clock), Send (the MD-7
+      sends clock to a host) or External (the MD-7 follows a host's clock).</td></tr>
+    <tr><td>Debug Mode</td><td>Off runs USB MIDI on the Power In port, so MIDI hosts
+      and the MD-7 Editor see the instrument. On stops USB MIDI and keeps Board A's
+      serial (COM) port visible for VS Code and the web updater. The setting is saved
+      and survives restarts and updates.</td></tr>
   </table>
 
   <h2>Calibrating the discs</h2>
   <ol class="steps">
-    <li>Select <b>Disc Notch Zero</b> and press <span class="kbd">AUX1</span>. Both
+    <li>Select <b>Set Disc Zero Point</b> and press <span class="kbd">AUX1</span>. Both
       discs are released to free spin.</li>
     <li>Turn each disc to the physical position you want to be zero — usually the
       12 o'clock mark.</li>
@@ -1094,8 +1117,10 @@
   <p>Set <em>Settings → USB-Audio</em> to <b>ON</b> to turn the sound engine into a
     USB audio host. This is intended for a <b>self-powered</b> USB speaker: the
     MD-7 does not switch VBUS. Supported stream: 48 kHz, 16-bit stereo PCM. While
-    streaming, the volume dial shows <cite>USB-Audio</cite> and the local speaker
-    pauses.</p>
+    streaming, the volume dial shows <cite>USB-Audio</cite>. With <em>Dual Audio
+    Output</em> off the local speaker pauses; with it on the USB speaker and the
+    local speaker or headphones play together (headphones take over when plugged)
+    and the volume dial controls both.</p>
 
   <div class="callout warn">
     <span class="label">USB MIDI and USB audio are exclusive</span>
@@ -1203,8 +1228,8 @@
     <tr><th style="width:38mm">Symptom</th><th>Try this</th></tr>
     <tr><td>No sound</td><td>Hold Fn and turn M1; check the output name and level.
       Unplug headphones to test the speaker. Make sure you are in a playing mode.</td></tr>
-    <tr><td>A disc feels loose, stiff or off-centre</td><td>Run <em>Settings → Disc
-      Notch Zero</em>. If it persists, unplug power for a few seconds, reconnect and
+    <tr><td>A disc feels loose, stiff or off-centre</td><td>Run <em>Settings → Set
+      Disc Zero Point</em>. If it persists, unplug power for a few seconds, reconnect and
       avoid forcing the disc.</td></tr>
     <tr><td>Bluetooth device not found</td><td>Set Bluetooth to On and confirm the
       row says <em>Advertise</em>. Turn USB off. “Forget” the MD-7 on the old host

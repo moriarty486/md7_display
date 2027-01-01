@@ -8,6 +8,7 @@
  * Host-side: scripts/screen_capture_decode.py
  */
 #include "hw/screen_capture.h"
+#include "hw/power_in_midi.h"
 #include "lvgl.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
@@ -23,23 +24,50 @@ static const char *TAG = "screen_cap";
 
 static const char hex_chars[] = "0123456789ABCDEF";
 
-/* ── UART helpers (use stdout — ESP-IDF console owns UART0) ── */
-static void uart_print(const char *str) {
-    write(1, str, strlen(str));
+/* ── Output helpers ──
+ * Normally stdout (ESP-IDF console: UART0 + USB-Serial-JTAG).  While USB MIDI
+ * owns the Power In port, the debug console's CDC interface carries the same
+ * stream.  Bytes are collected in chunks first: one USB CDC write per byte
+ * would be thousands of USB transfers. */
+#define CAP_BUF 256
+
+typedef struct {
+    char   buf[CAP_BUF];
+    size_t n;
+} cap_out_t;
+
+static void cap_flush(cap_out_t *o) {
+    if (o->n == 0) return;
+    if (power_in_midi_console_connected()) {
+        power_in_midi_console_write(o->buf, o->n, 2000);
+    } else {
+        write(1, o->buf, o->n);
+    }
+    o->n = 0;
 }
 
-static void uart_put_hex_byte(uint8_t b) {
-    char buf[2] = {hex_chars[b >> 4], hex_chars[b & 0xF]};
-    write(1, buf, 2);
+static void cap_print(cap_out_t *o, const char *str) {
+    while (*str) {
+        o->buf[o->n++] = *str++;
+        if (o->n == sizeof(o->buf)) cap_flush(o);
+    }
 }
 
-static void uart_put_hex32(uint32_t val) {
-    char buf[8];
+static void cap_put_hex_byte(cap_out_t *o, uint8_t b) {
+    o->buf[o->n++] = hex_chars[b >> 4];
+    if (o->n == sizeof(o->buf)) cap_flush(o);
+    o->buf[o->n++] = hex_chars[b & 0xF];
+    if (o->n == sizeof(o->buf)) cap_flush(o);
+}
+
+static void cap_put_hex32(cap_out_t *o, uint32_t val) {
+    char buf[9];
     for (int i = 7; i >= 0; i--) {
         buf[i] = hex_chars[val & 0xF];
         val >>= 4;
     }
-    write(1, buf, 8);
+    buf[8] = '\0';
+    cap_print(o, buf);
 }
 
 /* ── Send a chunk of raw bytes as hex (no newline) ──
@@ -51,10 +79,11 @@ static void uart_put_hex32(uint32_t val) {
  * gets a slice and the watchdog stays fed. */
 #define CAPTURE_YIELD_BYTES 2048
 
-static void uart_put_hex_chunk(const uint8_t *data, size_t len) {
+static void cap_put_hex_chunk(cap_out_t *o, const uint8_t *data, size_t len) {
     for (size_t i = 0; i < len; i++) {
-        uart_put_hex_byte(data[i]);
+        cap_put_hex_byte(o, data[i]);
         if ((i & (CAPTURE_YIELD_BYTES - 1)) == (CAPTURE_YIELD_BYTES - 1)) {
+            cap_flush(o);
             vTaskDelay(1);
         }
     }
@@ -134,12 +163,14 @@ void screen_capture(void) {
     ESP_LOGI(TAG, "BMP %" PRIu32 " bytes, streaming...", file_size);
 
     /* Step 3: Stream as one continuous hex string between markers */
-    uart_print("\n" MARKER_START "\n");
-    uart_put_hex32(file_size);
-    uart_print("\n");
+    static cap_out_t out;      /* static: keep the buffer off tight stacks */
+    out.n = 0;
+    cap_print(&out, "\n" MARKER_START "\n");
+    cap_put_hex32(&out, file_size);
+    cap_print(&out, "\n");
 
     /* BMP header + pixel data — all hex, no newlines */
-    uart_put_hex_chunk(hdr, pixel_offset);
+    cap_put_hex_chunk(&out, hdr, pixel_offset);
 
     /* Pixel rows (BMP is bottom-up, framebuffer is top-down) */
     static const uint8_t pad[4] = {0, 0, 0, 0};
@@ -148,17 +179,21 @@ void screen_capture(void) {
         if (need_swap) {
             for (size_t i = 0; i < row_raw; i += 2) {
                 uint8_t pair[2] = {row[i + 1], row[i]};
-                uart_put_hex_chunk(pair, 2);
+                cap_put_hex_chunk(&out, pair, 2);
             }
         } else {
-            uart_put_hex_chunk(row, row_raw);
+            cap_put_hex_chunk(&out, row, row_raw);
         }
         if (row_pad > 0) {
-            uart_put_hex_chunk(pad, row_pad);
+            cap_put_hex_chunk(&out, pad, row_pad);
         }
-        if ((y & 7) == 0) vTaskDelay(1);   /* keep the watchdog fed */
+        if ((y & 7) == 0) {
+            cap_flush(&out);
+            vTaskDelay(1);   /* keep the watchdog fed */
+        }
     }
 
-    uart_print("\n" MARKER_END "\n");
+    cap_print(&out, "\n" MARKER_END "\n");
+    cap_flush(&out);
     ESP_LOGI(TAG, "Done. Run screen_capture_decode.py");
 }

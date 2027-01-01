@@ -7,6 +7,7 @@
  */
 #include "ui_mode_nav.h"
 #include "comm/sound_comm.h"
+#include "hw/lcd_nv3007.h"
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -29,18 +30,24 @@ static const synth_mode_t s_nav_modes[] = {
 };
 #define NAV_MODE_COUNT ((int)(sizeof(s_nav_modes) / sizeof(s_nav_modes[0])))
 
-/* All rows must fit the 142 px screen: 7 x 20 = 140 px, so the list starts at
- * the very top edge and the 2 px that remain fall at the bottom, under the
- * last row's descenders where they cannot read as padding.  Starting at y=1
- * left one row of page background above the selection bar, which looks like a
- * black border around the menu. */
-#define NAV_ROW_H    20
-#define NAV_ROW_Y0   0
-#define NAV_ROW_W    190
-#define NAV_ROW_X    8
-/* Montserrat 22 — 7 rows still fit the panel at a 20 px pitch because the
- * line box (24 px) only overhangs into empty leading. */
-#define NAV_ROW_FONT (&lv_font_montserrat_22)
+/* Same geometry as the Settings list (mode_settings.c): Montserrat 22 on a
+ * 35 px pitch — four rows fit the 142 px screen, so the seven-mode list lives
+ * in a clipped viewport on the left whose content slides to keep the teal
+ * selection bar centred, with a thin scroll thumb at the list's right edge.
+ * The volume dial keeps the right half of the panel. */
+#define NAV_ROW_H     35
+#define NAV_ROW_Y0    0
+#define NAV_BAR_Y     2
+#define NAV_BAR_H     (NAV_ROW_H - 4)
+#define NAV_ROW_W     190
+#define NAV_ROW_X     8
+#define NAV_LIST_W    214
+#define NAV_CONTENT_H (NAV_MODE_COUNT * NAV_ROW_H)
+#define NAV_TRACK_X   208
+#define NAV_TRACK_W   3
+#define NAV_TRACK_Y0  2
+#define NAV_TRACK_H   (LCD_V_RES - 2 * NAV_TRACK_Y0)
+#define NAV_ROW_FONT  (&lv_font_montserrat_22)
 
 /* Right-hand volume dial, drawn with the same idiom as the turntable platter
  * and the MIDI page's knobs: a ring, an lv_line needle and a hub.  It fills the
@@ -74,23 +81,16 @@ static const synth_mode_t s_nav_modes[] = {
 #define C_TEXT_SEL     0x00FFCC
 
 /* Selection-bar tracking.  The bar follows M0's continuous angle, so it
- * moves with the disc between detents instead of hopping row by row; only
- * the wrap (last row -> first row) is animated, because the list is linear
- * on screen and a 6-row teleport would just look like a glitch. */
+ * moves with the disc between detents instead of hopping row by row.  The
+ * list is linear on screen: the bar is clamped to the first/last row and
+ * jumps across the 0 <-> last seam together with the selection — sweeping
+ * across the list while the highlight already sits on the seam row reads
+ * as an offset glitch. */
 /* The LVGL task sleeps in CONFIG_FREERTOS_HZ ticks (1 tick = 10 ms at 100 Hz),
  * so a 16 ms request is served on 20 ms boundaries.  10 ms is the task's own
  * tick: it is the fastest an LVGL timer can fire here, and it lifts the bar and
  * the needle from ~50 to ~95 updates/s. */
 #define NAV_GLIDE_PERIOD_MS  10
-/* Row distance that can only be a wrap (never a real drag between frames) */
-#define NAV_WRAP_JUMP        ((float)NAV_MODE_COUNT * 0.5f)
-/* Wrap ("teleport" last row <-> first row): the list is linear on screen, so
- * the bar has to cross every row.  A fixed-duration smoothstep gives that
- * crossing a proper ease-in/ease-out — an exponential chase lurches off the
- * line at full speed and then crawls.  Duration grows with the distance so a
- * one-row wrap is still snappy. */
-#define NAV_WRAP_MIN_MS      120
-#define NAV_WRAP_MS_PER_ROW  26
 /* Ignore sub-pixel wobble (0.36 px): a disc held on a detent jitters by a
  * few hundredths of a degree, which would otherwise shimmer the bar. */
 #define NAV_TRACK_DEADBAND   0.02f
@@ -103,6 +103,9 @@ static const char *const s_mode_names[SYNTH_MODE_COUNT] = {
 static bool         s_active     = false;
 static synth_mode_t s_selection  = SYNTH_MODE_FREE_PLAY;
 static lv_obj_t    *s_page       = NULL;
+static lv_obj_t    *s_list_view  = NULL;   /* clipped 142 px list viewport */
+static lv_obj_t    *s_list_content = NULL; /* rows, moved to scroll */
+static lv_obj_t    *s_scrollbar  = NULL;   /* scroll thumb */
 static lv_obj_t    *s_hl         = NULL;   /* gliding selection bar */
 static lv_obj_t    *s_labels[NAV_MODE_COUNT] = { NULL };
 static lv_timer_t  *s_glide      = NULL;
@@ -113,11 +116,6 @@ static float        s_m0_deg       = 0.0f;
 static bool         s_m0_deg_valid = false;
 static float        s_glide_pos    = 0.0f;   /* bar position, in rows */
 static bool         s_reposition   = true;   /* land on the disc on 1st tick */
-static bool         s_wrapping     = false;  /* running a wrap animation */
-static float        s_wrap_from    = 0.0f;
-static float        s_wrap_to      = 0.0f;
-static uint32_t     s_wrap_start   = 0;      /* lv_tick_get() at wrap start */
-static uint32_t     s_wrap_ms      = NAV_WRAP_MIN_MS;
 static uint16_t     s_glide_log    = 0;      /* harness: samples left to log */
 static uint16_t     s_needle_log   = 0;      /* harness: needle timing samples */
 static uint16_t     s_needle_n     = 0;      /* updates in the current window */
@@ -300,6 +298,9 @@ static void nav_glide_cb(lv_timer_t *timer)
          * the half detent, so it rests on row 0. */
         if (pos >= (float)NAV_MODE_COUNT - 0.5f) pos -= (float)NAV_MODE_COUNT;
         if (pos < 0.0f) pos = 0.0f;
+        if (pos > (float)(NAV_MODE_COUNT - 1)) {
+            pos = (float)(NAV_MODE_COUNT - 1);
+        }
     } else {
         int8_t idx = mode_nav_index_of(s_selection);
         pos = (float)(idx >= 0 ? idx : 0);
@@ -309,34 +310,10 @@ static void nav_glide_cb(lv_timer_t *timer)
         /* First tick after the overlay opened: land on the disc instead of
          * sweeping there from the previous session's position. */
         s_glide_pos  = pos;
-        s_wrapping   = false;
         s_reposition = false;
-    } else if (s_wrapping) {
-        /* Retarget every tick: if the disc keeps turning through the wrap
-         * the ride ends where the knob really is, and if it comes back the
-         * bar eases back instead of snapping out of the sweep. */
-        s_wrap_to = pos;
-        float t = (float)(uint32_t)(lv_tick_get() - s_wrap_start) /
-                  (float)s_wrap_ms;
-        if (t >= 1.0f) {
-            s_glide_pos = s_wrap_to;
-            s_wrapping  = false;
-        } else {
-            float k = t * t * (3.0f - 2.0f * t);      /* smoothstep */
-            s_glide_pos = s_wrap_from + (s_wrap_to - s_wrap_from) * k;
-        }
     } else {
         float delta = pos - s_glide_pos;
-        if (delta > NAV_WRAP_JUMP || delta < -NAV_WRAP_JUMP) {
-            /* Last row <-> first row: animate instead of teleporting. */
-            s_wrapping   = true;
-            s_wrap_from  = s_glide_pos;
-            s_wrap_to    = pos;
-            s_wrap_start = lv_tick_get();
-            float rows   = delta < 0.0f ? -delta : delta;
-            s_wrap_ms    = NAV_WRAP_MIN_MS +
-                           (uint32_t)(rows * (float)NAV_WRAP_MS_PER_ROW);
-        } else if (delta > NAV_TRACK_DEADBAND || delta < -NAV_TRACK_DEADBAND) {
+        if (delta > NAV_TRACK_DEADBAND || delta < -NAV_TRACK_DEADBAND) {
             s_glide_pos = pos;                        /* realtime tracking */
         }
     }
@@ -347,13 +324,32 @@ static void nav_glide_cb(lv_timer_t *timer)
                  (double)s_glide_pos,
                  (int)(NAV_ROW_Y0 + s_glide_pos * NAV_ROW_H));
     }
-    /* Rounded, not truncated: rows are 18 px apart, so integer positions
+    /* Rounded, not truncated: rows are 35 px apart, so integer positions
      * would bias the bar one pixel towards the top. */
     lv_coord_t bar_y = NAV_ROW_Y0 +
                        (lv_coord_t)(s_glide_pos * NAV_ROW_H +
                                     (s_glide_pos >= 0.0f ? 0.5f : -0.5f));
-    if (s_needle_log && lv_obj_get_y(s_hl) != bar_y) s_bar_moves++;
-    lv_obj_set_y(s_hl, bar_y);
+    lv_coord_t hl_y = bar_y + NAV_BAR_Y;
+    if (s_needle_log && lv_obj_get_y(s_hl) != hl_y) s_bar_moves++;
+    lv_obj_set_y(s_hl, hl_y);
+
+    /* Scroll the list so the bar stays centred in the 142 px viewport,
+     * clamped at both ends (same as the Settings list). */
+    const int32_t max_scroll = NAV_CONTENT_H - LCD_V_RES;
+    int32_t scroll = (int32_t)bar_y + NAV_ROW_H / 2 - LCD_V_RES / 2;
+    if (scroll < 0) scroll = 0;
+    if (scroll > max_scroll) scroll = max_scroll;
+    if (s_list_content) lv_obj_set_y(s_list_content, -scroll);
+    if (s_scrollbar && max_scroll > 0) {
+        lv_coord_t thumb_h = (lv_coord_t)((LCD_V_RES * LCD_V_RES) /
+                                          NAV_CONTENT_H);
+        if (thumb_h < 16) thumb_h = 16;
+        lv_coord_t travel = NAV_TRACK_H - thumb_h;
+        lv_obj_set_size(s_scrollbar, NAV_TRACK_W, thumb_h);
+        lv_obj_set_y(s_scrollbar,
+                     NAV_TRACK_Y0 +
+                         (lv_coord_t)((int32_t)scroll * travel / max_scroll));
+    }
 
     /* Volume needle: eases toward the latest level every tick, so it sweeps
      * rather than jumping when M1 is turned quickly. */
@@ -520,40 +516,75 @@ void mode_nav_page_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_vol_val, VOL_FONT, 0);
     vol_labels_place();
 
+    /* Clipped list viewport on the left; its content is moved vertically to
+     * scroll.  LVGL clips children to their parent by default (no
+     * LV_OBJ_FLAG_OVERFLOW_VISIBLE), so rows roll in and out of view. */
+    s_list_view = lv_obj_create(parent);
+    lv_obj_set_size(s_list_view, NAV_LIST_W, LCD_V_RES);
+    lv_obj_set_pos(s_list_view, 0, 0);
+    lv_obj_set_style_bg_opa(s_list_view, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_list_view, 0, 0);
+    lv_obj_set_style_pad_all(s_list_view, 0, 0);
+    lv_obj_set_style_radius(s_list_view, 0, 0);
+    lv_obj_set_style_shadow_width(s_list_view, 0, 0);
+    lv_obj_set_scrollbar_mode(s_list_view, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(s_list_view, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(s_list_view, LV_OBJ_FLAG_CLICKABLE);
+
+    s_list_content = lv_obj_create(s_list_view);
+    lv_obj_set_size(s_list_content, NAV_LIST_W, NAV_CONTENT_H);
+    lv_obj_set_pos(s_list_content, 0, 0);
+    lv_obj_set_style_bg_opa(s_list_content, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_list_content, 0, 0);
+    lv_obj_set_style_pad_all(s_list_content, 0, 0);
+    lv_obj_set_style_radius(s_list_content, 0, 0);
+    lv_obj_set_style_shadow_width(s_list_content, 0, 0);
+    lv_obj_set_scrollbar_mode(s_list_content, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(s_list_content, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(s_list_content, LV_OBJ_FLAG_CLICKABLE);
+
     /* Selection bar first so it draws behind the row labels; it is the only
      * highlight — rows themselves are transparent text. */
-    s_hl = lv_obj_create(parent);
-    lv_obj_set_size(s_hl, NAV_ROW_W, NAV_ROW_H);
-    lv_obj_set_pos(s_hl, 4, NAV_ROW_Y0);
+    s_hl = lv_obj_create(s_list_content);
+    lv_obj_set_size(s_hl, NAV_ROW_W, NAV_BAR_H);
+    lv_obj_set_pos(s_hl, 4, NAV_ROW_Y0 + NAV_BAR_Y);
     lv_obj_set_style_bg_color(s_hl, lv_color_hex(C_ROW_SEL_BG), 0);
     lv_obj_set_style_bg_opa(s_hl, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_hl, 1, 0);
     lv_obj_set_style_border_color(s_hl, lv_color_hex(C_ROW_SEL_BOR), 0);
     lv_obj_set_style_pad_all(s_hl, 0, 0);
-    lv_obj_set_style_radius(s_hl, 4, 0);
+    lv_obj_set_style_radius(s_hl, 6, 0);
     lv_obj_set_style_shadow_width(s_hl, 0, 0);
     lv_obj_clear_flag(s_hl, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(s_hl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_scrollbar_mode(s_hl, LV_SCROLLBAR_MODE_OFF);
 
     const lv_coord_t row_lh = lv_font_get_line_height(NAV_ROW_FONT);
 
-    /* Labels sit straight on the page, not in per-row containers: a row box
-     * would clip its label (the 16 px font's line box is taller than the row
-     * pitch), which cut the first and last entries in half.  Nothing draws a
-     * per-row background — the bar is the highlight — so the containers only
-     * ever cost pixels. */
+    /* Labels sit straight in the content, not in per-row containers: nothing
+     * draws a per-row background — the bar is the highlight. */
     for (int i = 0; i < NAV_MODE_COUNT; i++) {
-        s_labels[i] = lv_label_create(parent);
+        s_labels[i] = lv_label_create(s_list_content);
         lv_label_set_text(s_labels[i], s_mode_names[s_nav_modes[i]]);
         lv_obj_set_style_text_color(s_labels[i], lv_color_hex(C_TEXT_IDLE), 0);
         lv_obj_set_style_text_font(s_labels[i], NAV_ROW_FONT, 0);
         lv_obj_clear_flag(s_labels[i], LV_OBJ_FLAG_CLICKABLE);
-        /* Centre the font's line box in the row band: Montserrat 16 reports
-         * line_height 18 against a 20 px bar, so the +1 offset is what keeps
-         * the text off the bar's top edge. */
         lv_obj_set_pos(s_labels[i], NAV_ROW_X,
                        NAV_ROW_Y0 + i * NAV_ROW_H + (NAV_ROW_H - row_lh) / 2);
     }
+
+    /* Thin scroll thumb at the list's right edge (not scrolled with it). */
+    s_scrollbar = lv_obj_create(parent);
+    lv_obj_set_size(s_scrollbar, NAV_TRACK_W, 24);
+    lv_obj_set_pos(s_scrollbar, NAV_TRACK_X, NAV_TRACK_Y0);
+    lv_obj_set_style_bg_color(s_scrollbar, lv_color_hex(0x2F7F6C), 0);
+    lv_obj_set_style_bg_opa(s_scrollbar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_scrollbar, 0, 0);
+    lv_obj_set_style_pad_all(s_scrollbar, 0, 0);
+    lv_obj_set_style_radius(s_scrollbar, 2, 0);
+    lv_obj_set_style_shadow_width(s_scrollbar, 0, 0);
+    lv_obj_clear_flag(s_scrollbar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(s_scrollbar, LV_OBJ_FLAG_CLICKABLE);
 
     vol_needle_place(s_vol_target);
     s_vol_drawn = s_vol_target;
