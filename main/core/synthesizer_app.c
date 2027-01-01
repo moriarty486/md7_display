@@ -132,13 +132,55 @@ int8_t s_key_octave[NUM_KEYS];  /* non-static for board_led.c */
 /* ── Boot logo label ── */
 static lv_obj_t *s_boot_logo = NULL;
 static lv_obj_t *s_boot_bar  = NULL;
+static lv_obj_t *s_boot_err  = NULL;
+static lv_timer_t *s_boot_bar_timer = NULL;
+static int s_boot_bar_value = 0;
+static uint8_t s_boot_bar_slow = 0;
 
-static void boot_bar_set(int pct) {
-    if (!s_boot_bar) return;
-    if (lvgl_port_lock(0)) {
-        lv_bar_set_value(s_boot_bar, pct, LV_ANIM_ON);
-        lvgl_port_unlock();
+#define BOOT_ERR_BOARD_B  1   /* Board B missing or FOC init failed */
+#define BOOT_ERR_BOARD_C  2   /* Board C missing / not responding */
+#define BOOT_ERR_BOTH     3   /* both links down */
+
+static const char *boot_error_text(int code)
+{
+    switch (code) {
+    case BOOT_ERR_BOARD_B: return "E01  BOARD B / FOC";
+    case BOOT_ERR_BOARD_C: return "E02  BOARD C";
+    case BOOT_ERR_BOTH:    return "E03  BOARD B + C";
+    default:               return "E99  BOOT FAIL";
     }
+}
+
+static void boot_show_error(int code)
+{
+    ESP_LOGE(TAG, "BOOT ERROR %s", boot_error_text(code));
+    if (!lvgl_port_lock(0)) return;
+    if (s_boot_bar_timer) lv_timer_pause(s_boot_bar_timer);
+    if (s_boot_bar) lv_obj_add_flag(s_boot_bar, LV_OBJ_FLAG_HIDDEN);
+    if (s_boot_logo) lv_obj_add_flag(s_boot_logo, LV_OBJ_FLAG_HIDDEN);
+    if (s_boot_err) {
+        lv_label_set_text(s_boot_err, boot_error_text(code));
+        lv_obj_align(s_boot_err, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_remove_flag(s_boot_err, LV_OBJ_FLAG_HIDDEN);
+    }
+    lvgl_port_unlock();
+}
+
+/* Smooth 1%-step boot bar animation (runs in the LVGL task). */
+static void boot_bar_anim_cb(lv_timer_t *t)
+{
+    if (!s_boot_bar) return;
+    if (s_boot_bar_value < 90) {
+        s_boot_bar_value++;
+    } else if (s_boot_bar_value < 99) {
+        if (++s_boot_bar_slow < 10) return;
+        s_boot_bar_slow = 0;
+        s_boot_bar_value++;
+    } else {
+        lv_timer_pause(t);
+        return;
+    }
+    lv_bar_set_value(s_boot_bar, s_boot_bar_value, LV_ANIM_OFF);
 }
 
 /* ── Global synthesis state ────────────────────── */
@@ -1708,6 +1750,7 @@ static void create_ui(lv_display_t *disp) {
     lv_obj_set_style_bg_color(s_page_objs[PAGE_BOOT], lv_color_hex(0x0a0a0e), 0);
     lv_obj_set_style_bg_opa(s_page_objs[PAGE_BOOT], LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_page_objs[PAGE_BOOT], 0, 0);
+    lv_obj_set_style_pad_all(s_page_objs[PAGE_BOOT], 0, 0);
     lv_obj_set_scrollbar_mode(s_page_objs[PAGE_BOOT], LV_SCROLLBAR_MODE_OFF);
     {
         s_boot_logo = lv_label_create(s_page_objs[PAGE_BOOT]);
@@ -1719,15 +1762,28 @@ static void create_ui(lv_display_t *disp) {
 
         /* Progress bar below logo */
         s_boot_bar = lv_bar_create(s_page_objs[PAGE_BOOT]);
-        lv_obj_set_size(s_boot_bar, 200, 4);
-        lv_obj_align(s_boot_bar, LV_ALIGN_CENTER, 0, 14);
+        lv_obj_set_size(s_boot_bar, 300, 6);
+        lv_obj_align(s_boot_bar, LV_ALIGN_CENTER, 0, 22);
         lv_bar_set_range(s_boot_bar, 0, 100);
         lv_bar_set_value(s_boot_bar, 0, LV_ANIM_OFF);
-        /* Visible empty-state: grey track, teal fill, thin border */
+        /* Visible empty-state: grey track, light fill, thin border */
         lv_obj_set_style_bg_color(s_boot_bar, lv_color_hex(0x333333), LV_PART_MAIN);
         lv_obj_set_style_bg_color(s_boot_bar, lv_color_hex(0xCCCCCC), LV_PART_INDICATOR);
+        lv_obj_set_style_radius(s_boot_bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_radius(s_boot_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
         lv_obj_set_style_border_width(s_boot_bar, 1, 0);
         lv_obj_set_style_border_color(s_boot_bar, lv_color_hex(0x555555), 0);
+        s_boot_bar_value = 0;
+        s_boot_bar_slow = 0;
+        s_boot_bar_timer = lv_timer_create(boot_bar_anim_cb, 20, NULL);
+
+        /* Boot failure code (hidden until a board/FOC error occurs). */
+        s_boot_err = lv_label_create(s_page_objs[PAGE_BOOT]);
+        lv_obj_set_style_text_font(s_boot_err, &lv_font_montserrat_16, 0);
+        lv_obj_set_style_text_color(s_boot_err, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(s_boot_err, "");
+        lv_obj_align(s_boot_err, LV_ALIGN_CENTER, 0, 14);
+        lv_obj_add_flag(s_boot_err, LV_OBJ_FLAG_HIDDEN);
     }
     ESP_LOGI(TAG, "create_ui: boot page");
 
@@ -3691,7 +3747,6 @@ esp_err_t synthesizer_app_init(void) {
     }
 
     ESP_LOGI(TAG, "create_ui returned");
-    boot_bar_set(5);  /* LCD + LVGL ready */
 
     /* 4b. Start octave poll task IMMEDIATELY after LVGL —
      *     before any I2C/UART/NVS init that might crash.
@@ -3701,8 +3756,6 @@ esp_err_t synthesizer_app_init(void) {
                             4, NULL, 0);
     ESP_LOGI(TAG, "Octave poll task created (stack 8K, priority 4, CPU0)");
 
-    boot_bar_set(8);
-
     /* 5. I²C master */
 
     /* 6. Sound engine comm (I²C → Board C) */
@@ -3711,7 +3764,6 @@ esp_err_t synthesizer_app_init(void) {
         ESP_LOGE(TAG, "Sound comm init failed: %s", esp_err_to_name(ret));
     }
     screen_mirror_init();
-    boot_bar_set(15);
 
     /* 7. LED strip */
     led_strip_init();
@@ -3725,7 +3777,6 @@ esp_err_t synthesizer_app_init(void) {
     /* Register fire-and-forget bitmask sender for responsive keypress */
     piano_keyboard_set_bitmask_sender(sound_comm_send_keypress_bits);
     ESP_LOGI(TAG, "Keypress bitmask sender registered");
-    boot_bar_set(25);
 
     /* 8. Motor comm (UART to Board B) */
     ret = motor_comm_init();
@@ -3737,7 +3788,6 @@ esp_err_t synthesizer_app_init(void) {
     motor_comm_set_mode(0, MOTOR_MODE_DETENT);
     motor_comm_set_mode(1, MOTOR_MODE_DETENT);
     ESP_LOGI(TAG, "Motor modes: M0=DETENT, M1=DETENT");
-    boot_bar_set(40);
 
     /* 10. Connection monitor (UART→B, I²C→C) */
     ret = i2c_connection_monitor_init();
@@ -3765,8 +3815,6 @@ esp_err_t synthesizer_app_init(void) {
     s_setting_brightness = s_synth_state.led_brightness;
     ESP_LOGI(TAG, "HW settings from NVS: LED=%d%%, SPK=%d%%, HP=%d%%",
              s_synth_state.led_brightness, s_synth_state.speaker_vol, s_synth_state.hp_vol);
-
-    boot_bar_set(70);
 
     /* Restore last mode from NVS */
     nvs_handle_t nvs_h;
@@ -3848,25 +3896,21 @@ esp_err_t synthesizer_app_init(void) {
         if (!beat_sampler_names_synced()) {
             beat_sampler_slot_sync_poll();
         }
-
-        /* Continue from 70% → 90% while waiting for boards */
-        int progress;
-        if (b_ready && c_ready) {
-            progress = 100;
-        } else {
-            progress = 70 + (wait_ms * 20) / MAX_WAIT_MS;
-            if (progress > 90) progress = 90;
-        }
-
-        if (lvgl_port_lock(0)) {
-            if (s_boot_bar) {
-                lv_bar_set_value(s_boot_bar, progress, LV_ANIM_OFF);
-            }
-            lvgl_port_unlock();
-        }
     }
-    if (!b_ready) ESP_LOGW(TAG, "Board B did not respond in %d ms", MAX_WAIT_MS);
-    if (!c_ready) ESP_LOGW(TAG, "Board C did not respond in %d ms", MAX_WAIT_MS);
+    if (!b_ready) {
+        ESP_LOGE(TAG, "Board B did not respond or FOC init failed (%d ms)",
+                 MAX_WAIT_MS);
+    }
+    if (!c_ready) {
+        ESP_LOGE(TAG, "Board C did not respond in %d ms", MAX_WAIT_MS);
+    }
+    if (!b_ready || !c_ready) {
+        int err = (!b_ready && !c_ready) ? BOOT_ERR_BOTH
+                : (!b_ready)              ? BOOT_ERR_BOARD_B
+                                          : BOOT_ERR_BOARD_C;
+        boot_show_error(err);
+        return ESP_ERR_TIMEOUT;
+    }
 
     /* Apply motor table for the restored mode — motors were configured
      * with defaults before Board B was online, so the detent counts
@@ -3883,6 +3927,7 @@ esp_err_t synthesizer_app_init(void) {
 
     /* Fill bar to 100% and hold briefly so user sees completion */
     if (lvgl_port_lock(0)) {
+        if (s_boot_bar_timer) lv_timer_pause(s_boot_bar_timer);
         if (s_boot_bar) lv_bar_set_value(s_boot_bar, 100, LV_ANIM_ON);
         if (s_boot_logo) lv_obj_set_style_text_color(s_boot_logo, lv_color_hex(0x00FFCC), 0);
         lvgl_port_unlock();

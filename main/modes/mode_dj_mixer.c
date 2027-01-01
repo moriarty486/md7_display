@@ -323,6 +323,12 @@ static void start_playback(void)
     if (!s_transport_on) {
         sound_comm_dj_transport(TT_DECK, true);
         s_transport_on = true;
+    } else {
+        /* Play starts a fresh disc→file mapping: the platter relay is held
+         * during the spin-up grace while the deck already runs at the chosen
+         * pitch, so the first relayed frame after the grace re-latches it
+         * instead of servoing the whole grace window as a position error. */
+        sound_comm_dj_reanchor(TT_DECK);
     }
     /* Play at the chosen pitch until the spin-up grace ends; after that the
      * relayed shaft frames drive the deck. */
@@ -653,9 +659,10 @@ void dj_mode_enter(void)
 
     if (resume_bg) {
         /* Re-attach to the deck that kept playing.  The stream advanced while
-         * the platter did not, so Board C's disc mapping is re-latched before
-         * the first position report can be mistaken for a huge error.  From
-         * here on it is a normal playing deck and the disc scrubs again. */
+         * the platter did not, so start_playback() re-latches Board C's disc
+         * mapping before the first position report can be mistaken for a
+         * huge error.  From here on it is a normal playing deck and the disc
+         * scrubs again. */
         s_bg_play = false;
         s_transport_on = true;      /* start_playback skips re-trigger */
         const bool finished = s_total_frames > 0 &&
@@ -665,7 +672,6 @@ void dj_mode_enter(void)
             s_at_end = true;
             ESP_LOGI(TAG, "Background deck had reached the end");
         } else {
-            sound_comm_dj_reanchor(TT_DECK);
             start_playback();
             ESP_LOGI(TAG, "Background deck re-attached @ frame %lu",
                      (unsigned long)s_current_frame);
@@ -743,6 +749,9 @@ void dj_mode_restore_motors(void)
         motor_comm_set_mode(TT_PITCH_MOTOR, MOTOR_MODE_DETENT);
         motor_comm_set_detents(TT_PITCH_MOTOR, TT_PITCH_DETENTS);
         s_play_started_us = now_us;      /* fresh scrub grace after overlay */
+        /* The deck kept streaming while the overlay held the platter relay;
+         * re-anchor the disc mapping at the resumed stream position. */
+        sound_comm_dj_reanchor(TT_DECK);
         sound_comm_dj_rate(TT_DECK, bg_rate_pm());
         start_platter_spin(now_us);
     } else {
