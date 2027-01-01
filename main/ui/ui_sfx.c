@@ -490,6 +490,17 @@ void sfx_page_set_view(sfx_view_t view, const char *title, const char *hint)
     lvgl_port_unlock();
 }
 
+void sfx_page_set_hint(const char *hint)
+{
+    if (!lvgl_port_lock(0)) return;
+    if (s_hint_lbl) {
+        lv_label_set_text(s_hint_lbl, hint ? hint : "M0 select  AUX2 exit");
+        sfx_place_hint();
+    }
+    lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+    lvgl_port_unlock();
+}
+
 void sfx_page_set_actions(const char *a1, const char *a2, const char *a3)
 {
     const char *src[3] = { a1, a2, a3 };

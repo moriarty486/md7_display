@@ -638,53 +638,10 @@ static void fp_md_vu_paint(void)
 }
 
 /* ── Post-fader metering ───────────────────────────────────────
- * Board C measures the peak of its DIGITAL output, before the volume the
- * user is listening at: the speaker/headphone level is applied in the
- * codec's analogue stage and the USB level by the host, so a quiet setting
- * still measured as loud.  The meter and the scope are scaled by that
- * volume here, so both are proportional to what actually comes out of the
- * active output (USB while streaming, headphone when plugged, speaker
- * otherwise) — the same value the VOL knob shows.
- *
- * The gain follows each output's OWN dB curve, not a linear percentage:
- *   speaker  ES8388 OUT2 — quadratic taper over the 19 dB the amplifier is
- *            allowed to move (volume_to_out2_reg): linear in percent would
- *            read far too high in the top half of the knob;
- *   headphone ES8388 OUT1 — 1.5 dB per register step from -45 dB (0x00) to
- *            +4.5 dB (0x21), so the knob is linear in dB;
- *   USB      the UAC host spreads the knob linearly over the ATTACHED
- *            device's advertised range, which Board A cannot read back; the
- *            common -60..0 dB range is assumed (FP_OUTPUT_USB_RANGE_DB).
- * All three are referenced to their 100 % setting, so full volume = unity.
- *
- * The VU level is already sqrt-compressed (100*sqrt(peak/full-scale)), so
- * the amplitude gain must enter under the root: level * sqrt(gain).  The
- * scope carries raw samples, so it takes the gain directly. */
-#define FP_OUTPUT_USB_RANGE_DB 60.0f   /* UAC devices commonly advertise -60..0 */
-
-static float fp_output_gain(void)
-{
-    uint8_t pct = synthesizer_app_current_nav_volume();
-    if (pct > 100) pct = 100;
-    float db;
-    switch (synthesizer_app_current_nav_output()) {
-    case 2: {                                  /* USB */
-        db = -FP_OUTPUT_USB_RANGE_DB * (100.0f - (float)pct) / 100.0f;
-        break;
-    }
-    case 1: {                                  /* headphone */
-        int step = (pct * 33 + 50) / 100;      /* volume_to_out1_reg() */
-        db = (float)step * 1.5f - 49.5f;       /* relative to +4.5 dB at 100 % */
-        break;
-    }
-    default: {                                 /* speaker */
-        float left = 100.0f - (float)pct;
-        db = -(left * left * 19.0f) / 10000.0f;   /* volume_to_out2_reg() */
-        break;
-    }
-    }
-    return powf(10.0f, db / 20.0f);
-}
+ * Board C applies each mode's volume as an AMY source gain before the output
+ * is measured, and the Turntable deck's gain is separate, so the streamed VU
+ * peak and waveform samples are already what the active output produces.
+ * The meter and scope need no extra gain here. */
 
 /* Real VU: Board C streams its output peak (50 Hz) while this page is
  * shown.  Instant attack onto the received level; 20-bar meter with
@@ -703,11 +660,6 @@ static void fp_md_vu_step(void)
     bool forced = (s_vu_force != 0);
     uint8_t lvl = forced ? 100 : sound_comm_get_vu_level();
     int8_t target = forced ? (int8_t)s_vu_force : 0;
-    if (!forced && lvl > 0) {
-        /* Post-fader: sqrt(gain) because the level itself is a sqrt curve. */
-        float g = sqrtf(fp_output_gain());
-        lvl = (uint8_t)((float)lvl * g + 0.5f);
-    }
     if (lvl > 0) {
         target = (int8_t)(((int)lvl * MD_VU_BARS + 99) / 100);   /* ceil */
         if (target < 1) target = 1;
@@ -773,8 +725,6 @@ static void fp_md_wave_update(void)
 
     s_wave_drawn_gen = gen;
 
-    const float gain = fp_output_gain();   /* the output's own dB curve */
-
     /* Dense trace check: 64 output points (peak-preserving fold of pairs)
      * is plenty for a 90-px box and halves lv_line's per-segment draw
      * cost — the trace is the most expensive repaint on screen. */
@@ -784,9 +734,8 @@ static void fp_md_wave_update(void)
         int32_t a = w[i * 2];
         int32_t b = (i * 2 + 1 < n) ? w[i * 2 + 1] : a;
         int32_t v = (a < 0 ? -a : a) >= (b < 0 ? -b : b) ? a : b;
-        /* Post-fader, then mapped onto the dB window: |v|*gain is the level
-         * the active output actually produces. */
-        float lvl = (v < 0 ? -(float)v : (float)v) * gain / 127.0f;
+        /* Already post-fader in Board C's AMY mix; map onto the dB window. */
+        float lvl = (v < 0 ? -(float)v : (float)v) / 127.0f;
         if (lvl > 1.0f) lvl = 1.0f;
         lvl = 127.0f * cbrtf(lvl);        /* 60 dB across the box */
         v = (v < 0) ? -(int32_t)(lvl + 0.5f) : (int32_t)(lvl + 0.5f);

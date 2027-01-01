@@ -144,6 +144,36 @@ static void boot_bar_set(int pct) {
 /* ── Global synthesis state ────────────────────── */
 synth_state_t s_synth_state;
 
+/* Put Free Play's M0 octave knob back on the octave selected by M1 on the
+ * SFX browser.  Leaving the motor at the browse angle would let Board B
+ * re-derive an unrelated octave once the 5-detent knob mode returns.
+ * The snap hold is released after transit so Board B can re-sync its own
+ * octave detector from the knob's resting detent. */
+#define SFX_M0_SYNC_SETTLE_MS        800
+#define SFX_M0_SYNC_RETRY_MS         150
+#define SFX_M0_SYNC_RELEASE_GUARD_MS 350
+static bool     s_sfx_m0_sync_pending = false;
+static bool     s_sfx_m0_sync_released = false;
+static uint32_t s_sfx_m0_sync_start_ms = 0;
+static uint32_t s_sfx_m0_sync_release_ms = 0;
+static uint32_t s_sfx_m0_sync_last_send_ms = 0;
+static uint16_t s_sfx_m0_sync_cd = 0;
+
+static void sfx_exit_sync_freeplay_octave(void)
+{
+    int8_t oct = s_synth_state.current_octave;
+    if (oct < -2) oct = -2;
+    else if (oct > 2) oct = 2;
+    uint16_t cd = (uint16_t)(((int32_t)oct * 7200 + 36000) % 36000);
+    motor_comm_clear_octave_update();
+    s_sfx_m0_sync_cd = cd;
+    s_sfx_m0_sync_pending = true;
+    s_sfx_m0_sync_released = false;
+    s_sfx_m0_sync_start_ms = esp_timer_get_time() / 1000;
+    s_sfx_m0_sync_last_send_ms = s_sfx_m0_sync_start_ms;
+    motor_comm_set_angle(0, cd);
+}
+
 /* ── Mode & page state (Phase 0.3) ─────────────── */
 synth_mode_t     s_current_mode = SYNTH_MODE_FREE_PLAY;  /* non-static for led_strip.c */
 static lv_obj_t        *s_page_objs[PAGE_COUNT] = { NULL };
@@ -224,6 +254,111 @@ static uint8_t nav_mode_volume(synth_mode_t mode, nav_volume_kind_t kind)
     return s_synth_state.mode_spk_vol[mode];
 }
 
+/* ── Per-source output levels ────────────────────
+ * Board C's codec/UAC output stage runs at full scale; each mode's volume is
+ * applied in the AMY mixer as a linear Q15 gain:
+ *   synth buses 0-3  ← the active synth mode's volume
+ *   Turntable deck   ← the Turntable mode's volume (even in the background)
+ * That keeps a background WAV at its own Turntable level while another
+ * mode's volume knob is turned. */
+static synth_mode_t s_synth_vol_mode = SYNTH_MODE_FREE_PLAY;
+static uint8_t s_sent_synth_gain_pct = 0xFF;
+static uint8_t s_sent_synth_gain_out = 0xFF;
+static uint8_t s_sent_deck_gain_pct  = 0xFF;
+static uint8_t s_sent_deck_gain_out  = 0xFF;
+static bool    s_c_audio_provisioned = false;
+
+/* Linear amplitude for a 0-100 mode volume, matching the dB taper the old
+ * codec/UAC hardware volume applied: speaker quadratic over 19 dB,
+ * headphones 1.5 dB per register step over 49.5 dB, USB -60 dB full range.
+ * Q15 result, 0x7FFF = unity. */
+static uint16_t output_volume_to_gain_q15(uint8_t pct, nav_volume_kind_t kind)
+{
+    if (pct == 0) return 0;
+    if (pct > 100) pct = 100;
+    float db;
+    switch (kind) {
+    case NAV_VOLUME_USB:
+        db = -60.0f * (100.0f - (float)pct) / 100.0f;
+        break;
+    case NAV_VOLUME_HP: {
+        int step = (pct * 33 + 50) / 100;
+        db = (float)step * 1.5f - 49.5f;
+        break;
+    }
+    default: {
+        float left = 100.0f - (float)pct;
+        db = -(left * left * 19.0f) / 10000.0f;
+        break;
+    }
+    }
+    float lin = powf(10.0f, db / 20.0f);
+    if (lin <= 0.0f) return 0;
+    if (lin >= 1.0f) return 0x7FFFu;
+    int32_t q = (int32_t)lroundf(lin * 32767.0f);
+    if (q < 0) q = 0;
+    if (q > 0x7FFF) q = 0x7FFF;
+    return (uint16_t)q;
+}
+
+static void source_gain_send(uint8_t source, uint8_t pct, nav_volume_kind_t out,
+                             bool force)
+{
+    uint8_t *last_pct = (source == SRC_GAIN_DECK)
+                            ? &s_sent_deck_gain_pct : &s_sent_synth_gain_pct;
+    uint8_t *last_out = (source == SRC_GAIN_DECK)
+                            ? &s_sent_deck_gain_out : &s_sent_synth_gain_out;
+    if (!force && *last_pct == pct && *last_out == (uint8_t)out) return;
+    if (sound_comm_set_source_gain(source,
+                                   output_volume_to_gain_q15(pct, out)) == ESP_OK) {
+        *last_pct = pct;
+        *last_out = (uint8_t)out;
+    }
+}
+
+static void apply_source_gains(bool force)
+{
+    nav_volume_kind_t out = nav_active_volume_kind();
+    source_gain_send(SRC_GAIN_SYNTH, nav_mode_volume(s_synth_vol_mode, out),
+                     out, force);
+    source_gain_send(SRC_GAIN_DECK, nav_mode_volume(SYNTH_MODE_DJ_MIXER, out),
+                     out, force);
+}
+
+/* Mode whose USB volume the inline headset volume buttons adjust.  Board C
+ * only reports the stepped percentage; Board A turns it into this mode's
+ * source gain. */
+static synth_mode_t usb_button_mode(void)
+{
+    if (mode_nav_is_active()) {
+        synth_mode_t sel = mode_nav_get_selection();
+        if (mode_has_volume(sel)) return sel;
+    }
+    if (mode_has_volume(s_current_mode)) return s_current_mode;
+    return s_synth_vol_mode;
+}
+
+static void board_c_sync_usb_button_volume(void)
+{
+    synth_mode_t m = usb_button_mode();
+    /* Board C's UAC hardware volume is fixed at 100; this value is only the
+     * baseline the inline headset buttons step and report. */
+    sound_comm_set_usb_vol(nav_mode_volume(m, NAV_VOLUME_USB));
+}
+
+static void board_c_audio_provision(void)
+{
+    /* The codec/USB output stages stay at full scale; user levels are the
+     * AMY per-source gains.  Re-sent after a Board C reboot too. */
+    sound_comm_set_speaker_vol(100);
+    sound_comm_set_hp_vol(100);
+    board_c_sync_usb_button_volume();
+    apply_source_gains(true);
+    sound_comm_set_mic_vol(s_synth_state.mic_vol);
+    sound_comm_set_dual_out(s_synth_state.dual_out_enabled);
+    s_c_audio_provisioned = true;
+}
+
 void synthesizer_app_set_usb_headset_volume(uint8_t volume)
 {
     if (volume > 100) volume = 100;
@@ -234,6 +369,13 @@ void synthesizer_app_set_usb_headset_volume(uint8_t volume)
     if (mode_has_volume(target_mode)) {
         s_synth_state.mode_usb_vol[target_mode] = volume;
         synth_state_save_hw_settings(&s_synth_state);
+        if (target_mode == SYNTH_MODE_DJ_MIXER) {
+            source_gain_send(SRC_GAIN_DECK, volume, NAV_VOLUME_USB, false);
+        } else {
+            if (!mode_nav_is_active() && target_mode == s_current_mode)
+                s_synth_vol_mode = target_mode;
+            source_gain_send(SRC_GAIN_SYNTH, volume, NAV_VOLUME_USB, false);
+        }
     }
     if (mode_nav_is_active() && mode_has_volume(target_mode)) {
         mode_nav_update_volume(volume, NAV_VOLUME_USB);
@@ -280,12 +422,13 @@ void synthesizer_app_set_output_vol(uint8_t output, uint8_t vol)
     } else if (output == 1) {
         s_synth_state.hp_vol = vol;
         s_synth_state.mode_hp_vol[s_current_mode] = vol;
-        sound_comm_set_hp_vol(vol);
     } else {
         s_synth_state.speaker_vol = vol;
         s_synth_state.mode_spk_vol[s_current_mode] = vol;
-        sound_comm_set_speaker_vol(vol);
     }
+    if (s_current_mode != SYNTH_MODE_DJ_MIXER)
+        s_synth_vol_mode = s_current_mode;
+    apply_source_gains(false);
     synthesizer_app_save_hw_deferred();
 }
 
@@ -381,13 +524,21 @@ static void nav_m1_apply_volume(uint8_t v)
     nav_volume_kind_t output = nav_active_volume_kind();
     if (output == NAV_VOLUME_USB) {
         s_synth_state.mode_usb_vol[sel] = v;
+        if (sel == s_current_mode) s_synth_state.usb_vol = v;
         sound_comm_set_usb_vol(v);
     } else if (output == NAV_VOLUME_HP) {
         s_synth_state.mode_hp_vol[sel] = v;
-        sound_comm_set_hp_vol(v);
+        if (sel == s_current_mode) s_synth_state.hp_vol = v;
     } else {
         s_synth_state.mode_spk_vol[sel] = v;
-        sound_comm_set_speaker_vol(v);
+        if (sel == s_current_mode) s_synth_state.speaker_vol = v;
+    }
+    /* Only the highlighted mode's own source moves: the Turntable deck has
+     * its own gain, separate from every synth/sampler/looper bus. */
+    if (sel == SYNTH_MODE_DJ_MIXER) {
+        source_gain_send(SRC_GAIN_DECK, v, output, false);
+    } else {
+        source_gain_send(SRC_GAIN_SYNTH, v, output, false);
     }
     s_nav_vol_dirty    = true;
     s_nav_vol_dirty_ms = esp_timer_get_time() / 1000;
@@ -1180,9 +1331,12 @@ static void screen_capture_cmd_task(void *arg)
                 s_synth_state.mode_spk_vol[m] = v;
                 s_synth_state.mode_hp_vol[m]  = v;
                 s_synth_state.mode_usb_vol[m] = v;
-                sound_comm_set_speaker_vol(v);
-                sound_comm_set_hp_vol(v);
+                s_synth_state.speaker_vol = v;
+                s_synth_state.hp_vol = v;
+                s_synth_state.usb_vol = v;
+                if (m != SYNTH_MODE_DJ_MIXER) s_synth_vol_mode = m;
                 sound_comm_set_usb_vol(v);
+                apply_source_gains(true);
                 ESP_LOGI(TAG, "SIM: volume [%s] = %u%% (nav reads %u%%)",
                          synthesizer_app_mode_name(m), (unsigned)v,
                          (unsigned)synthesizer_app_current_nav_volume());
@@ -1331,6 +1485,15 @@ static void screen_capture_cmd_task(void *arg)
             else if (strcmp(line, "fxx") == 0) {
                 ESP_LOGI(TAG, "SIM: SFX browser close");
                 sfx_mode_exit();
+                if (s_current_mode == SYNTH_MODE_FREE_PLAY ||
+                    s_current_mode == SYNTH_MODE_CHORD) {
+                    freeplay_set_patch(sfx_get_current_fx());
+                }
+                apply_motor_table(s_current_mode);
+                if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
+                    freeplay_restore_motor_state();
+                    sfx_exit_sync_freeplay_octave();
+                }
                 synthesizer_app_show_page(PAGE_MAIN);
             }
             /* sfx<N> = apply factory FX N directly on Board C, bypassing the
@@ -1847,6 +2010,49 @@ bool s_btn_aux3_pressed   = false;
 volatile uint32_t s_oct_poll_count = 0;
 int8_t s_btn_c_high_octave = 0;
 
+/* ── Held-note off bookkeeping ──────────────────
+ * A key can be pressed before Fn opens the mode navigator and released while
+ * it is up. The navigator suppresses key actions, but a note that already
+ * sounded must still get its matching note-off — and ONLY that: a blanket
+ * all-notes-off would cut background playback (Turntable deck, Looper,
+ * Sequencer). These flags remember what the press started so the release can
+ * finish it even if the navigator also switched modes. */
+#define KB_KEY_C_HIGH   NUM_KEYS
+#define KB_OFF_MIDI     0x01   /* CMD_NOTE_OFF with the saved MIDI note */
+#define KB_OFF_FREEPLAY 0x02   /* freeplay_note_off (held-note set) */
+#define KB_OFF_SEQ      0x04   /* seq_key_event(..., false) */
+static uint8_t s_kb_off_flags[NUM_KEYS + 1];
+static uint8_t s_kb_off_midi[NUM_KEYS + 1];
+
+static void kb_note_off_finish(uint8_t key_index, uint8_t note)
+{
+    uint8_t flags = s_kb_off_flags[key_index];
+    uint8_t midi = s_kb_off_midi[key_index];
+    s_kb_off_flags[key_index] = 0;
+    s_kb_off_midi[key_index] = 0;
+    if (!flags) return;
+
+    if (flags & KB_OFF_MIDI) {
+        ESP_LOGD(TAG, "Note OFF: %d midi %d", note, midi);
+        sound_comm_send_note(CMD_NOTE_OFF, midi, 0);
+    }
+    if (flags & KB_OFF_FREEPLAY) {
+        freeplay_note_off(key_index);
+    }
+    if (flags & KB_OFF_SEQ) {
+        if (s_current_mode == SYNTH_MODE_SEQUENCER) {
+            seq_key_event(note, 0, false);
+        }
+    }
+    if (note == 72) {
+        s_btn_c_high_pressed = false;
+        s_btn_c_high_octave = -99;
+    } else if (key_index < NUM_KEYS) {
+        s_key_octave[key_index] = -99;
+    }
+    led_refresh();
+}
+
 /* ── Keyboard callback ────────────────────────── */
 static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_data)
 {
@@ -1873,7 +2079,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
      * the disc's held-note set like a normal key.
      * Scan sends velocity 100/0. */
     if (note == 72) {
+        /* Release of a C_HIGH note started before nav opened: note-off only. */
+        if (!on && s_kb_off_flags[KB_KEY_C_HIGH]) {
+            kb_note_off_finish(KB_KEY_C_HIGH, 72);
+            return;
+        }
         if (mode_nav_is_active()) return;
+        if (on) s_kb_off_flags[KB_KEY_C_HIGH] = 0;
         if (s_current_mode == SYNTH_MODE_CHORD) {
             /* C_HIGH toggles the octave-range window (press edge only) */
             if (on && !sfx_mode_is_active()) chord_handle_c_high();
@@ -1882,6 +2094,7 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
         if (s_current_mode == SYNTH_MODE_SEQUENCER && !sfx_mode_is_active()) {
             /* Sequencer: C_HIGH is the 13th playable key (note / CRASH) */
             seq_key_event(72, velocity, on);
+            if (on) s_kb_off_flags[KB_KEY_C_HIGH] = KB_OFF_SEQ;
             led_refresh();
             return;
         }
@@ -1917,6 +2130,13 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
             if (on) freeplay_note_on(72, oct);
             else    freeplay_note_off(12);
         }
+        if (on) {
+            uint8_t flags = KB_OFF_MIDI;
+            if (s_current_mode == SYNTH_MODE_FREE_PLAY && !sfx_mode_is_active())
+                flags |= KB_OFF_FREEPLAY;
+            s_kb_off_flags[KB_KEY_C_HIGH] = flags;
+            s_kb_off_midi[KB_KEY_C_HIGH] = (uint8_t)midi_note;
+        }
         led_refresh();
         return;
     }
@@ -1924,8 +2144,18 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     int idx = (int)note - 60;  /* C4=60 → index 0, B4=71 → index 11 */
     if (idx < 0 || idx >= NUM_KEYS) return;
 
+    /* Release of a note started before nav opened: note-off only. */
+    if (!on && s_kb_off_flags[idx]) {
+        kb_note_off_finish((uint8_t)idx, note);
+        return;
+    }
+
     /* ── Mode navigation active (Fn held): suppress key actions ── */
     if (mode_nav_is_active()) return;
+    if (on) {
+        s_kb_off_flags[idx] = 0;
+        s_kb_off_midi[idx] = 0;
+    }
 
     /* ── Settings mode: keys muted, motors control menus ── */
     if (s_current_mode == SYNTH_MODE_SETTINGS) {
@@ -1979,6 +2209,10 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
     /* ── Sequencer: keys = current M0-role instrument (recording inside) ── */
     if (s_current_mode == SYNTH_MODE_SEQUENCER && !sfx_mode_is_active()) {
         seq_key_event(note, velocity, on);
+        if (on) {
+            s_kb_off_flags[idx] = KB_OFF_SEQ;
+            s_kb_off_midi[idx] = 0;
+        }
         led_refresh();
         return;
     }
@@ -2004,26 +2238,24 @@ static void kb_note_handler(uint8_t note, uint8_t velocity, bool on, void *user_
          * During SFX browser: send sound for preview but skip M0 auto-position.
          * STRUM/ARP: keys sound normally AND fill the disc's held set —
          * the disc strums / arpeggiates the held notes on top. */
-        if (s_current_mode == SYNTH_MODE_FREE_PLAY || sfx_mode_is_active())
+        uint8_t off_flags = 0;
+        if (s_current_mode == SYNTH_MODE_FREE_PLAY || sfx_mode_is_active()) {
             sound_comm_send_note(CMD_NOTE_ON, (uint8_t)midi_note, velocity);
+            off_flags |= KB_OFF_MIDI;
+        }
 
-        if (!sfx_mode_is_active())
+        if (!sfx_mode_is_active()) {
             freeplay_note_on(note, oct);
+            off_flags |= KB_OFF_FREEPLAY;
+        }
+        s_kb_off_flags[idx] = off_flags;
+        s_kb_off_midi[idx] = (uint8_t)midi_note;
 
     } else {
-        int8_t oct = s_key_octave[idx];  /* octave at press time */
-        int midi_note = (int)note + (int)oct * 12;
-        if (midi_note < 0) midi_note = 0;
-        if (midi_note > 127) midi_note = 127;
-
-        s_key_octave[idx] = -99;  /* off */
-        ESP_LOGD(TAG, "Note OFF: %d", note);
-
-        if (s_current_mode == SYNTH_MODE_FREE_PLAY || sfx_mode_is_active())
-            sound_comm_send_note(CMD_NOTE_OFF, (uint8_t)midi_note, 0);
-
-        if (!sfx_mode_is_active())
-            freeplay_note_off((uint8_t)idx);
+        /* Presses started before nav/mode switches are finished by the
+         * s_kb_off_flags path above; nothing else to release here. */
+        s_kb_off_flags[idx] = 0;
+        s_key_octave[idx] = -99;
     }
     led_refresh();
 }
@@ -2317,6 +2549,7 @@ static void fn_key_poll(void) {
                     apply_motor_table(s_current_mode);
                     if (s_current_mode == SYNTH_MODE_FREE_PLAY) {
                         freeplay_restore_motor_state();
+                        sfx_exit_sync_freeplay_octave();
                     }
                     if (s_current_mode == SYNTH_MODE_SEQUENCER) {
                         /* Table reset M0 to its default — re-apply the role
@@ -2640,15 +2873,17 @@ void synthesizer_app_set_mode(synth_mode_t mode) {
         break;
     }
 
-    /* Apply this mode's dedicated volume to Board C (skip Settings — it
-     * has its own menu) */
+    /* Apply this mode's dedicated volume as a source gain on Board C (skip
+     * Settings — it has its own menu).  Entering the Turntable never changes
+     * the synth buses' gain, and entering a synth mode leaves the Turntable
+     * deck's gain on its own mode volume. */
     if (mode_has_volume(mode)) {
         s_synth_state.speaker_vol = s_synth_state.mode_spk_vol[mode];
         s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[mode];
         s_synth_state.usb_vol     = s_synth_state.mode_usb_vol[mode];
-        sound_comm_set_speaker_vol(s_synth_state.speaker_vol);
-        sound_comm_set_hp_vol(s_synth_state.hp_vol);
-        sound_comm_set_usb_vol(s_synth_state.usb_vol);
+        if (mode != SYNTH_MODE_DJ_MIXER) s_synth_vol_mode = mode;
+        apply_source_gains(true);
+        board_c_sync_usb_button_volume();
         ESP_LOGI(TAG, "Mode volume [%s]: SPK=%u%% HP=%u%% USB=%u%%",
                  synthesizer_app_mode_name(mode),
                  s_synth_state.speaker_vol, s_synth_state.hp_vol,
@@ -2816,6 +3051,12 @@ static void fn_key_state_update(bool pressed) {
         }
         mode_nav_close();
 
+        /* A previewed volume while the overlay was open may have belonged to
+         * a mode that was not selected on release; re-assert the actual
+         * current mode and Turntable deck levels. */
+        apply_source_gains(true);
+        board_c_sync_usb_button_volume();
+
         /* Restore M0 to the angle it had BEFORE entering nav: snap now,
          * release via poll task after transit. */
         if (!settings_entry) {
@@ -2905,16 +3146,62 @@ static void synth_octave_poll_task(void *pvParameters)
                 initial_motor_replay_done = true;
             }
             motor_was_alive = motor_alive;
+
+            /* Board C resets its codec defaults on reboot (USB-audio role
+             * toggle, etc.); re-assert fixed HW volume and source gains. */
+            bool audio_alive = sound_comm_is_alive();
+            if (audio_alive && !s_c_audio_provisioned) board_c_audio_provision();
+            if (!audio_alive) s_c_audio_provisioned = false;
         } else {
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
+        }
+
+        /* ── SFX exit: drive M0 onto the M1-selected Free Play octave,
+         *    then release the hold so Board B resyncs its octave detector
+         *    from the actual detent.  While this runs, ignore octave
+         *    notifications from Board B (they still carry the pre-SFX
+         *    octave until the release lands). ── */
+        if (s_sfx_m0_sync_pending) {
+            if (s_current_mode != SYNTH_MODE_FREE_PLAY ||
+                sfx_mode_is_active() || mode_nav_is_active()) {
+                s_sfx_m0_sync_pending = false;
+                s_sfx_m0_sync_released = false;
+            } else if (s_held_note_count > 0) {
+                /* Key tracking took M0 back; don't fight its SET_ANGLE. */
+                motor_comm_clear_octave_update();
+                s_sfx_m0_sync_pending = false;
+                s_sfx_m0_sync_released = false;
+            } else {
+                uint32_t sync_now = esp_timer_get_time() / 1000;
+                if (!s_sfx_m0_sync_released) {
+                    if ((sync_now - s_sfx_m0_sync_last_send_ms) >=
+                        SFX_M0_SYNC_RETRY_MS) {
+                        s_sfx_m0_sync_last_send_ms = sync_now;
+                        motor_comm_set_angle(0, s_sfx_m0_sync_cd);
+                    }
+                    if ((sync_now - s_sfx_m0_sync_start_ms) >=
+                        SFX_M0_SYNC_SETTLE_MS) {
+                        s_sfx_m0_sync_released = true;
+                        s_sfx_m0_sync_release_ms = sync_now;
+                        motor_comm_set_mode(0, MOTOR_MODE_DETENT);
+                        motor_comm_set_detents(0, 5);
+                    }
+                } else if ((sync_now - s_sfx_m0_sync_release_ms) >=
+                           SFX_M0_SYNC_RELEASE_GUARD_MS) {
+                    motor_comm_clear_octave_update();
+                    s_sfx_m0_sync_pending = false;
+                    s_sfx_m0_sync_released = false;
+                }
+            }
         }
 
         /* ── Read current mode table ────────────── */
         const mode_motor_table_t *tbl = &s_motor_table[s_current_mode];
 
         /* ── Octave tracking (only if mode uses it, skip during SFX/nav) ── */
-        if (tbl->track_octave && !sfx_mode_is_active() && !mode_nav_is_active()) {
+        if (tbl->track_octave && !sfx_mode_is_active() && !mode_nav_is_active() &&
+            !s_sfx_m0_sync_pending) {
             bool fwd = (s_current_mode != SYNTH_MODE_FREE_PLAY);
             synth_state_poll_octave(&s_synth_state, fwd);
         }
@@ -2928,6 +3215,13 @@ static void synth_octave_poll_task(void *pvParameters)
         midi_in_poll();          /* notes and controls from a MIDI host */
         midi_clock_poll();       /* the clock setting, for Board C */
         host_params_poll();      /* and values the SysEx editor asks about */
+
+        /* Output route (SPK / HP / USB) can change at any time (jack plug,
+         * USB host stream start/stop): move both source gains to that
+         * output's per-mode volume table.  While nav is open the overlay
+         * owns the preview (see the nav poll block). */
+        if (s_c_audio_provisioned && !mode_nav_is_active())
+            apply_source_gains(false);
 
         /* The editor is writing the card: no mode may load or play from
          * it, and the discs do nothing.  Keys cancel. */
@@ -3057,15 +3351,30 @@ static void synth_octave_poll_task(void *pvParameters)
                 shown != s_nav_shown_output) {
                 /* Re-snap the disc only when the mode or output changed —
                  * the USB loading flag alone just redraws the label. */
-                bool resnap = ((int)sel_d != s_nav_vol_mode) ||
-                              ((uint8_t)output !=
-                               (s_nav_shown_output & ~NAV_SHOWN_USB_LOADING));
+                bool sel_changed = ((int)sel_d != s_nav_vol_mode);
+                bool out_changed = ((uint8_t)output !=
+                                    (s_nav_shown_output & ~NAV_SHOWN_USB_LOADING));
+                bool resnap = sel_changed || out_changed;
                 s_nav_vol_mode = (int)sel_d;
                 s_nav_shown_output = shown;
                 if (mode_has_volume(sel_d)) {
                     uint8_t v = nav_mode_volume(sel_d, output);
                     mode_nav_update_volume(v, output);
                     if (resnap) nav_m1_snap(v);  /* sync disc, then release */
+                    if (out_changed) {
+                        /* The active output's dB curve changed while the
+                         * overlay is open: both sources move to the new
+                         * output's table; the highlighted synth mode follows
+                         * the dial's current value. */
+                        uint8_t syn_pct =
+                            (sel_d != SYNTH_MODE_DJ_MIXER)
+                                ? v : nav_mode_volume(s_synth_vol_mode, output);
+                        source_gain_send(SRC_GAIN_DECK,
+                                         nav_mode_volume(SYNTH_MODE_DJ_MIXER, output),
+                                         output, false);
+                        source_gain_send(SRC_GAIN_SYNTH, syn_pct, output, false);
+                    }
+                    if (sel_changed) board_c_sync_usb_button_volume();
                 } else {
                     mode_nav_update_volume_none();
                     if (!mode_has_volume(mode_nav_get_selection()))
@@ -3478,6 +3787,12 @@ esp_err_t synthesizer_app_init(void) {
         nvs_close(nvs_h);
     }
 
+    /* The synth buses keep the restored mode's gain when it is a synth
+     * mode; the Turntable deck always uses the Turntable mode's volume. */
+    s_synth_vol_mode =
+        (mode_has_volume(s_current_mode) && s_current_mode != SYNTH_MODE_DJ_MIXER)
+            ? s_current_mode : SYNTH_MODE_FREE_PLAY;
+
     /* Load persisted sound FX from NVS and apply to Board C */
     sfx_load_from_nvs();
     ESP_LOGI(TAG, "NVS: restored sound_fx=%d", sfx_get_current_fx());
@@ -3654,24 +3969,20 @@ esp_err_t synthesizer_app_init(void) {
     led_strip_set_boot_done();
     led_refresh();
 
-    /* Apply persisted hardware settings to Board C (ES8388 volumes) */
+    /* Apply persisted audio settings to Board C: hardware output stages at
+     * full scale, per-mode volumes as independent AMY source gains. */
     if (c_ready) {
         if (mode_has_volume(s_current_mode)) {
             s_synth_state.speaker_vol = s_synth_state.mode_spk_vol[s_current_mode];
             s_synth_state.hp_vol      = s_synth_state.mode_hp_vol[s_current_mode];
             s_synth_state.usb_vol     = s_synth_state.mode_usb_vol[s_current_mode];
         }
-        ESP_LOGI(TAG, "Applying boot volume: SPK=%d%% HP=%d%% USB=%d%% MIC=%d%%",
+        ESP_LOGI(TAG, "Applying boot audio: HW=100%% %s source SPK=%u%% HP=%u%% USB=%u%% MIC=%u%%",
+                 synthesizer_app_mode_name(s_synth_vol_mode),
                  s_synth_state.speaker_vol, s_synth_state.hp_vol,
                  s_synth_state.usb_vol, s_synth_state.mic_vol);
-        sound_comm_set_speaker_vol(s_synth_state.speaker_vol);
-        sound_comm_set_hp_vol(s_synth_state.hp_vol);
-        sound_comm_set_usb_vol(s_synth_state.usb_vol);
-        sound_comm_set_mic_vol(s_synth_state.mic_vol);
         sound_comm_set_usb_audio(s_synth_state.usb_audio_enabled);
-        /* Settings → Dual Out: Board C also caches it, but Board A is the
-         * owner, so replay the stored value with the volumes on every boot. */
-        sound_comm_set_dual_out(s_synth_state.dual_out_enabled);
+        board_c_audio_provision();
     }
 
     ESP_LOGI(TAG, "========================================");

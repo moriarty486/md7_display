@@ -1326,6 +1326,19 @@ esp_err_t sound_comm_set_usb_vol(uint8_t pct)
     return sound_comm_send_frame(CMD_SET_USB_VOL, data, sizeof(data));
 }
 
+esp_err_t sound_comm_set_source_gain(uint8_t source, uint16_t gain_q15)
+{
+    if (source > SRC_GAIN_DECK) return ESP_ERR_INVALID_ARG;
+    if (gain_q15 > 0x7FFFu) gain_q15 = 0x7FFFu;
+    uint8_t data[3] = {
+        source,
+        (uint8_t)(gain_q15 >> 8),
+        (uint8_t)(gain_q15 & 0xFFu),
+    };
+    ESP_LOGD(TAG, "SET_SOURCE_GAIN src=%u q15=%u", source, gain_q15);
+    return sound_comm_send_frame(CMD_SET_SOURCE_GAIN, data, sizeof(data));
+}
+
 esp_err_t sound_comm_set_mic_vol(uint8_t pct)
 {
     if (pct > 100) pct = 100;

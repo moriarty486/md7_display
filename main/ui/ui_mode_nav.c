@@ -96,7 +96,7 @@ static const synth_mode_t s_nav_modes[] = {
 #define NAV_TRACK_DEADBAND   0.02f
 
 static const char *const s_mode_names[SYNTH_MODE_COUNT] = {
-    "Free Play", "Chord", "Drum Looper", "Beat & Sampler",
+    "Synthesizer", "Chord", "Drum Looper", "Beat & Sampler",
     "Sequencer", "Turntable", "MIDI / USB", "Settings"
 };
 

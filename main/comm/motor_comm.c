@@ -585,6 +585,13 @@ void motor_comm_discard_updates(void)
     taskEXIT_CRITICAL(&s_state_mux);
 }
 
+void motor_comm_clear_octave_update(void)
+{
+    taskENTER_CRITICAL(&s_state_mux);
+    s_octave_updated = false;
+    taskEXIT_CRITICAL(&s_state_mux);
+}
+
 /* ── Octave shift getters ────────────────────────── */
 
 int8_t motor_comm_get_octave(void)

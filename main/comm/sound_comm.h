@@ -123,8 +123,15 @@ esp_err_t sound_comm_set_hp_vol(uint8_t pct);
  *  false = the default exclusive speaker-or-headphone behaviour. */
 esp_err_t sound_comm_set_dual_out(bool enabled);
 
-/** Set USB speaker volume on Board C. pct: 0–100. */
+/** Set USB speaker volume on Board C. pct: 0–100.  State only: the UAC
+ *  feature-unit volume is fixed at full scale; this value is reported for
+ *  the inline headset buttons. */
 esp_err_t sound_comm_set_usb_vol(uint8_t pct);
+
+/** Set one source's linear output gain on Board C (Q15: 0 = silence,
+ *  0x7FFF = unity).  source: SRC_GAIN_SYNTH (buses 0-3) or SRC_GAIN_DECK
+ *  (Turntable deck bus).  The hardware output stage stays at full scale. */
+esp_err_t sound_comm_set_source_gain(uint8_t source, uint16_t gain_q15);
 
 /** Set USB mic input gain on Board C (software capture gain, 0..4x).
  *  pct: 0–100; 50 = 2x (board default). */

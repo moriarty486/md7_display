@@ -38,6 +38,9 @@ void sfx_page_create(lv_obj_t *parent);
  *  PATCH-view defaults ("Sound FX" / "M0 select · AUX2 exit"). */
 void sfx_page_set_view(sfx_view_t view, const char *title, const char *hint);
 
+/** Update only the header hint without repainting the list window. */
+void sfx_page_set_hint(const char *hint);
+
 /** Right-column action lines ("AUX1 = LOAD FILE" …); NULL = hidden.
  *  Line 1 is accent-coloured when the current selection can take it. */
 void sfx_page_set_actions(const char *a1, const char *a2, const char *a3);

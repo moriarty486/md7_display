@@ -197,6 +197,10 @@ uint32_t motor_comm_get_status_generation(void);
 /** Drop pending angle/notch/octave update flags before a state replay. */
 void motor_comm_discard_updates(void);
 
+/** Consume only the pending octave notification without touching the
+ *  cached value (used while an exit snap temporarily holds M0). */
+void motor_comm_clear_octave_update(void);
+
 /**
  * Get the most recent octave value received from Board B's haptic knob.
  * The value is latched — call motor_comm_poll_octave() to check for

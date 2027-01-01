@@ -12,21 +12,26 @@
 #include "comm/sound_comm.h"
 #include "modes/mode_beat_sampler.h"
 #include "modes/mode_freeplay.h"
+#include "state/synth_state.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "ui/ui_sfx.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static const char *TAG = "SFX";
+
+extern synth_state_t s_synth_state;
 
 #define SFX_NVS_NAMESPACE  "synth"
 #define SFX_NVS_KEY        "sound_fx"
 
 static bool    s_active = false;
 static bool    s_apply = true;   /* false = passive: no patch sends, no persist */
+static bool    s_tune_active = false;
 static uint16_t s_fx_id = 0;
 /* Browsable slot range.  The B&S FX loader restricts M0 to the user
  * slots (258..359 — factory patches can't be changed from there).
@@ -84,6 +89,117 @@ static int sfx_track(float deg)
     return steps;
 }
 
+/* ── M1 octave knob (Sound FX patch browser) ────────
+ *  Five detents using the same angle convention as Free Play's M0
+ *  octave knob: 0° = 0, +72° = +1, +144° = +2, 216° = -2, 288° = -1. */
+#define SFX_OCT_DETENTS      5
+#define SFX_OCT_STEP_CD      7200u
+#define SFX_OCT_SNAP_MS      800
+#define SFX_OCT_DEBOUNCE_MS  60
+static bool    s_oct_active = false;
+static bool    s_oct_snap_pending = false;
+static int64_t s_oct_snap_until_ms = 0;
+static uint8_t s_oct_last_notch = 0xFF;
+static uint8_t s_oct_candidate_notch = 0xFF;
+static int64_t s_oct_candidate_since_ms = 0;
+
+static int8_t sfx_oct_clamp(int8_t oct)
+{
+    if (oct < -2) return -2;
+    if (oct > 2) return 2;
+    return oct;
+}
+
+static uint8_t sfx_oct_notch_for(int8_t oct)
+{
+    oct = sfx_oct_clamp(oct);
+    return (uint8_t)(oct < 0 ? oct + SFX_OCT_DETENTS : oct);
+}
+
+static int8_t sfx_oct_from_notch(uint8_t notch)
+{
+    notch %= SFX_OCT_DETENTS;
+    return (notch <= 2) ? (int8_t)notch
+                        : (int8_t)((int)notch - SFX_OCT_DETENTS);
+}
+
+static void sfx_oct_hint_update(void)
+{
+    if (!s_apply || synthesizer_app_get_mode() == SYNTH_MODE_BEAT_SAMPLER)
+        return;
+    char hint[48];
+    int8_t oct = sfx_oct_clamp(s_synth_state.current_octave);
+    if (oct == 0)
+        snprintf(hint, sizeof(hint), "M0 select  M1 oct 0  AUX2 exit");
+    else
+        snprintf(hint, sizeof(hint), "M0 select  M1 oct %+d  AUX2 exit",
+                 (int)oct);
+    sfx_page_set_hint(hint);
+}
+
+static void sfx_oct_arm(void)
+{
+    int8_t oct = sfx_oct_clamp(s_synth_state.current_octave);
+    uint8_t notch = sfx_oct_notch_for(oct);
+    uint16_t target_cd = (uint16_t)(notch * SFX_OCT_STEP_CD);
+    float m1_deg = 0.0f;
+    motor_comm_get_angle_f(1, &m1_deg);
+    float target_deg = (float)notch * (360.0f / (float)SFX_OCT_DETENTS);
+    float diff = fabsf(m1_deg - target_deg);
+    if (diff > 180.0f) diff = 360.0f - diff;
+
+    s_oct_active = true;
+    s_oct_last_notch = notch;
+    s_oct_candidate_notch = 0xFF;
+    s_oct_snap_pending = true;
+    s_oct_snap_until_ms = esp_timer_get_time() / 1000 +
+                          ((diff < 6.0f) ? 250 : SFX_OCT_SNAP_MS);
+
+    motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+    motor_comm_set_detents(1, SFX_OCT_DETENTS);
+    motor_comm_set_angle(1, target_cd);
+    ESP_LOGI(TAG, "OCT: M1 knob armed (%+d, notch %u)",
+             (int)oct, (unsigned)notch);
+}
+
+static void sfx_oct_poll(uint8_t m1_notch)
+{
+    if (!s_oct_active) return;
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (s_oct_snap_pending) {
+        if (now_ms < s_oct_snap_until_ms) return;
+        s_oct_snap_pending = false;
+        s_oct_candidate_notch = 0xFF;
+        /* Release the snap hold so the knob turns freely at the detent. */
+        motor_comm_set_mode(1, MOTOR_MODE_DETENT);
+        motor_comm_set_detents(1, SFX_OCT_DETENTS);
+        return;
+    }
+    if (m1_notch >= SFX_OCT_DETENTS) m1_notch %= SFX_OCT_DETENTS;
+    if (m1_notch == s_oct_last_notch) {
+        s_oct_candidate_notch = 0xFF;
+        return;
+    }
+    /* Debounce: a fast spin/overshoot crosses neighbouring detents
+     * briefly, so only commit an octave once the notch stays put. */
+    if (m1_notch != s_oct_candidate_notch) {
+        s_oct_candidate_notch = m1_notch;
+        s_oct_candidate_since_ms = now_ms;
+        return;
+    }
+    if ((now_ms - s_oct_candidate_since_ms) < SFX_OCT_DEBOUNCE_MS) return;
+    s_oct_candidate_notch = 0xFF;
+    s_oct_last_notch = m1_notch;
+    int8_t oct = sfx_oct_clamp(sfx_oct_from_notch(m1_notch));
+    if (oct == s_synth_state.current_octave) {
+        sfx_oct_hint_update();
+        return;
+    }
+    s_synth_state.current_octave = oct;
+    ESP_LOGI(TAG, "OCT: M1 → %+d", (int)oct);
+    sfx_oct_hint_update();
+}
+
 /* ═══════════════════════════════════════════════════
  *  Public API
  * ═══════════════════════════════════════════════════ */
@@ -98,6 +214,10 @@ void sfx_mode_restore_motor_state(void)
     motor_comm_set_mode(0, MOTOR_MODE_FINE_DETENT);
     motor_comm_set_detents(0, SFX_M0_CLICK_DETENTS);
     sfx_baseline_arm();      /* re-baseline once the disc has re-settled */
+    if (s_oct_active && !s_tune_active) {
+        sfx_oct_arm();
+        sfx_oct_hint_update();
+    }
 }
 
 uint16_t sfx_get_current_fx(void)
@@ -132,6 +252,16 @@ void sfx_mode_enter(void)
      * the user WAV slots. */
     motor_comm_set_mode(0, MOTOR_MODE_FINE_DETENT);
     motor_comm_set_detents(0, SFX_M0_CLICK_DETENTS);
+
+    /* Beat & Sampler keeps its own octave knob on the passive loader /
+     * picker views; the patch browser adds M1 as an octave selector. */
+    if (synthesizer_app_get_mode() == SYNTH_MODE_BEAT_SAMPLER) {
+        s_oct_active = false;
+        s_oct_snap_pending = false;
+    } else {
+        sfx_oct_arm();
+        sfx_oct_hint_update();
+    }
 
     ESP_LOGI(TAG, "SFX browser entered (fx=%d: %s)", s_fx_id,
              sfx_get_patch_name(s_fx_id));
@@ -185,7 +315,6 @@ void sfx_mode_set_fx(uint16_t slot)
  *  AUX2 backs out.  The value is per SLOT — the Beat & Sampler kit keys
  *  play the same tune (single source of truth). */
 #define TUNE_SETTLE_MS 800
-static bool     s_tune_active = false;
 static uint16_t s_tune_slot = 0;
 static int8_t   s_tune_semi = 0;
 static int8_t   s_tune_cents = 0;
@@ -248,6 +377,7 @@ void sfx_tune_handle_aux3(void)
         s_tune_have_values = false;
         s_tune_user_moved = false;
         s_tune_active = true;
+        s_oct_snap_pending = false;
         sound_comm_slot_info_req(s_tune_slot);   /* fetch stored tune */
         sfx_page_set_view(SFX_VIEW_TUNE, "PITCH TUNE",
                           "M1 = ADJUST  AUX3 = SEMI/FINE");
@@ -276,8 +406,15 @@ void sfx_tune_handle_aux2(void)
     s_tune_active = false;
     sfx_page_set_view(SFX_VIEW_PATCH, "Sound FX", "M0 select  AUX2 exit");
     sfx_page_set_actions(NULL, NULL, NULL);
-    synthesizer_app_restore_mode_motors();
+    /* Return to the patch browser's own M0/M1 layout (not the owner mode's
+     * table — the SFX overlay is still active). */
+    motor_comm_set_mode(0, MOTOR_MODE_FINE_DETENT);
+    motor_comm_set_detents(0, SFX_M0_CLICK_DETENTS);
     sfx_baseline_arm();      /* browsing resumes from the resting detent */
+    if (s_oct_active) {
+        sfx_oct_arm();
+        sfx_oct_hint_update();
+    }
     sfx_page_update(s_fx_id, sfx_get_patch_name(s_fx_id));
 }
 
@@ -335,6 +472,10 @@ void sfx_mode_exit(void)
 {
     s_active = false;
     s_tune_active = false;
+    s_oct_active = false;
+    s_oct_snap_pending = false;
+    s_oct_last_notch = 0xFF;
+    s_oct_candidate_notch = 0xFF;
     s_slot_preview_pending = 0xFFFF;
 
     /* Restore motor — caller handles mode-specific motor setup */
@@ -381,6 +522,7 @@ void sfx_mode_poll(void)
     uint8_t notch = 0, m1_notch = 0;
     motor_comm_get_angle_f(0, &knob_deg);
     bool have_notch = motor_comm_poll_notches(&notch, &m1_notch);
+    if (s_oct_active && have_notch) sfx_oct_poll(m1_notch);
 
     /* Wait for the disc to rest, then baseline the detent index on the
      * nearest detent.  Steps are only counted from that point on (see
