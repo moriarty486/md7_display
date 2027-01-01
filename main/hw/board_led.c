@@ -387,11 +387,12 @@ void led_refresh(void)
             led_set_scaled(LED_BTN_C_HIGH, 30, 5, 0);
         }
         /* Sound menu open: C# / D# are the selected voice's volume keys, so
-         * light them (C# down, D# up) while the bar shows VOL. */
-        bool menu = looper_assign_is_open();
+         * light them (C# down, D# up) while the bar shows VOL.  Outside it
+         * they are swing, lit while the bar shows that. */
+        bool menu = looper_assign_is_open() || looper_swing_is_shown();
         if (menu) {
-            led_set_scaled(0, 150, 90, 0);    /* C#  = volume − */
-            led_set_scaled(1, 150, 90, 0);    /* D#  = volume + */
+            led_set_scaled(0, 150, 90, 0);    /* C#  = down */
+            led_set_scaled(1, 150, 90, 0);    /* D#  = up   */
         }
         /* Other LEDs off */
         for (int i = 0; i < LED_STRIP_NUM_LEDS; i++) {

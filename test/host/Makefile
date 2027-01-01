@@ -9,7 +9,8 @@ MIRROR = ../../main/mirror/screen_tile.c ../../main/mirror/screen_msg.c \
          ../../main/mirror/screen_draw.c
 MIRROR_H = $(MIRROR:.c=.h) ../../../md7_protocol/include/md7_protocol.h
 
-test: build/test_midi_in_map build/test_midi_echo build/test_host_req build/test_midi_clock_map build/test_power_in_msg build/test_relay build/test_screen
+test: build/test_looper_swing build/test_midi_in_map build/test_midi_echo build/test_host_req build/test_midi_clock_map build/test_power_in_msg build/test_relay build/test_screen
+	./build/test_looper_swing
 	./build/test_midi_in_map
 	./build/test_midi_echo
 	./build/test_host_req
@@ -45,6 +46,10 @@ build/test_midi_echo: test_midi_echo.c ../../main/modes/midi_echo.c ../../main/m
 build/test_midi_in_map: test_midi_in_map.c ../../main/modes/midi_in_map.c ../../main/modes/midi_in_map.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ test_midi_in_map.c ../../main/modes/midi_in_map.c
+
+build/test_looper_swing: test_looper_swing.c ../../main/modes/looper_swing.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test_looper_swing.c
 
 build/test_midi_clock_map: test_midi_clock_map.c ../../main/modes/midi_clock_map.c ../../main/modes/midi_clock_map.h ../../../md7_protocol/include/md7_protocol.h
 	mkdir -p build

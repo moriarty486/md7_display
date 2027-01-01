@@ -42,7 +42,7 @@ void sequencer_process_deferred(void)
 #define GRID_Y0  23
 
 static lv_obj_t *s_title       = NULL;
-static lv_obj_t *s_title_right = NULL;  /* fixed "Drum Looper" label */
+static lv_obj_t *s_title_right = NULL;  /* "Drum Looper", or the swing */
 static lv_obj_t *s_status_lbl  = NULL;  /* [PLAY] / [PAUSE] */
 static lv_obj_t *s_step_lbl    = NULL;  /* Step:1/16 */
 static lv_obj_t *s_bpm_val_lbl  = NULL;  /* "120" */
@@ -398,6 +398,19 @@ bool sequencer_page_refresh(void)
     uint8_t cur_step  = looper_get_cur_step();
     uint8_t cur_voice = looper_get_cur_voice();
     looper_mode_t mode = looper_get_mode();
+
+    /* Swing takes the title's place while it is being set. */
+    if (s_title_right) {
+        static uint8_t ls = 0;               /* 0 = the title */
+        uint8_t swing = looper_swing_is_shown() ? looper_get_swing() : 0;
+        if (swing != ls) {
+            ls = swing;
+            if (swing) lv_label_set_text_fmt(s_title_right, "SWING %u%%", (unsigned)swing);
+            else       lv_label_set_text(s_title_right, "Drum Looper");
+            lv_obj_set_style_text_color(s_title_right,
+                lv_color_hex(swing ? 0xFFAA00 : 0x00FFCC), 0);
+        }
+    }
 
     /* Status + Step + BPM — 3 fixed labels, no shifting */
     if (s_status_lbl) {

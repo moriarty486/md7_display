@@ -350,7 +350,7 @@ static void test_looper_page(void)
     /* the ids are the wire contract */
     assert(MD7_LOOPER_PLAYING == 16 && MD7_LOOPER_BPM == 17 && MD7_LOOPER_SOUND == 18);
     assert(MD7_LOOPER_VOLUME == 25 && MD7_LOOPER_PAN == 32 && MD7_LOOPER_PITCH == 39);
-    assert(MD7_LOOPER_COUNT == 46);
+    assert(MD7_LOOPER_SWING == 46 && MD7_LOOPER_COUNT == 47);
 
     /* the first and last of each run are clamped */
     static const struct { uint8_t first, n; int16_t min, max; } RUNS[] = {
@@ -361,6 +361,7 @@ static void test_looper_page(void)
         { MD7_LOOPER_VOLUME, MD7_LOOPER_VOICES, 0, 127 },
         { MD7_LOOPER_PAN, MD7_LOOPER_VOICES, 0, 127 },
         { MD7_LOOPER_PITCH, MD7_LOOPER_VOICES, -12, 12 },
+        { MD7_LOOPER_SWING, 1, 50, 75 },
     };
     for (size_t i = 0; i < sizeof(RUNS) / sizeof(RUNS[0]); i++) {
         for (uint8_t v = 0; v < RUNS[i].n; v++) {
@@ -376,7 +377,7 @@ static void test_looper_page(void)
     size_t n = run(BYTES(USB, 2, 0x12, MD7_PAGE_LOOPER, 0));
     assert(n <= HOST_RSP_MAX && s_out[5] == 40 && s_out[n - 1] == 40);
     n = run(BYTES(USB, 3, 0x12, MD7_PAGE_LOOPER, 40));
-    assert(s_out[5] == 6 && s_out[6] == 40 && s_out[n - 1] == MD7_HOST_DUMP_DONE);
+    assert(s_out[5] == 7 && s_out[6] == 40 && s_out[n - 1] == MD7_HOST_DUMP_DONE);
 
     /* a step changed on the unit, the last of all the values, and one before */
     s_value[MD7_PAGE_LOOPER][3] = 5;

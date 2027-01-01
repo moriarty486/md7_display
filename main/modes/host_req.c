@@ -73,6 +73,7 @@ static const range_t LOOPER[MD7_LOOPER_COUNT] = {
     RUN(MD7_LOOPER_VOLUME, MD7_LOOPER_VOICES) = { 0, 127 },
     RUN(MD7_LOOPER_PAN, MD7_LOOPER_VOICES)    = { 0, 127 },
     RUN(MD7_LOOPER_PITCH, MD7_LOOPER_VOICES)  = { -12, 12 },
+    [MD7_LOOPER_SWING]                        = { 50, 75 },
 };
 
 /* first is the page's place in `heard`: the counts before it. */

@@ -13,10 +13,12 @@
 #include "core/synthesizer_app.h"
 #include "md7_protocol.h"
 #include "ui/ui_drum_looper.h"
+#include "hw/board_led.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "modes/looper_swing.h"
 #include "modes/midi_clock.h"
 #include "nvs_flash.h"
 #include <string.h>
@@ -164,6 +166,19 @@ static void     looper_state_mark_dirty(void);
 
 /* ── Transport ─────────────────────────────── */
 static uint16_t s_bpm = 120;
+
+/* Swing (looper_swing.h): the push to every second 16th waits on this timer.
+ * It is saved under its own key, not in the blob: older firmware refuses a
+ * blob it doesn't know and would start over from the factory beat. */
+#define LOOPER_NVS_SWING    "loop1sw"
+#define SWING_SHOW_US       2000000
+static volatile uint8_t   s_swing = LOOPER_SWING_MIN;
+static volatile int64_t   s_swing_shown_until_us = 0;
+static bool               s_swing_was_shown = false;
+static esp_timer_handle_t s_swing_timer;
+static volatile uint8_t   s_swing_waiting = 0;   /* pulses the disc has not answered */
+static volatile uint8_t   s_swing_pulse_step = 0;
+static void swing_init_once(void);
 static bool     s_m0_hold_active = false;
 static bool     s_m0_hold_want   = false;
 static int64_t  s_m0_hold_us     = 0;
@@ -396,12 +411,13 @@ static void looper_state_save(void)
     nvs_handle_t h;
     if (nvs_open("synth", NVS_READWRITE, &h) != ESP_OK) return;
     esp_err_t err = nvs_set_blob(h, LOOPER_NVS_KEY, &blob, sizeof(blob));
+    if (err == ESP_OK) err = nvs_set_u8(h, LOOPER_NVS_SWING, s_swing);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     s_state_dirty = false;
-    ESP_LOGI(TAG, "state saved (%s): BPM=%u pattern=0x%04x",
+    ESP_LOGI(TAG, "state saved (%s): BPM=%u swing=%u%% pattern=0x%04x",
              err == ESP_OK ? "ok" : esp_err_to_name(err), (unsigned)s_bpm,
-             (unsigned)looper_pattern_sum());
+             (unsigned)s_swing, (unsigned)looper_pattern_sum());
 }
 
 /* Names are derived, not stored: a drum voice takes its name from the bank,
@@ -422,6 +438,18 @@ static void looper_state_apply_names(void)
             looper_drum_names[v] = s_voice_bank_names[b];
         }
     }
+}
+
+static void looper_swing_load(void)
+{
+    nvs_handle_t h;
+    uint8_t v;
+    if (nvs_open("synth", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_u8(h, LOOPER_NVS_SWING, &v) == ESP_OK &&
+        v >= LOOPER_SWING_MIN && v <= LOOPER_SWING_MAX) {
+        s_swing = v;
+    }
+    nvs_close(h);
 }
 
 static bool looper_state_load(void)
@@ -478,6 +506,10 @@ void looper_card_changed(void)
 void looper_mode_enter(void)
 {
     src_defaults_once();
+    swing_init_once();
+    s_swing_waiting = 0;
+    s_swing_shown_until_us = 0;
+    looper_swing_load();
 
     /* The saved pattern/tempo/voices come back; only a first boot (or a
      * corrupt blob) starts from the factory beat: kick on 0,4,8,12; snare on
@@ -538,6 +570,7 @@ void looper_mode_exit(void)
     /* Leaving the page is a natural commit point: the debounce may not have
      * elapsed yet, and the user is done editing. */
     if (s_state_dirty) looper_state_save();
+    if (s_swing_timer) esp_timer_stop(s_swing_timer);
     motor_comm_set_looper_cascade(false);
     midi_clock_out_stop();
     clear_sequencer();
@@ -697,6 +730,7 @@ void looper_update_notches(uint8_t m0_notch, uint8_t m1_notch)
     if (m1_notch != s_last_m1) {
         s_last_m1 = m1_notch;
         s_cur_step = m1_notch % LOOPER_STEPS;
+        s_swing_waiting = 0;
         jog_fire_step(s_cur_step);   /* every step change plays sound */
         changed = true;
     }
@@ -785,6 +819,33 @@ void looper_reassign_voice(uint8_t voice_idx)
 }
 
 /* ── Keyboard note handler ──────────────────── */
+static void looper_swing_set(uint8_t pct)
+{
+    if (pct != s_swing) {
+        s_swing = pct;
+        ESP_LOGI(TAG, "Swing %u%%", (unsigned)pct);
+        looper_state_mark_dirty();
+    }
+    sequencer_page_refresh();
+}
+
+uint8_t looper_get_swing(void) { return s_swing; }
+
+bool looper_swing_is_shown(void)
+{
+    return !s_assign_open &&
+           (s_bpm_edit || esp_timer_get_time() < s_swing_shown_until_us);
+}
+
+/* The title and the lights of C# and D# change as swing comes and goes. */
+static void looper_swing_show_poll(void)
+{
+    bool shown = looper_swing_is_shown();
+    if (shown == s_swing_was_shown || !sequencer_page_refresh()) return;
+    s_swing_was_shown = shown;
+    led_refresh();
+}
+
 void looper_handle_note(uint8_t midi_note, bool on)
 {
     if (!on) return;  /* only act on key press */
@@ -803,6 +864,13 @@ void looper_handle_note(uint8_t midi_note, bool on)
             looper_state_mark_dirty();
             sequencer_assign_refresh();
         }
+        return;
+    }
+
+    /* Elsewhere on the page they are swing, heard as the loop plays. */
+    if (midi_note == 61 || midi_note == 63) {
+        s_swing_shown_until_us = esp_timer_get_time() + SWING_SHOW_US;
+        looper_swing_set(looper_swing_nudge(s_swing, midi_note == 63 ? 1 : -1));
         return;
     }
 
@@ -1106,6 +1174,7 @@ void looper_poll(void)
         looper_state_save();
     }
     looper_aux2_poll();      /* AUX2 tap = preset, hold = BPM edit */
+    looper_swing_show_poll();
     looper_banks_poll();     /* finish loading any user-slot WAV banks */
 
     /* Sound menu: the knobs are re-homed onto the current selection when it
@@ -1231,6 +1300,7 @@ void looper_handle_aux3(void)
      * being the cascade knob). */
     looper_bpm_edit_exit();
     if (s_mode == LOOPER_MODE_PLAY) {
+        if (s_swing_timer) esp_timer_stop(s_swing_timer);
         midi_clock_out_stop();
         sound_comm_drums_off();
         s_mode      = LOOPER_MODE_PAUSE;
@@ -1251,6 +1321,7 @@ void looper_handle_aux3(void)
         s_m0_hold_active = false;
         s_m0_hold_us     = esp_timer_get_time();
         s_last_pulse_us  = s_m0_hold_us;
+        s_swing_waiting = 0;
         s_mode      = LOOPER_MODE_PLAY;
         s_playing   = true;
         /* The beat now owns M1 — tell Board B to stop letting M0 drive it. */
@@ -1432,6 +1503,7 @@ int16_t looper_host_get(uint8_t id)
     if (id < MD7_LOOPER_PLAYING) return s_pattern[id - MD7_LOOPER_STEP] & 0x7F;
     if (id == MD7_LOOPER_PLAYING) return s_playing;
     if (id == MD7_LOOPER_BPM) return (int16_t)looper_get_bpm();
+    if (id == MD7_LOOPER_SWING) return s_swing;
     if (id >= MD7_LOOPER_COUNT) return 0;
     uint8_t v = (uint8_t)((id - MD7_LOOPER_SOUND) % LOOPER_VOICES);
     if (id >= MD7_LOOPER_PITCH)  return s_pitch[v];
@@ -1463,6 +1535,10 @@ void looper_host_set(uint8_t id, int16_t value)
         s_bpm_dirty_us = esp_timer_get_time();
         looper_state_mark_dirty();
         sequencer_page_refresh();
+        return;
+    }
+    if (id == MD7_LOOPER_SWING) {
+        looper_swing_set((uint8_t)value);
         return;
     }
     uint8_t v = (uint8_t)((id - MD7_LOOPER_SOUND) % LOOPER_VOICES);
@@ -1512,6 +1588,30 @@ void looper_on_m0_hold(bool held)
     s_m0_hold_us   = esp_timer_get_time();   /* a start edge only counts if fresh */
 }
 
+static void push_disc(uint8_t step)
+{
+    uint8_t vel = (step % 4 == 0) ? 100 : 40;
+    motor_comm_send_beat_pulse(step, vel);
+}
+
+/* The loop may have been stopped or held while the push waited. */
+static void swing_timer_cb(void *arg)
+{
+    (void)arg;
+    if (!s_playing || s_m0_hold_active) return;
+    push_disc(s_swing_pulse_step);
+}
+
+static void swing_init_once(void)
+{
+    if (s_swing_timer) return;
+    const esp_timer_create_args_t args = {
+        .callback = swing_timer_cb,
+        .name     = "looper_swing",
+    };
+    if (esp_timer_create(&args, &s_swing_timer) != ESP_OK) s_swing_timer = NULL;
+}
+
 void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
 {
     s_last_pulse_us = esp_timer_get_time();
@@ -1519,9 +1619,19 @@ void looper_on_beat_pulse(uint8_t step, uint8_t total_steps)
 
     /* The motor always tries to advance one notch per beat — even while
      * the user grabs the disc.  The ENCODER is the only step authority:
-     * steps fire in looper_update_notches when the notch actually moves. */
-    uint8_t vel = (step % 4 == 0) ? 100 : 40;
-    motor_comm_send_beat_pulse(step, vel);
+     * steps fire in looper_update_notches when the notch actually moves.
+     *
+     * Swing goes by the disc's step, not the pulse's: a nudge moves the disc
+     * against Board C's count, and the wrong 16ths would come late. */
+    uint8_t waiting = s_swing_waiting;
+    if (waiting < UINT8_MAX) s_swing_waiting = (uint8_t)(waiting + 1);
+    uint8_t  next = looper_swing_next_step(s_cur_step, waiting, LOOPER_STEPS);
+    uint32_t late = looper_swing_delay_us(next, looper_get_bpm(), s_swing);
+    s_swing_pulse_step = step;
+    if (late == 0 || !s_swing_timer ||
+        esp_timer_start_once(s_swing_timer, late) != ESP_OK) {
+        push_disc(step);
+    }
 
     sequencer_request_refresh();
 }
