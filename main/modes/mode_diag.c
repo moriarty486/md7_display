@@ -78,7 +78,7 @@ static const char *TAG = "DIAG";
 #define DIAG_DRIVE_MAX_RATIO  16     /* tenths: max/min must stay < 1.6  */
 /* SD card speed test (Board C writes/reads/deletes a test file) */
 #define DIAG_SD_TIMEOUT_MS  10000
-#define DIAG_SD_SIZE_KB     256
+#define DIAG_SD_SIZE_KB     1024
 #define DIAG_SD_WR_MIN_KBPS 200      /* Class-10-ish floor for 4-bit SDMMC */
 #define DIAG_SD_RD_MIN_KBPS 200
 

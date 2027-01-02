@@ -153,7 +153,7 @@ The shared protocol header is `main/i2c_protocol.h` (present in each project). A
 | `CMD_KEYPRESS_BITS` | 0x3D | bitmask_lo(1) + bitmask_hi(1) — 12-key fire-and-forget bitmask |
 | `CMD_DIAG_CODEC` | 0x84 | no payload → ok(1) + 4×{reg(1),val(1)} — ES8388 register readback for the factory diag page |
 | `CMD_DIAG_TONE` | 0x85 | freq_lo(1) + freq_hi(1) + dur_10ms(1) — speaker test tone on the local DAC; → ok(1) + peak_hi(1) + peak_lo(1) + usb(1) |
-| `CMD_DIAG_SD` | 0x86 | size_kb(1, 4 KB units, 0 = 256 KB) — SD speed test (write + verified read-back + delete); → mounted(1) + ok(1) + wr_kbps(2) + rd_kbps(2) + size_kb(2) + verified(1) + free_mb(2) |
+| `CMD_DIAG_SD` | 0x86 | size_kb(2, big-endian KB, 0 = 1 MB) — SD speed test (write + verified read-back + delete); → mounted(1) + ok(1) + wr_kbps(2) + rd_kbps(2) + size_kb(2) + verified(1) + free_mb(2) |
 | `CMD_DIAG_MOTOR` | 0x20 (Board B) | motor(1) — encoder health readback; → motor(1) + field_status(1) + healthy(1) + angle_cdeg(2) + velocity_cdeg_s(2) |
 | `CMD_DIAG_MOTOR_DRIVE` | 0x21 (Board B) | motor(1) — per-phase drive response (parks both FOC loops, ~1.2 s); → motor(1) + ok_bits(1) + resp1(2) + resp2(2) + resp3(2) mrad displacement |
 | `CMD_PING` → `CMD_PONG` | 0xFF / 0xFE | Heartbeat (PONG carries CPU load + underrun flag) |
@@ -497,7 +497,7 @@ in one pass:
 | 6 | Speaker | amp + speaker produce sound | Board C `CMD_DIAG_TONE` (880 Hz, 1.2 s) plays **LEFT alone, then RIGHT alone** (the other DAC channel is muted per phase) and reports the rendered peak per channel; C-High re-plays the pair |
 | 7 | Motors | MT6701 magnet health + motion | Board B `CMD_DIAG_MOTOR` readback, then a 1.5 s spin test that must move both encoders |
 | 8 | Motor Drive | per-phase winding/drive response | Board B `CMD_DIAG_MOTOR_DRIVE`: both FOC loops are parked; for three stator orientations 120° (electrical) apart the rotor is aligned (d-axis, until it holds still), then given the same 1.8 V q-axis step for 150 ms and the resulting angular displacement compared |
-| 9 | SD Card | card presence + read/write throughput | Board C `CMD_DIAG_SD`: writes a 256 KB pattern file, reads it back verifying the content, reports both throughputs and deletes the file; up to three measured write passes run (best wins) so a cold/nearly-full card reports its real speed; mount is retried on demand so a card can be inserted after boot |
+| 9 | SD Card | card presence + read/write throughput | Board C `CMD_DIAG_SD`: writes a 1 MB pattern file, reads it back verifying the content, reports both throughputs and deletes the file; up to three measured write passes run (best wins) so a cold/nearly-full card reports its real speed; mount is retried on demand so a card can be inserted after boot |
 
 **Motor drive note:** the INA181 current-sense amplifiers are not fitted, so
 phase resistance/inductance cannot be measured and there is no current

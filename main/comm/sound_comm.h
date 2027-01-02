@@ -189,8 +189,8 @@ bool sound_comm_poll_diag_tone(bool *ok, uint16_t *peak, bool *usb_streaming,
 
 /** Ask Board C to run the factory SD speed test (CMD_DIAG_SD): writes a
  *  pattern file, reads it back verifying it, and deletes it again.
- *  size_kb is rounded to 4 KB units; 0 requests Board C's default.
- *  Acked once the test completes (~1-2 s) — poll with
+ *  size_kb is sent as a 16-bit KB count; 0 requests Board C's default
+ *  (1 MB). Acked once the test completes (~1-2 s) — poll with
  *  sound_comm_poll_diag_sd(). */
 esp_err_t sound_comm_diag_sd(uint16_t size_kb);
 

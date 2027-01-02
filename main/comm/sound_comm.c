@@ -1428,8 +1428,11 @@ bool sound_comm_poll_diag_tone(bool *ok, uint16_t *peak, bool *usb_streaming,
 
 esp_err_t sound_comm_diag_sd(uint16_t size_kb)
 {
-    uint8_t data[1] = { (uint8_t)((size_kb + 3) / 4) };   /* 4 KB units */
-    ESP_LOGI(TAG, "DIAG_SD request (%u KB)", (unsigned)(data[0] * 4u));
+    uint8_t data[2] = {
+        (uint8_t)(size_kb >> 8),
+        (uint8_t)(size_kb & 0xFF),
+    };
+    ESP_LOGI(TAG, "DIAG_SD request (%u KB)", (unsigned)size_kb);
     return sound_comm_send_frame(CMD_DIAG_SD, data, sizeof(data));
 }
 
