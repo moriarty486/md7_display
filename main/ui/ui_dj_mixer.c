@@ -522,7 +522,7 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
 
     if (s_file) {
         const char *name = view->file;
-        if (!name || !name[0]) name = "NO WAV";
+        if (!name || !name[0]) name = "NO TRACK";
         if (strcmp(s_last_file, name) != 0) {
             strncpy(s_last_file, name, sizeof(s_last_file) - 1);
             s_last_file[sizeof(s_last_file) - 1] = '\0';
@@ -548,7 +548,7 @@ void dj_mixer_page_update(const dj_mixer_view_t *view)
     } else if (!view->list_ready) {
         state = "SCANNING"; state_color = TT_MUTED;
     } else if (view->file_count == 0) {
-        state = "NO WAV";   state_color = TT_MUTED;
+        state = "NO TRACK"; state_color = TT_MUTED;
     }
     if (strcmp(s_last_state, state) != 0) {
         strncpy(s_last_state, state, sizeof(s_last_state) - 1);

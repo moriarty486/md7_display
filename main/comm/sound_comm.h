@@ -283,7 +283,7 @@ uint32_t sound_comm_sd_status_generation(void);
 /** A single SD file entry */
 typedef struct {
     char     name[SD_FILENAME_MAX];
-    uint8_t  flags;    /* bit0=wav, bit1=sf2, bit2=dir */
+    uint8_t  flags;    /* bit0=wav, bit1=sf2, bit2=dir, bit3=mp3 */
     uint8_t  name_len;
 } sd_file_info_t;
 

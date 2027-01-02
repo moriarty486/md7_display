@@ -1,5 +1,5 @@
 /*
- * ui_dj_browser.c — WAV picker for the Turntable page, iOS 6 iPod styling
+ * ui_dj_browser.c — track picker for the Turntable page, iOS 6 iPod styling
  *
  * Sibling of ui_dj_mixer.c and drawn with the same vocabulary: a solid title
  * strip carrying the accent title, the key hints and the album-art tile, a
@@ -185,7 +185,7 @@ void dj_browser_page_create(lv_obj_t *parent)
     lv_obj_t *side = make_panel(parent, TT_SIDE_X, TT_CARD_Y, TT_SIDE_W,
                                 TT_CARD_H, TT_CARD_HI, TT_CARD_LO, 6);
 
-    lv_obj_t *wav = make_label(side, "WAV LIBRARY", TT_MUTED,
+    lv_obj_t *wav = make_label(side, "TRACK LIBRARY", TT_MUTED,
                                &lv_font_montserrat_12);
     lv_obj_set_pos(wav, TT_PAD, 1);
     make_sep(side, TT_PAD, 18, TT_SIDE_W - 2 * TT_PAD);
@@ -243,7 +243,7 @@ void dj_browser_page_update(const dj_browser_view_t *view)
                               view->count == 1 ? "FILE" : "FILES");
         lv_obj_set_style_text_color(s_count, lv_color_hex(TT_TEXT), 0);
     } else {
-        lv_label_set_text(s_count, "NO WAV FILES");
+        lv_label_set_text(s_count, "NO TRACKS");
         lv_obj_set_style_text_color(s_count, lv_color_hex(TT_DIM), 0);
     }
 

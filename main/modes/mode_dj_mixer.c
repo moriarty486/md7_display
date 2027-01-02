@@ -2,26 +2,27 @@
  * mode_dj_mixer.c — Turntable mode (Board A)
  *
  * A single-deck digital scratch instrument in the spirit of the WOW machine:
- * one WAV on Board C's deck A, M1 is the motorised platter and M0 the ±50%
- * pitch knob.
+ * one WAV or MP3 on Board C's deck A, M1 is the motorised platter and M0 the
+ * ±50% pitch knob.
  *
  *   M1      platter — playback rate follows the disc, so the groove can be
  *           dragged, held or spun backwards
  *   M0      pitch   — 101 absolute detents, centre detent = 0%; while the
- *           WAV browser is open M0 is the file selector (one detent per file)
- *           and M1 is parked
+ *           track browser is open M0 is the file selector (one detent per
+ *           file) and M1 is parked
  *   AUX3    platter on / off       C key   mirrors AUX3
- *   AUX2    WAV browser            C#      deck stop (transport off)
- *   AUX1    next WAV               D / D#  next / previous WAV
+ *   AUX2    track browser          C#      deck stop (transport off)
+ *   AUX1    next track             D / D#  next / previous track
  *                                  E       pitch → 0% (moves the knob)
  *
  * Stopping the platter leaves the deck live at rate 0: the disc is free and
  * a hand scratch still sounds, like a turntable with its motor switched off.
  * C# takes the deck fully offline for silence.
  *
- * Background playback: leaving the page while the record is playing hands the
- * deck over free-running at the current pitch instead of stopping it, so Free
- * Play, the Looper or any other mode can be played over the record.  Coming
+ * Background playback: leaving the page while a WAV record is playing hands
+ * the deck over free-running at the current pitch instead of stopping it, so
+ * Free Play, the Looper or any other mode can be played over the record.
+ * MP3 tracks stop when the page is left (no background playback).  Coming
  * back re-attaches the platter after re-latching Board C's disc mapping
  * (CMD_DJ_REANCHOR).  Beat & Sampler stops it, because it loads WAVs into the
  * same SD presets the deck streams from.
@@ -145,6 +146,18 @@ static float pitch_factor(void)
     return (100.0f + (float)s_pitch_pct) / 100.0f;
 }
 
+static bool filename_is_mp3(const char *filename)
+{
+    if (!filename) return false;
+    size_t len = strlen(filename);
+    if (len < 4) return false;
+    const char *ext = filename + len - 4;
+    return ext[0] == '.' &&
+           (ext[1] == 'm' || ext[1] == 'M') &&
+           (ext[2] == 'p' || ext[2] == 'P') &&
+           ext[3] == '3';
+}
+
 static float platter_target_deg_s(void)
 {
     return TT_NOMINAL_DEG_S * pitch_factor();
@@ -210,7 +223,7 @@ static void start_platter_spin(int64_t now_us)
 /* ── UI ────────────────────────────────────────── */
 static void refresh_ui(void)
 {
-    const char *name = "NO WAV";
+    const char *name = "NO TRACK";
     if (s_loading) {
         name = s_loaded_name[0] ? s_loaded_name : "LOADING";
     } else if (s_loaded) {
@@ -218,7 +231,7 @@ static void refresh_ui(void)
     } else if (s_file_count > 0) {
         name = s_files[s_cursor].name;
     } else if (s_list_ready) {
-        name = "NO WAV FILES";
+        name = "NO TRACKS";
     } else {
         name = "SCANNING SD...";
     }
@@ -490,7 +503,7 @@ static void pitch_snap_poll(int64_t now_us)
     }
 }
 
-/* ── WAV browser ───────────────────────────────── */
+/* ── Track browser (WAV / MP3) ──────────────────── */
 /* M0 is the browser's absolute file selector: DETENT with one detent per
  * file, while M1 (the platter) is parked. */
 static void browser_claim_m0(void)
@@ -702,7 +715,11 @@ void dj_mode_exit(void)
      * that is playing is handed over free-running — the platter is released
      * and the stream is pinned to the current pitch — so the user can play
      * over it in Free Play or the Looper.  Everything else still tears down. */
-    const bool keep_streaming = s_transport_on && s_playing;
+    const bool mp3_loaded = filename_is_mp3(s_loaded_name);
+    const bool keep_streaming = s_transport_on && s_playing && !mp3_loaded;
+    if (mp3_loaded && s_transport_on && s_playing) {
+        ESP_LOGI(TAG, "MP3 background playback disabled (%s)", s_loaded_name);
+    }
     if (keep_streaming) {
         s_bg_play = true;
         const int16_t bg_rate = bg_rate_pm();
@@ -991,7 +1008,7 @@ void dj_mode_poll(void)
         s_file_count = 0;
         for (int index = 0; index < count && s_file_count < SD_RESP_QUEUE_MAX;
              index++) {
-            if (s_files[index].flags & 0x01) {
+            if (s_files[index].flags & (0x01 | 0x08)) {
                 if (s_file_count != index) {
                     s_files[s_file_count] = s_files[index];
                 }
@@ -1013,7 +1030,7 @@ void dj_mode_poll(void)
             motor_comm_set_detents(TT_PITCH_MOTOR,
                                    s_file_count > 0 ? s_file_count : 1);
         }
-        ESP_LOGI(TAG, "SD list: %u WAV files", (unsigned)s_file_count);
+        ESP_LOGI(TAG, "SD list: %u tracks", (unsigned)s_file_count);
         s_ui_dirty = true;
     }
 
